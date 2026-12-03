@@ -39,6 +39,15 @@ bool update_download(const WCHAR *tag, WCHAR *path, int cap, void (*progress)(in
 bool http_fetch(const WCHAR *host, const WCHAR *path, const WCHAR *headers, DWORD *status,
                 bool (*sink)(const void *data, DWORD n, void *ctx), void *ctx);
 
+#ifndef CONSOLE /* the translation service is the background program's: sniplite.com has none of it */
+/* POST an absolute URL (http or https, host, optional port, path), no redirects. body:
+ * len bytes, sent as they are. The body of the answer goes to sink piece by piece, also
+ * when the status is not 200: an error carries its reason in it. *status is set before
+ * the first piece. True when the whole body went through. Blocking. */
+bool http_post(const WCHAR *url, const WCHAR *headers, const void *body, DWORD len, DWORD *status,
+               bool (*sink)(const void *data, DWORD n, void *ctx), void *ctx);
+#endif
+
 /* An installed copy has sniplite.com beside sniplite.exe, in whatever folder was chosen:
  * the installer always writes both. The portable program is sniplite.exe by itself. */
 bool update_installed_copy(void);

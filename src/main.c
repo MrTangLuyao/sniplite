@@ -872,6 +872,10 @@ static int cmd_run(int argc, WCHAR **argv, const WCHAR *cwd, Str *out)
         long_cancel();
         return EXIT_OK;
     }
+    if (arg_eq(c, L"_trans")) { /* from the helper: the lines of the picture, with their translations */
+        ocr_translated(argc > 1 ? argv[1] : NULL);
+        return EXIT_OK;
+    }
     /* sniplite was started while it runs (_again), or `settings`; `settings update`, `settings ocr`,
      * `settings about`: on that tab */
     if (arg_eq(c, L"_again") || arg_eq(c, L"settings")) {

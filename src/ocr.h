@@ -56,6 +56,8 @@ void ocr_panel(void);  /* the panel with the selection's text, beside it; again 
 void ocr_follow(void); /* the selection may have changed: read it again */
 void ocr_hide(void);   /* the capture ends or does something else */
 void ocr_copy(void);   /* the selection's text to the clipboard */
+void ocr_translate(void); /* the picture's text, translated and drawn over the picture */
+void ocr_translated(const WCHAR *payload); /* the helper's answer: the lines and their translations */
 /* The text of any picture. beside: where on the screen what it shows is. With an owner
  * window the text comes in the panel, beside that place and above the owner; without,
  * it goes to the clipboard. False when the module is missing (the preferences open) or the
@@ -77,3 +79,7 @@ void ocr_text(const OcrOut *o, WCHAR between, Str *s);
 bool ocr_table(const OcrOut *o, const uint32_t *px, int stride, int w, int h, Str *s);
 void ocr_free(OcrOut *o);
 const WCHAR *ocr_error(void); /* why the last ocr_load or ocr_run failed */
+
+/* ov_tr.c: the translation over the picture: the lines the service answered, drawn
+ * where the text was read from. */
+void ov_tr_draw(const WCHAR *payload);

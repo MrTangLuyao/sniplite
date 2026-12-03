@@ -16,6 +16,7 @@
 #include "lang.h"
 #include "ocr.h"
 #include "update.h"
+#include "ai.h"
 #include "ov_layout.inc"
 #include <commctrl.h>
 #include <shlobj.h>
@@ -1096,6 +1097,66 @@ static void set_language(int lang)
     EndDialog(S.dlg, 0);
 }
 
+/* ---- the translation service ------------------------------------------------------- */
+
+static void trim(WCHAR *s)
+{
+    int n = lstrlenW(s);
+    while (n > 0 && (s[n - 1] == L' ' || s[n - 1] == L'\t' || s[n - 1] == L'\r' || s[n - 1] == L'\n'))
+        s[--n] = 0;
+    int i = 0;
+    while (s[i] == L' ' || s[i] == L'\t')
+        i++;
+    if (i)
+        memmove(s, s + i, ((size_t)(n - i) + 1) * sizeof(WCHAR));
+}
+
+/* A dialog of its own: three fields and a line saying where the text goes. What it keeps
+ * goes into S.cfg, and the caller's apply() writes it. */
+static INT_PTR CALLBACK ai_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    switch (m) {
+    case WM_INITDIALOG: {
+        static const struct {
+            int id, s;
+        } k[] = {
+            {IDC_AI_URL_LABEL, S_AI_URL_LABEL}, {IDC_AI_MODEL_LABEL, S_AI_MODEL_LABEL}, {IDC_AI_KEY_LABEL, S_AI_KEY_LABEL},
+            {IDC_AI_NOTE, S_AI_NOTE},           {IDOK, S_OK_BTN},                     {IDCANCEL, S_O_CANCEL_BTN},
+        };
+        SetWindowTextW(h, T(AI_TITLE));
+        for (int i = 0; i < COUNTOF(k); i++)
+            SetDlgItemTextW(h, k[i].id, g_tr[k[i].s]);
+        SetDlgItemTextW(h, IDC_AI_URL, S.cfg.ai_url);
+        SetDlgItemTextW(h, IDC_AI_MODEL, S.cfg.ai_model);
+        WCHAR key[AI_KEY_CAP];
+        if (ai_key_open(S.cfg.ai_key, key, COUNTOF(key)))
+            SetDlgItemTextW(h, IDC_AI_KEY, key);
+        return TRUE;
+    }
+    case WM_COMMAND:
+        if (LOWORD(wp) == IDOK) {
+            WCHAR url[AI_URL_CAP], model[AI_MODEL_CAP], key[AI_KEY_CAP];
+            GetDlgItemTextW(h, IDC_AI_URL, url, COUNTOF(url));
+            GetDlgItemTextW(h, IDC_AI_MODEL, model, COUNTOF(model));
+            GetDlgItemTextW(h, IDC_AI_KEY, key, COUNTOF(key));
+            trim(url);
+            trim(model);
+            trim(key);
+            if (!ai_key_seal(key, S.cfg.ai_key, COUNTOF(S.cfg.ai_key))) {
+                MessageBoxW(h, T(AI_KEY_FAILED), T(AI_TITLE), MB_OK | MB_ICONWARNING);
+                return TRUE; /* the dialog stays, the key in it is not lost */
+            }
+            lstrcpynW(S.cfg.ai_url, url, COUNTOF(S.cfg.ai_url));
+            lstrcpynW(S.cfg.ai_model, model, COUNTOF(S.cfg.ai_model));
+            EndDialog(h, 1);
+        } else if (LOWORD(wp) == IDCANCEL) {
+            EndDialog(h, 0);
+        }
+        return TRUE;
+    }
+    return FALSE;
+}
+
 static void page_command(HWND page, int id, int code, HWND ctl)
 {
     WCHAR path[MAX_PATH], arg[MAX_PATH + 16];
@@ -1201,6 +1262,10 @@ static void page_command(HWND page, int id, int code, HWND ctl)
         SetDlgItemTextW(page, IDC_O_STATUS, ocr_remove() ? L"" : T(O_WRITE_FAILED));
         ocr_show();
         daemon_cmd(L"_reload", NULL); /* its toolbar no longer has the text buttons */
+        break;
+    case IDC_O_AI:
+        if (lang_dialog_box(S.inst, IDD_AI, page, ai_proc) > 0)
+            apply();
         break;
     case IDC_U_AUTO:
         S.cfg.auto_update = IsDlgButtonChecked(page, IDC_U_AUTO) == BST_CHECKED;
@@ -1369,6 +1434,7 @@ static const struct {
     {PG_UPDATE, IDC_U_AUTO, S_U_AUTO},
     {PG_UPDATE, IDC_HINT, S_U_HINT},
     {PG_OCR, IDC_O_REMOVE, S_O_REMOVE_BTN},
+    {PG_OCR, IDC_O_AI, S_O_AI_BTN},
     {PG_OCR, IDC_HINT, S_O_HINT},
     {PG_ABOUT, IDC_TAGLINE, S_TAGLINE},
     {PG_ABOUT, IDC_LICENSE, S_A_LICENSE},

@@ -63,8 +63,9 @@
 #define B_LONG                       28
 #define B_FRONT                      29    /* in the property bar, with B_BACK */
 #define B_BACK                       30
-#define B_LAST                       B_BACK /* the commands are B_UNDO .. B_LAST */
-#define TB_ITEMS                     22    /* entries of kTbOrder, separators included; kTbPlain has two less */
+#define B_TRANS                      31    /* the picture's text, translated and drawn over it */
+#define B_LAST                       B_TRANS /* the commands are B_UNDO .. B_LAST */
+#define TB_ITEMS                     23    /* entries of kTbOrder, separators included; kTbPlain has three less */
 #define B_SIZE                       40
 #define B_COLOR                      50
 #define ACT_COPY                     0
