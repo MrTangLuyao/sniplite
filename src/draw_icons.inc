@@ -262,5 +262,22 @@
         .long 0x41200000, 0x41380000
         .long 0x41600000, 0x40F00000
         .byte 0, 0, 0, 0
+/* translate: a letter A, and an arrow that takes it somewhere else */
+.Lic_trans:
+        .byte 1, 3, 0, 0
+        .long 0x40A00000, 0x41700000
+        .long 0x41000000, 0x40A00000
+        .long 0x41300000, 0x41700000
+        .byte 1, 2, 0, 0
+        .long 0x40C80000, 0x41340000
+        .long 0x411C0000, 0x41340000
+        .byte 1, 2, 0, 0
+        .long 0x41500000, 0x41200000
+        .long 0x418C0000, 0x41200000
+        .byte 1, 3, 0, 0
+        .long 0x41780000, 0x41000000
+        .long 0x418C0000, 0x41200000
+        .long 0x41780000, 0x41400000
+        .byte 0, 0, 0, 0
 /* the mosaic icon's grid lines, (float)(3 + 3.5 * i) */
 .Lic_mosaic_grid: .long 0x40400000, 0x40D00000, 0x41200000, 0x41580000, 0x41880000

@@ -908,6 +908,8 @@ X(TIP_FRONT, "置于顶层", "移到最上層", "Bring to front", "最前面へ�
   "In den Vordergrund", "Traer al frente")
 X(TIP_BACK, "置于底层", "移到最下層", "Send to back", "最背面へ移動", "맨 뒤로 보내기", "Mettre à l'arrière-plan",
   "In den Hintergrund", "Enviar al fondo")
+X(TIP_TRANS, "翻译图中的文字", "翻譯圖中的文字", "Translate the text in the picture", "図の中の文字を翻訳",
+  "그림 속 글자를 번역", "Traduire le texte de l'image", "Text im Bild übersetzen", "Traducir el texto de la imagen")
 /* the three sizes */
 X(TIP_SIZE0, "细  (滚轮调节)", "細  (滾輪調整)", "Thin  (wheel to change)", "細い  (ホイールで調整)",
   "가늘게  (휠로 조절)", "Fin  (molette pour changer)", "Dünn  (Mausrad zum Ändern)", "Fino  (rueda para cambiar)")
@@ -978,6 +980,66 @@ X(OCR_FAILED, "识别失败", "辨識失敗", "Text recognition failed", "文字
   "Échec de la reconnaissance", "Texterkennung fehlgeschlagen", "Error al reconocer el texto")
 X(OCR_COPY, "复制", "複製", "Copy", "コピー", "복사", "Copier", "Kopieren", "Copiar")
 X(OCR_TABLE, "表格", "表格", "Table", "表", "표", "Tableau", "Tabelle", "Tabla")
+X(OCR_AI, "翻译", "翻譯", "Translate", "翻訳", "번역", "Traduire", "Übersetzen", "Traducir")
+X(OCR_AI_ORIG, "原文", "原文", "Original", "原文", "원문", "Original", "Original", "Original")
+X(AI_WORKING, "正在翻译...", "正在翻譯...", "Translating...", "翻訳中...", "번역 중...", "Traduction...",
+  "Übersetzen...", "Traduciendo...")
+X(AI_DONE, "已翻译", "已翻譯", "Translated", "翻訳しました", "번역했습니다", "Traduit", "Übersetzt", "Traducido")
+X(AI_NO_CONF, "还没设置翻译接口", "尚未設定翻譯介面", "The translation service is not set up",
+  "翻訳サービスが設定されていません", "번역 서비스가 설정되지 않았습니다", "Le service de traduction n'est pas configuré",
+  "Der Übersetzungsdienst ist nicht eingerichtet", "El servicio de traducción no está configurado")
+X(AI_NO_KEY, "还没填 API Key", "尚未填寫 API Key", "No API key yet", "API キーがありません", "API 키가 없습니다",
+  "Pas encore de clé API", "Noch kein API-Schlüssel", "Aún no hay clave de API")
+X(AI_NET, "连不上翻译服务", "連不上翻譯服務", "Cannot reach the translation service",
+  "翻訳サービスに接続できません", "번역 서비스에 연결할 수 없습니다", "Service de traduction injoignable",
+  "Übersetzungsdienst nicht erreichbar", "No se puede conectar con el servicio de traducción")
+X(AI_AUTH, "API Key 无效或没有权限", "API Key 無效或沒有權限", "The API key is wrong or has no access",
+  "API キーが無効か権限がありません", "API 키가 잘못되었거나 권한이 없습니다", "Clé API invalide ou sans accès",
+  "API-Schlüssel ungültig oder ohne Zugriff", "Clave de API no válida o sin acceso")
+X(AI_LIMIT, "请求太多，或余额不足", "請求太多，或餘額不足", "Too many requests, or out of credit",
+  "リクエストが多すぎるか、残高が足りません", "요청이 너무 많거나 잔액이 부족합니다", "Trop de requêtes, ou crédit épuisé",
+  "Zu viele Anfragen oder kein Guthaben", "Demasiadas solicitudes o sin saldo")
+X(AI_HTTP, "翻译服务拒绝了这次请求", "翻譯服務拒絕了這次請求", "The translation service refused the request",
+  "翻訳サービスがリクエストを拒否しました", "번역 서비스가 요청을 거부했습니다", "Le service de traduction a refusé la demande",
+  "Der Übersetzungsdienst hat die Anfrage abgelehnt", "El servicio de traducción rechazó la solicitud")
+X(AI_REPLY, "翻译服务没有给出文字", "翻譯服務沒有給出文字", "The translation service returned no text",
+  "翻訳サービスがテキストを返しませんでした", "번역 서비스가 텍스트를 반환하지 않았습니다",
+  "Le service de traduction n'a renvoyé aucun texte", "Der Übersetzungsdienst lieferte keinen Text",
+  "El servicio de traducción no devolvió texto")
+X(AI_NONE, "没有可翻译的文字", "沒有可翻譯的文字", "Nothing to translate", "翻訳するテキストがありません",
+  "번역할 텍스트가 없습니다", "Rien à traduire", "Nichts zu übersetzen", "Nada que traducir")
+X(AI_FAILED, "翻译失败", "翻譯失敗", "Translation failed", "翻訳に失敗しました", "번역 실패", "Échec de la traduction",
+  "Übersetzung fehlgeschlagen", "Error al traducir")
+X(AI_STATUS, "HTTP %d", "HTTP %d", "HTTP %d", "HTTP %d", "HTTP %d", "HTTP %d", "HTTP %d", "HTTP %d")
+X(AI_PROMPT,
+  "把下面的文字翻译成%s。只输出译文，保留原有的换行和排版，不要解释、不要加引号。",
+  "把下面的文字翻譯成%s。只輸出譯文，保留原有的換行和排版，不要解釋、不要加引號。",
+  "Translate the text below into %s. Output the translation only, keeping the line breaks and the layout as they "
+  "are: no notes, no quotes.",
+  "次のテキストを%sに翻訳してください。訳文だけを出力し、改行とレイアウトはそのままにしてください。説明や引用符は"
+  "付けないでください。",
+  "아래 텍스트를 %s(으)로 번역하세요. 번역문만 출력하고 줄바꿈과 배치는 그대로 두세요. 설명이나 따옴표는 넣지 마세요.",
+  "Traduisez le texte ci-dessous en %s. Donnez uniquement la traduction, en conservant les retours à la ligne et la "
+  "mise en page : ni commentaire, ni guillemets.",
+  "Übersetze den folgenden Text nach %s. Gib nur die Übersetzung aus, Zeilenumbrüche und Anordnung unverändert: keine "
+  "Erklärungen, keine Anführungszeichen.",
+  "Traduce el texto siguiente a %s. Devuelve solo la traducción, conservando los saltos de línea y la maquetación: sin "
+  "explicaciones ni comillas.")
+X(AI_PROMPT_LINES,
+  "把下面每一行翻译成%s。每行保留前面的编号，按原来的顺序一行一行给出译文，不要写别的。",
+  "把下面每一行翻譯成%s。每行保留前面的編號，按原來的順序一行一行給出譯文，不要寫別的。",
+  "Translate every line below into %s. Keep the number in front of each line, answer with one line per line in the same "
+  "order, and write nothing else.",
+  "次の各行を%sに翻訳してください。各行の前の番号はそのままにし、元の順序で一行ずつ訳文を出してください。それ以外は何も"
+  "書かないでください。",
+  "아래 각 줄을 %s(으)로 번역하세요. 각 줄 앞의 번호는 그대로 두고, 원래 순서대로 한 줄씩 번역문을 내세요. 다른 "
+  "내용은 쓰지 마세요.",
+  "Traduisez chaque ligne ci-dessous en %s. Gardez le numéro devant chaque ligne, répondez ligne par ligne dans le même "
+  "ordre, et n'écrivez rien d'autre.",
+  "Übersetze jede der folgenden Zeilen nach %s. Lass die Nummer vor jeder Zeile stehen, antworte in derselben Reihenfolge "
+  "Zeile für Zeile und schreibe nichts weiter.",
+  "Traduce cada línea de abajo a %s. Conserva el número delante de cada línea, responde línea por línea en el mismo orden "
+  "y no escribas nada más.")
 
 /* ---- the long screenshot (scroll.c) ---- */
 X(LONG_HINT, "滚动页面，自动拼接", "捲動頁面，自動拼接", "Scroll the page: it is stitched as you go", "ページをスクロールすると自動でつなぎます",
@@ -1000,6 +1062,25 @@ X(O_INSTALL_BTN, "下载并安装", "下載並安裝", "Download and install", "
   "Laden und installieren", "Descargar e instalar")
 X(O_CANCEL_BTN, "取消", "取消", "Cancel", "キャンセル", "취소", "Annuler", "Abbrechen", "Cancelar")
 X(O_REMOVE_BTN, "删除模块", "移除模組", "Remove", "削除", "제거", "Supprimer", "Entfernen", "Quitar")
+X(O_AI_BTN, "翻译接口...", "翻譯介面...", "Translation service...", "翻訳サービス...", "번역 서비스...",
+  "Service de traduction...", "Übersetzungsdienst...", "Servicio de traducción...")
+X(AI_TITLE, "翻译接口", "翻譯介面", "Translation service", "翻訳サービス", "번역 서비스", "Service de traduction",
+  "Übersetzungsdienst", "Servicio de traducción")
+X(AI_URL_LABEL, "接口地址", "介面位址", "Address", "アドレス", "주소", "Adresse", "Adresse", "Dirección")
+X(AI_MODEL_LABEL, "模型", "模型", "Model", "モデル", "모델", "Modèle", "Modell", "Modelo")
+X(AI_KEY_LABEL, "API Key", "API Key", "API key", "API キー", "API 키", "Clé API", "API-Schlüssel", "Clave de API")
+X(AI_NOTE,
+  "地址写服务地址即可（如 https://api.deepseek.com），\r\n也可以写完整的 .../v1/chat/completions。\r\n\r\n只在点「翻译」时发送识别到的文字，截图本身不会发出。\r\nKey 由 Windows 加密后存进 sniplite.ini。",
+  "位址寫服務位址即可（如 https://api.deepseek.com），\r\n也可以寫完整的 .../v1/chat/completions。\r\n\r\n只在點「翻譯」時傳送辨識到的文字，截圖本身不會送出。\r\nKey 由 Windows 加密後存進 sniplite.ini。",
+  "The service's own address will do (https://api.deepseek.com),\r\nor the full .../v1/chat/completions.\r\n\r\nOnly the text is sent, and only when Translate is clicked; the\r\nscreenshot stays here. The key is kept encrypted by Windows.",
+  "サービスのアドレス（https://api.deepseek.com）でも、\r\n.../v1/chat/completions 全体でもかまいません。\r\n\r\n「翻訳」を押したときだけ文字を送ります。スクリーンショットは\r\n送りません。キーは Windows が暗号化して保存します。",
+  "서비스 주소(https://api.deepseek.com)만 써도 되고,\r\n.../v1/chat/completions 전체를 써도 됩니다.\r\n\r\n「번역」을 누를 때만 글자를 보내며 스크린샷은 보내지 않습니다.\r\n키는 Windows가 암호화해 저장합니다.",
+  "L'adresse du service suffit (https://api.deepseek.com),\r\nou le .../v1/chat/completions complet.\r\n\r\nSeul le texte part, et seulement sur « Traduire » ; la capture\r\nreste ici. La clé est conservée chiffrée par Windows.",
+  "Die Adresse des Dienstes genügt (https://api.deepseek.com),\r\nauch .../v1/chat/completions vollständig.\r\n\r\nNur der Text geht hinaus, und nur auf „Übersetzen“; der\r\nScreenshot bleibt hier. Der Schlüssel wird von Windows verschlüsselt.",
+  "Basta la dirección del servicio (https://api.deepseek.com),\r\no el .../v1/chat/completions completo.\r\n\r\nSolo sale el texto, y solo al pulsar «Traducir»; la captura\r\nse queda aquí. Windows guarda la clave cifrada.")
+X(AI_KEY_FAILED, "这个 Key 无法加密保存", "這個 Key 無法加密儲存", "This key cannot be stored encrypted",
+  "このキーは暗号化して保存できません", "이 키는 암호화해 저장할 수 없습니다", "Cette clé ne peut pas être chiffrée",
+  "Dieser Schlüssel lässt sich nicht verschlüsselt ablegen", "No se puede guardar esta clave cifrada")
 X(O_CHECK_FAILED, "下载的文件校验没有通过，请再试一次。", "下載的檔案驗證失敗，請再試一次。", "The download did not pass verification. Try again.",
   "ダウンロードしたファイルを検証できませんでした。もう一度お試しください。", "다운로드한 파일을 확인하지 못했습니다. 다시 시도하세요.",
   "Le fichier téléchargé n'a pas pu être vérifié. Réessayez.",

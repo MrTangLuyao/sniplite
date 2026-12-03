@@ -230,6 +230,9 @@ bool config_load(Config *c)
         ini_utf8(text, "quick_dir", c->save_dir, COUNTOF(c->save_dir));
     ini_utf8(text, "block_apps", c->block_apps, COUNTOF(c->block_apps));
     ini_utf8(text, "last_dir", c->last_dir, COUNTOF(c->last_dir));
+    ini_utf8(text, "ai_url", c->ai_url, COUNTOF(c->ai_url));
+    ini_utf8(text, "ai_model", c->ai_model, COUNTOF(c->ai_model));
+    ini_utf8(text, "ai_key", c->ai_key, COUNTOF(c->ai_key));
     mem_free(text);
     return true;
 }
@@ -258,6 +261,12 @@ bool config_save(const Config *c)
     str_add(&s, c->save_dir); /* by itself: str_addf stops at 1024 characters */
     str_add(&s, L"\r\nlast_dir=");
     str_add(&s, c->last_dir);
+    str_add(&s, L"\r\nai_url=");
+    str_add(&s, c->ai_url);
+    str_add(&s, L"\r\nai_model=");
+    str_add(&s, c->ai_model);
+    str_add(&s, L"\r\nai_key=");
+    str_add(&s, c->ai_key);
     str_add(&s, L"\r\n");
     if (lang_choice() != LG_AUTO) /* kept by lang.c; without the line the language follows Windows */
         str_addf(&s, L"lang=%s\r\n", lang_code(lang_choice()));

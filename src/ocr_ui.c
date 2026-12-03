@@ -25,6 +25,7 @@
  * sniplite.exe --ocr-file <picture> [--tab] prints a picture's text instead (UTF-8,
  * on standard output): for scripts. */
 #include "ocr.h"
+#include "ai.h"
 #include "image.h"
 #include "lang.h"
 #include "settings.h"
@@ -38,7 +39,7 @@
 #define HUB_CLASS L"sniplite.ocr"
 #define HELPER_IDLE_MS 30000 /* how long a helper with nothing to do stays */
 
-enum { OP_PANEL = 1, OP_COPY, OP_HIDE };
+enum { OP_PANEL = 1, OP_COPY, OP_HIDE, OP_TRANS };
 
 typedef struct {
     uint32_t op;
@@ -82,7 +83,7 @@ void ocr_refresh(void)
 {
     ocr_there = ocr_installed() || ocr_packed();
     tb_order = ocr_there ? kTbOrder : kTbPlain;
-    tb_count = TB_ITEMS - (ocr_there ? 0 : 2);
+    tb_count = TB_ITEMS - (ocr_there ? 0 : 3);
     ovp_scale_key = ~0u; /* that table has the bar's width, counted from the old order */
 }
 
@@ -299,6 +300,39 @@ void ocr_copy(void)
         job_send(OP_COPY, &pic, &at, NULL);
 }
 
+/* The translation over the picture: the selection it was asked for, and whether it is
+ * on its way. */
+static struct {
+    RECT sel;
+    bool busy;
+} TRN;
+
+/* The toolbar's translate button: the text of the picture is read and translated, and
+ * the translation is drawn over the picture, where the text was. */
+void ocr_translate(void)
+{
+    if (OV_I32(OV_PHASE) != PH_EDIT || OV_I32(OV_DRAG) != DR_NONE)
+        return;
+    if (!module_there())
+        return;
+    RECT at;
+    Pic pic = selection(&at);
+    TRN.sel = *OV_RC(OV_SEL);
+    if (job_send(OP_TRANS, &pic, &at, *(HWND *)(O + OV_HWND)))
+        TRN.busy = true;
+}
+
+/* The helper's answer: the lines of the picture, with their translations. */
+void ocr_translated(const WCHAR *payload)
+{
+    TRN.busy = false;
+    if (!payload || !*payload)
+        return;
+    if (!rect_eq(&TRN.sel, OV_RC(OV_SEL)))
+        return; /* the selection moved: the lines are of another place */
+    ov_tr_draw(payload);
+}
+
 void ocr_then(int mode)
 {
     if (!ov_active() || OV_I32(OV_PHASE) != PH_EDIT)
@@ -358,6 +392,9 @@ void ocr_picture_hide(void) { job_send(OP_HIDE, NULL, NULL, NULL); }
 #define WM_APP_JOB (WM_APP + 1)  /* lParam = Wire*, from the pipe */
 #define WM_APP_DONE (WM_APP + 2) /* lParam = Result*, from the reading thread */
 #define WM_APP_EOF (WM_APP + 3)  /* the background program closed the pipe, or is gone */
+#define WM_APP_AI (WM_APP + 8)   /* lParam = AiJob*, from the translation thread */
+#define WM_APP_TR (WM_APP + 9)   /* lParam = TrJob*, the lines of the picture are read */
+#define WM_APP_TRA (WM_APP + 10) /* lParam = TrJob*, the service has answered */
 #define TIMER_IDLE 1
 #define TIMER_SLOW 2 /* reading takes long enough to say so */
 #define TIMER_STAY 3
@@ -366,6 +403,7 @@ void ocr_picture_hide(void) { job_send(OP_HIDE, NULL, NULL, NULL); }
 #define ID_TABLE 11
 #define ID_MD 13
 #define ID_EDIT 12
+#define ID_TR 14
 
 typedef struct {
     Wire wire;
@@ -394,6 +432,16 @@ static struct {
     bool running; /* the reading thread is at work */
     bool eof;
     DWORD idle; /* tick of the last sign of work */
+    /* translation (ai.c) */
+    HWND tr;         /* its button: "translate", then "original" */
+    Str tr_text;     /* what it gave, and what it was asked about */
+    Str tr_src;
+    bool show_tr;    /* the panel shows the translation, not the text */
+    bool tr_busy;    /* the call is out */
+    bool pic_busy;   /* the picture is being read and translated */
+    int gen;         /* counts the readings: an answer to an older one is dropped */
+    int text_right;  /* where the buttons begin: the line at the bottom has to stop there */
+    WCHAR why[200];  /* the last failure, said at the bottom: here, so that a thread's words survive it */
 } U;
 
 static struct {
@@ -665,16 +713,17 @@ static void edit_make(void)
     RECT rc;
     GetClientRect(U.panel, &rc);
     /* shown only when its text is in it: a control that gets a scroll bar after its first paint leaves lines undrawn */
+    bool table = U.as_table && !U.show_tr;
     DWORD style = WS_CHILD | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | ES_NOHIDESEL;
-    if (U.as_table)
+    if (table)
         style |= WS_HSCROLL | ES_AUTOHSCROLL;
     U.edit = CreateWindowExW(0, L"EDIT", NULL, style, px(10), px(8), rc.right - px(10) - 1, rc.bottom - px(44) - px(8), U.panel,
                              (HMENU)(INT_PTR)ID_EDIT, GetModuleHandleW(NULL), NULL);
     SendMessageW(U.edit, WM_SETFONT, (WPARAM)U.font, 0);
     SendMessageW(U.edit, EM_SETLIMITTEXT, 0, 0);
-    if (U.as_table)
+    if (table)
         edit_tabs();
-    const Str *t = !U.as_table ? &U.plain : U.as_md ? &U.md : &U.tab;
+    const Str *t = U.show_tr ? &U.tr_text : !U.as_table ? &U.plain : U.as_md ? &U.md : &U.tab;
     SetWindowTextW(U.edit, t->n ? t->p : L"");
     SetWindowPos(U.edit, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     if (focus)
@@ -685,10 +734,19 @@ static void panel_layout(void)
 {
     RECT rc;
     GetClientRect(U.panel, &rc);
-    int bh = px(26), by = rc.bottom - px(44) + (px(44) - bh) / 2, cw = px(84), tw = px(72), mw = px(104), gap = px(8);
-    SetWindowPos(U.copy, NULL, rc.right - gap - cw, by, cw, bh, SWP_NOZORDER | SWP_NOACTIVATE);
-    SetWindowPos(U.table, NULL, rc.right - gap - cw - gap - tw, by, tw, bh, SWP_NOZORDER | SWP_NOACTIVATE);
-    SetWindowPos(U.mark, NULL, rc.right - gap - cw - gap - tw - gap - mw, by, mw, bh, SWP_NOZORDER | SWP_NOACTIVATE);
+    int bh = px(26), by = rc.bottom - px(44) + (px(44) - bh) / 2, gap = px(8), x = rc.right - gap;
+    /* from the right: only the ones that are there, so that hiding one leaves no hole */
+    HWND const hw[4] = {U.copy, U.table, U.mark, U.tr};
+    static const int kWd[4] = {84, 72, 104, 72};
+    for (int i = 0; i < COUNTOF(hw); i++) {
+        if (!hw[i] || !IsWindowVisible(hw[i]))
+            continue;
+        int wd = px(kWd[i]);
+        x -= wd;
+        SetWindowPos(hw[i], NULL, x, by, wd, bh, SWP_NOZORDER | SWP_NOACTIVATE);
+        x -= gap;
+    }
+    U.text_right = x;
     if (U.edit)
         SetWindowPos(U.edit, NULL, px(10), px(8), rc.right - px(10) - 1, rc.bottom - px(44) - px(8), SWP_NOZORDER | SWP_NOACTIVATE);
 }
@@ -716,8 +774,7 @@ static void panel_paint(HWND h)
         HGDIOBJ old = SelectObject(dc, U.font);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, RGB(110, 110, 110));
-        RECT r = {px(12), bar.top, rc.right - px(8) - px(84) - (IsWindowVisible(U.table) ? px(8) + px(72) : 0) -
-                                       (IsWindowVisible(U.mark) ? px(8) + px(104) : 0) - px(8), bar.bottom};
+        RECT r = {px(12), bar.top, U.text_right > px(12) ? U.text_right : rc.right - px(8), bar.bottom};
         DrawTextW(dc, U.status, -1, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         SelectObject(dc, old);
     }
@@ -774,6 +831,272 @@ static void panel_copy(void)
     mem_free(t);
 }
 
+/* ---- translation: the text in the box, sent to the service the user set up -------- */
+
+typedef struct {
+    Str text; /* what was asked about */
+    Str out;
+    int code;
+    int gen; /* the reading it belongs to: an answer to an older one is dropped */
+    WCHAR why[160];
+} AiJob;
+
+/* what the panel shows: the text, or the translation, with the buttons that go with it */
+static void panel_show(void)
+{
+    bool table = U.as_table && !U.show_tr;
+    ShowWindow(U.table, table ? SW_SHOW : SW_HIDE);
+    ShowWindow(U.mark, table ? SW_SHOW : SW_HIDE);
+    edit_make();
+    SetDlgItemTextW(U.panel, ID_TR, U.show_tr ? T(OCR_AI_ORIG) : T(OCR_AI));
+    ShowWindow(U.tr, U.plain.n ? SW_SHOW : SW_HIDE);
+    EnableWindow(U.tr, U.plain.n > 0);
+    panel_layout();
+    InvalidateRect(U.panel, NULL, FALSE);
+}
+
+static DWORD WINAPI ai_thread(void *arg)
+{
+    AiJob *j = arg;
+    j->code = ai_translate(j->text.p, &j->out, j->why, COUNTOF(j->why));
+    PostMessageW(U.hub, WM_APP_AI, 0, (LPARAM)j);
+    return 0;
+}
+
+static void panel_translate(void)
+{
+    if (U.tr_busy || !U.panel)
+        return;
+    if (U.show_tr) { /* back to the text it came from */
+        U.show_tr = false;
+        panel_show();
+        panel_status(NULL);
+        return;
+    }
+    if (!U.plain.n) {
+        panel_status(T(AI_NONE));
+        return;
+    }
+    /* the box may have been corrected by hand: what is in it now is what goes */
+    int n = GetWindowTextLengthW(U.edit);
+    WCHAR *t = n > 0 ? mem_alloc(((size_t)n + 1) * sizeof(WCHAR)) : NULL;
+    if (!t)
+        return;
+    GetWindowTextW(U.edit, t, n + 1);
+    if (U.tr_text.n && U.tr_src.p && !lstrcmpW(U.tr_src.p, t)) { /* the same text, already translated */
+        mem_free(t);
+        U.show_tr = true;
+        panel_show();
+        panel_status(NULL);
+        return;
+    }
+    AiJob *j = mem_alloc(sizeof *j);
+    HANDLE th = NULL;
+    if (j) {
+        str_add(&j->text, t);
+        j->gen = U.gen;
+        th = CreateThread(NULL, 0, ai_thread, j, 0, NULL);
+    }
+    mem_free(t);
+    if (!th) {
+        mem_free(j);
+        panel_status(T(AI_FAILED));
+        return;
+    }
+    CloseHandle(th);
+    U.tr_busy = true;
+    EnableWindow(U.tr, FALSE);
+    panel_status(T(AI_WORKING));
+}
+
+static void ai_done(AiJob *j)
+{
+    U.tr_busy = false;
+    bool fresh = j->gen == U.gen && U.panel && IsWindowVisible(U.panel);
+    if (fresh && j->code == AI_OK && j->out.n) {
+        str_free(&U.tr_text);
+        str_free(&U.tr_src);
+        U.tr_text = j->out;
+        U.tr_src = j->text;
+        memset(&j->out, 0, sizeof j->out);
+        memset(&j->text, 0, sizeof j->text);
+        U.show_tr = true;
+        panel_show();
+        panel_status(NULL);
+    } else if (fresh) {
+        lstrcpynW(U.why, j->why[0] ? j->why : T(AI_FAILED), COUNTOF(U.why));
+        panel_status(U.why);
+        if (U.tr)
+            EnableWindow(U.tr, U.plain.n > 0);
+    }
+    str_free(&j->text);
+    str_free(&j->out);
+    mem_free(j);
+}
+
+/* ---- the translation over the picture: the lines of the picture, translated and drawn
+ *      in the places they were read from ------------------------------------------------ */
+
+/* how many lines are translated at once: a request costs what it costs */
+enum { TR_MAX_LINES = 60 };
+
+/* The lines of the picture, and what the service answered about them. */
+typedef struct {
+    Wire wire;
+    OcrOut out;   /* the lines, as they were read */
+    bool good;
+    AiLine *ask;  /* what to ask about */
+    int n;
+    Str *ans;     /* the answers */
+    int code;
+    WCHAR why[160];
+} TrJob;
+
+static void tr_free(TrJob *t)
+{
+    if (!t)
+        return;
+    ocr_free(&t->out);
+    mem_free(t->ask);
+    if (t->ans) {
+        for (int i = 0; i < t->n; i++)
+            str_free(&t->ans[i]);
+        mem_free(t->ans);
+    }
+    mem_free(t);
+}
+
+/* The answers go to the program that has the picture: they are drawn over it. The
+ * places are in the picture's own pixels, one record per line, the text after the bar. */
+static bool tr_send(TrJob *t)
+{
+    Str pay = {0};
+    for (int i = 0; i < t->n; i++) {
+        const OcrLine *l = &t->out.line[i];
+        str_addf(&pay, L"%d,%d,%d,%d|", l->rc.left, l->rc.top, l->rc.right, l->rc.bottom);
+        Str one = {0};
+        for (int k = 0; k < t->ans[i].n; k++) { /* a line break would end the record */
+            WCHAR ch = t->ans[i].p[k];
+            str_addn(&one, (ch == L'\r' || ch == L'\n') ? L" " : &t->ans[i].p[k], 1);
+        }
+        str_addn(&pay, one.p ? one.p : L"", one.n);
+        str_free(&one);
+        str_add(&pay, L"\x1E");
+    }
+    HWND d = ipc_find();
+    bool ok = false;
+    if (d) {
+        WCHAR *argv[2] = {L"_trans", pay.p ? pay.p : L""};
+        Str reply = {0};
+        ok = ipc_call(d, 2, argv, &reply) >= 0;
+        str_free(&reply);
+    }
+    str_free(&pay);
+    return ok;
+}
+
+/* the lines are read on a thread of their own: the module takes its time */
+static DWORD WINAPI trans_thread(void *arg)
+{
+    TrJob *t = arg;
+    HANDLE map = (HANDLE)(UINT_PTR)t->wire.map;
+    const uint32_t *pic = MapViewOfFile(map, FILE_MAP_READ, 0, 0, (SIZE_T)t->wire.w * t->wire.h * 4);
+    POINT mid = {(t->wire.at.left + t->wire.at.right) / 2, (t->wire.at.top + t->wire.at.bottom) / 2};
+    t->good = pic && ocr_run(pic, t->wire.w, t->wire.w, t->wire.h, dpi_scale_at(mid), &t->out);
+    if (!t->good)
+        lstrcpynW(t->why, pic ? ocr_error() : L"", COUNTOF(t->why));
+    if (pic)
+        UnmapViewOfFile(pic);
+    CloseHandle(map);
+    PostMessageW(U.hub, WM_APP_TR, 0, (LPARAM)t);
+    return 0;
+}
+
+/* the service answers on a thread of their own: it takes seconds */
+static DWORD WINAPI tr_ai_thread(void *arg)
+{
+    TrJob *t = arg;
+    t->code = ai_translate_lines(t->ask, t->n, t->ans, t->why, COUNTOF(t->why));
+    PostMessageW(U.hub, WM_APP_TRA, 0, (LPARAM)t);
+    return 0;
+}
+
+/* The picture is to be read and translated: a thread of its own reads it. */
+static void tr_start(Wire *w)
+{
+    TrJob *t = mem_alloc(sizeof *t);
+    HANDLE th = NULL;
+    if (t) {
+        t->wire = *w;
+        th = CreateThread(NULL, 0, trans_thread, t, 0, NULL);
+    }
+    mem_free(w); /* the mapping is the thread's now */
+    if (th) {
+        CloseHandle(th);
+        U.pic_busy = true;
+        SetTimer(U.hub, TIMER_SLOW, 350, NULL);
+    } else {
+        tr_free(t);
+    }
+}
+
+/* The lines are read: ask the service about them. */
+static void tr_read(TrJob *t)
+{
+    if (!t->good) {
+        U.pic_busy = false;
+        notice_show(T(OCR_FAILED), t->why, 3000);
+        tr_free(t);
+        return;
+    }
+    if (!t->out.n || !t->out.chars.p) {
+        U.pic_busy = false;
+        notice_show(T(OCR_NONE), NULL, 1300);
+        tr_free(t);
+        return;
+    }
+    int n = MINI(t->out.n, TR_MAX_LINES);
+    t->n = n;
+    t->ask = mem_alloc((size_t)n * sizeof *t->ask);
+    t->ans = mem_alloc((size_t)n * sizeof *t->ans);
+    if (!t->ask || !t->ans) {
+        U.pic_busy = false;
+        notice_show(T(AI_FAILED), NULL, 3000);
+        tr_free(t);
+        return;
+    }
+    for (int i = 0; i < n; i++) {
+        const OcrLine *l = &t->out.line[i];
+        t->ask[i].text = t->out.chars.p + l->text;
+        t->ask[i].len = l->len;
+    }
+    HANDLE th = CreateThread(NULL, 0, tr_ai_thread, t, 0, NULL);
+    if (!th) {
+        U.pic_busy = false;
+        notice_show(T(AI_FAILED), NULL, 3000);
+        tr_free(t);
+        return;
+    }
+    CloseHandle(th);
+    notice_show(T(AI_WORKING), NULL, 60000);
+}
+
+/* The service has answered: the translations go to the program that has the picture. */
+static void tr_done(TrJob *t)
+{
+    U.pic_busy = false;
+    if (t->code != AI_OK) {
+        notice_show(t->why[0] ? t->why : ai_why(t->code), NULL, 3000);
+        tr_free(t);
+        return;
+    }
+    if (tr_send(t))
+        notice_show(T(AI_DONE), NULL, 1200);
+    else
+        notice_show(T(AI_FAILED), NULL, 3000);
+    tr_free(t);
+}
+
 static LRESULT CALLBACK panel_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     switch (m) {
@@ -800,12 +1123,17 @@ static LRESULT CALLBACK panel_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             if (U.as_table && U.as_md)
                 md_build();
             edit_make();
+        } else if (LOWORD(wp) == ID_TR) {
+            panel_translate();
         } else if (LOWORD(wp) == IDCANCEL) {
             panel_hide(true);
         }
         return 0;
     case WM_DESTROY: /* the capture window took it along */
-        U.panel = U.edit = U.copy = U.table = U.mark = NULL;
+        U.panel = U.edit = U.copy = U.table = U.mark = U.tr = NULL;
+        U.show_tr = false;
+        str_free(&U.tr_text);
+        str_free(&U.tr_src);
         return 0;
     }
     return DefWindowProcW(h, m, wp, lp);
@@ -875,9 +1203,12 @@ static void panel_place(const Wire *w)
                                   (HMENU)(INT_PTR)ID_TABLE, wc.hInstance, NULL);
         U.mark = CreateWindowExW(0, L"BUTTON", L"Markdown", WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX | BS_PUSHLIKE, 0, 0, 0, 0, U.panel,
                                  (HMENU)(INT_PTR)ID_MD, wc.hInstance, NULL);
+        U.tr = CreateWindowExW(0, L"BUTTON", T(OCR_AI), WS_CHILD | WS_TABSTOP, 0, 0, 0, 0, U.panel, (HMENU)(INT_PTR)ID_TR,
+                               wc.hInstance, NULL);
         SendMessageW(U.copy, WM_SETFONT, (WPARAM)U.font, 0);
         SendMessageW(U.table, WM_SETFONT, (WPARAM)U.font, 0);
         SendMessageW(U.mark, WM_SETFONT, (WPARAM)U.font, 0);
+        SendMessageW(U.tr, WM_SETFONT, (WPARAM)U.font, 0);
         U.plain.n = U.tab.n = 0;
         U.as_table = false;
         U.status = NULL;
@@ -889,8 +1220,10 @@ static void panel_place(const Wire *w)
     if (fresh) { /* empty until this selection's text is here */
         U.plain.n = U.tab.n = 0;
         U.as_table = false;
+        U.show_tr = false;
         ShowWindow(U.table, SW_HIDE);
         ShowWindow(U.mark, SW_HIDE);
+        ShowWindow(U.tr, SW_HIDE);
         edit_make();
         EnableWindow(U.copy, FALSE);
         panel_status(NULL);
@@ -907,6 +1240,10 @@ static void panel_fill(Result *r)
     memset(&r->plain, 0, sizeof r->plain);
     memset(&r->tab, 0, sizeof r->tab);
     U.as_table = r->table;
+    U.gen++; /* an answer on its way to the text before is no longer wanted */
+    U.show_tr = false;
+    str_free(&U.tr_text);
+    str_free(&U.tr_src);
     ShowWindow(U.table, r->table ? SW_SHOW : SW_HIDE);
     SendMessageW(U.table, BM_SETCHECK, r->table ? BST_CHECKED : BST_UNCHECKED, 0);
     ShowWindow(U.mark, r->table ? SW_SHOW : SW_HIDE);
@@ -922,6 +1259,9 @@ static void panel_fill(Result *r)
         panel_move();
     }
     EnableWindow(U.copy, U.plain.n > 0);
+    ShowWindow(U.tr, r->good && U.plain.n ? SW_SHOW : SW_HIDE);
+    SetDlgItemTextW(U.panel, ID_TR, T(OCR_AI));
+    panel_layout();
     panel_status(!r->good ? T(OCR_FAILED) : U.plain.n ? NULL : T(OCR_NONE));
     InvalidateRect(U.panel, NULL, FALSE);
 }
@@ -980,6 +1320,17 @@ static void job_take(Wire *w)
         mem_free(w);
         return;
     }
+    if (w->op == OP_TRANS) {
+        if (U.pic_busy) { /* one translation at a time: this one is not needed */
+            job_drop(w);
+            return;
+        }
+        N.at.x = (w->at.left + w->at.right) / 2, N.at.y = (w->at.top + w->at.bottom) / 2;
+        job_drop(U.next);
+        U.next = NULL;
+        tr_start(w);
+        return;
+    }
     if (w->op == OP_PANEL)
         panel_place(w);
     else
@@ -1018,7 +1369,8 @@ static void job_done(Result *r)
  * here: the pipe's thread posts it, and posted messages come before timers. */
 static bool at_work(void)
 {
-    return U.running || U.next || (U.panel && IsWindowVisible(U.panel)) || (N.hwnd && IsWindowVisible(N.hwnd));
+    return U.running || U.next || U.tr_busy || U.pic_busy || (U.panel && IsWindowVisible(U.panel)) ||
+           (N.hwnd && IsWindowVisible(N.hwnd));
 }
 
 static LRESULT CALLBACK hub_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
@@ -1026,13 +1378,16 @@ static LRESULT CALLBACK hub_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     switch (m) {
     case WM_APP_JOB: job_take((Wire *)lp); return 0;
     case WM_APP_DONE: job_done((Result *)lp); return 0;
+    case WM_APP_AI: ai_done((AiJob *)lp); return 0;
+    case WM_APP_TR: tr_read((TrJob *)lp); return 0;
+    case WM_APP_TRA: tr_done((TrJob *)lp); return 0;
     case WM_APP_EOF: U.eof = true; return 0;
     case WM_TIMER:
         if (wp == TIMER_SLOW) { /* long enough to wonder: say that it is being read */
             KillTimer(h, TIMER_SLOW);
             if (U.panel && IsWindowVisible(U.panel))
                 panel_status(T(OCR_WORKING));
-            else if (U.running)
+            else if (U.running || U.pic_busy)
                 notice_show(T(OCR_WORKING), NULL, 60000);
         } else if (at_work()) {
             U.idle = GetTickCount();

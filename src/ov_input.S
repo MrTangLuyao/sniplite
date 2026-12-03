@@ -241,8 +241,10 @@ FUNC on_mouse_move
         cmp eax, B_OCR                  /* about to be asked for the text: have the helper ready by the click */
         jb 1f
         cmp eax, B_OCRCOPY
-        ja 1f
-        call ocr_warm
+        je 2f
+        cmp eax, B_TRANS
+        jne 1f
+2:      call ocr_warm
 1:
         mov rcx, qword ptr [rip + O + OV_HWND]
         mov edx, TIMER_TIP

@@ -267,6 +267,123 @@ bool http_fetch(const WCHAR *host, const WCHAR *path, const WCHAR *headers, DWOR
     return ok;
 }
 
+/* ---- POST, for the translation service (ai.c) --------------------------------------- */
+
+#ifndef CONSOLE /* sniplite.com carries no translation service: nothing of this goes into it */
+
+/* scheme://host[:port][/path] -> secure, host, port, path. A host without a path asks for
+ * the one endpoint every OpenAI-compatible service answers on, so that the address can be
+ * given as the service's base. */
+static bool prefix_ci(const WCHAR *s, const WCHAR *low)
+{
+    for (; *low; s++, low++) {
+        WCHAR c = *s;
+        if (c >= L'A' && c <= L'Z')
+            c += L'a' - L'A';
+        if (c != *low)
+            return false;
+    }
+    return true;
+}
+
+static bool url_split(const WCHAR *url, bool *secure, WCHAR *host, int hcap, INTERNET_PORT *port, WCHAR *path, int pcap)
+{
+    const WCHAR *p = url;
+    while (*p == L' ')
+        p++;
+    if (prefix_ci(p, L"https://")) {
+        *secure = true;
+        *port = INTERNET_DEFAULT_HTTPS_PORT;
+        p += 8;
+    } else if (prefix_ci(p, L"http://")) {
+        *secure = false;
+        *port = INTERNET_DEFAULT_HTTP_PORT;
+        p += 7;
+    } else {
+        return false;
+    }
+    int n = 0;
+    while (*p && *p != L'/' && *p != L'?' && *p != L'#') {
+        if (*p == L':') {
+            p++;
+            int v = 0;
+            while (*p >= L'0' && *p <= L'9' && v <= 65535)
+                v = v * 10 + (*p++ - L'0');
+            if (v <= 0 || v > 65535)
+                return false;
+            *port = (INTERNET_PORT)v;
+            break;
+        }
+        if (*p == L' ' || n >= hcap - 1)
+            return false;
+        host[n++] = *p++;
+    }
+    host[n] = 0;
+    if (!n)
+        return false;
+    static const WCHAR kChat[] = L"/v1/chat/completions";
+    /* the root of the service is enough: the path of the chat is added. A slash at
+     * the end of the address is the same as no path at all. */
+    if (!*p || (*p == L'/' && (p[1] == 0 || p[1] == L'?' || p[1] == L'#')))
+        lstrcpynW(path, kChat, pcap);
+    else
+        lstrcpynW(path, p, pcap);
+    return true;
+}
+
+bool http_post(const WCHAR *url, const WCHAR *headers, const void *body, DWORD len, DWORD *status,
+               bool (*sink)(const void *data, DWORD n, void *ctx), void *ctx)
+{
+    *status = 0;
+    WCHAR host[256], path[1024];
+    bool secure = false;
+    INTERNET_PORT port = 0;
+    if (!url_split(url, &secure, host, COUNTOF(host), &port, path, COUNTOF(path)) || !wh_load())
+        return false;
+    Http h;
+    memset(&h, 0, sizeof h);
+    const WCHAR *ua = L"sniplite/" SNIPLITE_VERSION;
+    h.s = WH.open(ua, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!h.s) /* before Windows 8.1 */
+        h.s = WH.open(ua, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!h.s)
+        return false;
+    /* an answer of a language model takes its time: longer than an update's */
+    WH.timeouts(h.s, 10000, 10000, 20000, 120000);
+    h.c = WH.connect(h.s, host, port, 0);
+    if (h.c)
+        h.r = WH.request(h.c, L"POST", path, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                         secure ? WINHTTP_FLAG_SECURE : 0);
+    if (!h.r ||
+        !WH.send(h.r, headers, headers ? (DWORD)-1 : 0, (LPVOID)body, len, len, 0) || !WH.receive(h.r, NULL)) {
+        http_close(&h);
+        return false;
+    }
+    DWORD sz = sizeof *status;
+    if (!WH.headers(h.r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, status, &sz,
+                    WINHTTP_NO_HEADER_INDEX)) {
+        http_close(&h);
+        return false;
+    }
+    /* the body follows whatever the status: that is where an error says what is wrong */
+    enum { BUF = 16 * 1024 };
+    BYTE *buf = mem_alloc(BUF);
+    bool ok = buf != NULL;
+    for (DWORD got = 0; ok;) {
+        ok = WH.read(h.r, buf, BUF, &got) != 0;
+        if (!ok || !got)
+            break; /* failed, or the end */
+        if (!sink(buf, got, ctx)) {
+            ok = false; /* the caller has enough, or gave up */
+            break;
+        }
+    }
+    mem_free(buf);
+    http_close(&h);
+    return ok;
+}
+#endif /* CONSOLE */
+
 /* this program's folder, ending in a backslash; 0 when it cannot be told */
 static int own_dir(WCHAR *dir)
 {

@@ -2374,6 +2374,11 @@ FUNC on_button
         call ocr_panel                  /* the text panel beside the selection (ocr_ui.c) */
         jmp .Lob_refresh
 7:
+        cmp ebx, B_TRANS
+        jne 8f
+        call ocr_translate              /* the picture's text, translated over the picture (ocr_ui.c) */
+        jmp .Lob_refresh
+8:
         mov ecx, ACT_OCR
         cmp ebx, B_OCRCOPY
         je .Lob_finish

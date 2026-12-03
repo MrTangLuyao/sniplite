@@ -79,6 +79,17 @@
 #define IDC_O_BAR 190
 #define IDC_O_STATUS 191
 
+/* the translation service: from the text recognition page (settings.c, ai.c) */
+#define IDC_O_AI 240
+#define IDD_AI 117
+#define IDC_AI_URL 241
+#define IDC_AI_URL_LABEL 242
+#define IDC_AI_MODEL 243
+#define IDC_AI_MODEL_LABEL 244
+#define IDC_AI_KEY 245
+#define IDC_AI_KEY_LABEL 246
+#define IDC_AI_NOTE 247
+
 /* preferences, more: ids that are free between the pages above and the installer */
 #define IDC_PIN_TOP 192
 #define IDC_PROJECT 193 /* the About page: opens the project's page */
