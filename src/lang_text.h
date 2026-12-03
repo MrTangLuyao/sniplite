@@ -611,6 +611,9 @@ X(C_DETECT_WINDOWS, "仅窗口", "僅視窗", "Windows only", "ウィンドウ�
 X(C_DETECT_ELEMENTS,
   "窗口和界面元素", "視窗和介面元素", "Windows and UI elements", "ウィンドウと UI 要素", "창과 UI 요소",
   "Fenêtres et éléments d'interface", "Fenster und Oberflächenelemente", "Ventanas y elementos de interfaz")
+X(C_DETECT_COLOURS,
+  "窗口和颜色分区", "視窗和顏色分區", "Windows and colour regions", "ウィンドウと色の領域", "창과 색 영역",
+  "Fenêtres et régions de couleur", "Fenster und Farbbereiche", "Ventanas y regiones de color")
 X(C_EXIT_ASK,
   "退出截屏时提示", "結束截圖時提示", "Ask before leaving a capture", "キャプチャ終了時に確認する", "캡처를 종료할 때 확인",
   "Demander avant de quitter une capture", "Vor dem Verlassen einer Aufnahme fragen",
@@ -621,10 +624,16 @@ X(C_SAVE_DIR,
 X(C_CHANGE, "更改…", "變更…", "Change…", "変更…", "변경…", "Changer…", "Ändern…", "Cambiar…")
 X(C_NAME, "文件名格式:", "檔案名稱格式:", "File name format:", "ファイル名の形式:", "파일 이름 형식:", "Format du nom :",
   "Dateinamenformat:", "Formato del nombre:")
+X(C_FPS, "帧率:", "影格率:", "Frame rate:", "フレームレート:", "프레임 속도:", "Fréquence :", "Bildrate:", "Frecuencia:")
+X(C_COLOURS, "颜色数:", "顏色數:", "Colours:", "色数:", "색상 수:", "Couleurs :", "Farben:", "Colores:")
 X(C_ALSO_SAVE,
   "截图时同时保存文件", "截圖時同時儲存檔案", "Also save each capture as a file", "キャプチャ時にファイルにも保存する",
   "캡처할 때 파일로도 저장", "Enregistrer aussi chaque capture dans un fichier",
   "Aufnahmen zusätzlich als Datei speichern", "Guardar también cada captura en un archivo")
+X(C_NAME_WINDOW,
+  "用窗口名命名保存的文件", "用視窗名稱命名儲存的檔案", "Name saved files after the window", "ウィンドウ名を保存するファイル名にする",
+  "저장 파일의 이름을 창 이름으로", "Nommer les fichiers enregistrés d'après la fenêtre",
+  "Gespeicherte Dateien nach dem Fenster benennen", "Nombrar los archivos guardados según la ventana")
 /* the question itself (main.c): its text, its box, its button */
 X(LEAVE_ASK,
   "确认退出本次截屏？", "確定要結束這次截圖嗎？", "Leave this capture?", "このキャプチャを終了しますか？", "이 캡처를 종료할까요?",
@@ -908,6 +917,8 @@ X(TIP_FRONT, "置于顶层", "移到最上層", "Bring to front", "最前面へ�
   "In den Vordergrund", "Traer al frente")
 X(TIP_BACK, "置于底层", "移到最下層", "Send to back", "最背面へ移動", "맨 뒤로 보내기", "Mettre à l'arrière-plan",
   "In den Hintergrund", "Enviar al fondo")
+X(TIP_GIF, "录制成 GIF", "錄製成 GIF", "Record as GIF", "GIFとして録画", "GIF로 녹화", "Enregistrer en GIF",
+  "Als GIF aufnehmen", "Grabar como GIF")
 /* the three sizes */
 X(TIP_SIZE0, "细  (滚轮调节)", "細  (滾輪調整)", "Thin  (wheel to change)", "細い  (ホイールで調整)",
   "가늘게  (휠로 조절)", "Fin  (molette pour changer)", "Dünn  (Mausrad zum Ändern)", "Fino  (rueda para cambiar)")
@@ -987,6 +998,13 @@ X(LONG_LOST, "滚得太快了，往回滚一点", "捲得太快了，往回捲�
   "Trop vite : revenez un peu en arrière", "Zu schnell: ein Stück zurückscrollen",
   "Demasiado rápido: vuelve un poco atrás")
 X(LONG_FULL, "已经到最大长度", "已達最大長度", "As long as it can get", "これ以上は長くできません", "최대 길이에 도달했습니다",
+  "Longueur maximale atteinte", "Maximale Länge erreicht", "Longitud máxima alcanzada")
+
+/* ---- the GIF recorder (rec.c) ---- */
+X(REC_TIME, "时间", "時間", "Time", "時間", "시간", "Durée", "Zeit", "Tiempo")
+X(REC_FRAMES, "帧数", "影格數", "Frames", "フレーム", "프레임", "Images", "Bilder", "Fotogramas")
+X(REC_SIZE, "大小", "大小", "Size", "サイズ", "크기", "Taille", "Größe", "Tamaño")
+X(REC_FULL, "已经到最大长度", "已達最大長度", "As long as it can get", "これ以上は長くできません", "최대 길이에 도달했습니다",
   "Longueur maximale atteinte", "Maximale Länge erreicht", "Longitud máxima alcanzada")
 
 /* ---- preferences: the text recognition page (settings.c, ocr_get.c) ---- */

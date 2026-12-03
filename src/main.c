@@ -935,9 +935,30 @@ static void pin_clipboard(void)
         MessageBeep(MB_ICONWARNING);
 }
 
+/* A name of a window or a part of one (ov_layout.inc: OV_SNAP_NAME), as a file may carry it:
+ * the characters a file name forbids are left out, spaces and dots do not end it. Returns its
+ * length, 0 when there is none. cap: NAME_CAP, as much as a file's name keeps of it. */
+static int window_name(WCHAR *out, int cap)
+{
+    const WCHAR *in = (const WCHAR *)(O + OV_SNAP_NAME);
+    int n = 0;
+    for (; *in && n < cap - 1; in++)
+        if (*in > L' ' && !wcschr(L"\\/:*?\"<>|", *in))
+            out[n++] = *in;
+    while (n && (out[n - 1] == L' ' || out[n - 1] == L'.'))
+        n--;
+    out[n] = 0;
+    return n;
+}
+
 /* a file's name for this moment, as the settings say, without its ending; returns its length */
 static int file_name(WCHAR *out)
 {
+    if (D.cfg.name_window) { /* the captured window or element names it, when one is known */
+        int n = window_name(out, NAME_CAP);
+        if (n)
+            return n;
+    }
     SYSTEMTIME now;
     GetLocalTime(&now);
     return name_format(D.cfg.name, &now, out);
@@ -1390,6 +1411,7 @@ static LRESULT CALLBACK daemon_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     case WM_CLOSE:
         ov_cancel();
+        rec_cancel(); /* a recording that is on ends with the program: the file is kept */
         pin_close_all();
         ipc_close(ipc_find_dialog(SHORTCUTS_MARK)); /* its windows go with it */
         ipc_close(ipc_find_dialog(SETTINGS_MARK));

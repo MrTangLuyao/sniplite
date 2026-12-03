@@ -16,6 +16,7 @@
 #define DETECT_CONTROLS              0 /* what is offered under the mouse: windows and their child windows, */
 #define DETECT_WINDOWS               1 /* whole windows only, */
 #define DETECT_ELEMENTS              2 /* or the elements UI Automation knows too (snap.c) */
+#define DETECT_COLOURS               3 /* or the visual partitions found from pixel colours (color.c) */
 #define TEXT_MAX                     20000
 #define PH_SELECT                    1
 #define PH_EDIT                      2
@@ -63,8 +64,9 @@
 #define B_LONG                       28
 #define B_FRONT                      29    /* in the property bar, with B_BACK */
 #define B_BACK                       30
-#define B_LAST                       B_BACK /* the commands are B_UNDO .. B_LAST */
-#define TB_ITEMS                     22    /* entries of kTbOrder, separators included; kTbPlain has two less */
+#define B_GIF                        31    /* the recording of the selection as a GIF */
+#define B_LAST                       B_GIF /* the commands are B_UNDO .. B_LAST */
+#define TB_ITEMS                     23    /* entries of kTbOrder, separators included; kTbPlain has two less */
 #define B_SIZE                       40
 #define B_COLOR                      50
 #define ACT_COPY                     0
@@ -72,6 +74,7 @@
 #define ACT_PIN                      2
 #define ACT_OCR                      3
 #define ACT_LONG                     4
+#define ACT_GIF                      5
 #define SHOT_MAX_TILES               16
 
 /* Tile */
@@ -240,7 +243,8 @@
 #define OV_C_NS                      2728
 #define OV_C_NWSE                    2736
 #define OV_C_NESW                    2744
-#define OV_BYTES                     2752
+#define OV_SNAP_NAME                 2752 /* WCHAR[64], the UIA name of the highlighted chain entry */
+#define OV_BYTES                     (OV_SNAP_NAME + 128)
 
 /* element sizes */
 #define OV_FONTS_BYTES               16

@@ -10,6 +10,7 @@
  * Automation and ends; the session's memory goes with whichever of the two is last. */
 #include "snap.h"
 #include "shot.h"
+#include "color.h"
 #include "ov_layout.inc"
 #include <uiautomationclient.h>
 #include <dwmapi.h>
@@ -21,6 +22,10 @@
 #define SNAP_NODES 512   /* elements a search looks at */
 #define SNAP_CACHE 512   /* elements kept of the window under the mouse */
 #define SNAP_INPUTS 48   /* of those, and of the child windows: the ones under the mouse */
+/* Tiny UIA leaves (pin buttons, glyphs, short text runs) make the chain noisy:
+ * they cut a useful pane into chips. Keep rows and panes, not those leaves. */
+#define SNAP_MIN_W 48
+#define SNAP_MIN_H 28
 
 extern uint8_t O[]; /* the capture's state, laid out as ov_layout.inc says */
 #define STATE(type, offset) (*(type *)(O + (offset)))
@@ -39,6 +44,15 @@ typedef struct {
     uint64_t version; /* counts the targets: a search for an earlier one is dropped */
 } Request;
 
+/* An element, as the session's thread found it. The name and automation id are
+ * what make one rectangle mean something: "sidebar", "address bar", "send". Both
+ * strings are copied out of UI Automation before the element is released. */
+typedef struct {
+    RECT rc;
+    WCHAR name[64];
+    WCHAR aid[64];
+} Element;
+
 typedef struct {
     LONG refs; /* the capture's and the thread's */
     HWND overlay;
@@ -48,17 +62,29 @@ typedef struct {
     Request request;
     uint64_t version;
     int nresult;
-    RECT result[SNAP_CACHE];
+    Element result[SNAP_CACHE];
     /* the capture's thread only */
     RECT leaf, selected;
     RECT cached[SNAP_CACHE], incoming[SNAP_CACHE];
+    WCHAR cached_name[SNAP_CACHE][64], cached_aid[SNAP_CACHE][64];
+    WCHAR incoming_name[SNAP_CACHE][64], incoming_aid[SNAP_CACHE][64];
     int ncached, next_cache;
     bool manual, have_leaf;
     /* the session's thread only */
-    RECT found[SNAP_CACHE];
+    Element found[SNAP_CACHE];
 } Session;
 
 Session *snap_session; /* while an area is chosen with elements; ov_show.S asks whether there is one */
+
+/* The capture links no C runtime: copy a wide string by hand. */
+static void wcopy(WCHAR *dst, int cap, const WCHAR *src)
+{
+    int i = 0;
+    if (src)
+        for (; i < cap - 1 && src[i]; i++)
+            dst[i] = src[i];
+    dst[i] = 0;
+}
 
 static bool contains(const RECT *outer, const RECT *inner)
 {
@@ -166,6 +192,7 @@ typedef struct {
     IUIAutomationCacheRequest *cache;
     IUIAutomationCondition *all;
     void(WINAPI *leave)(void); /* CoUninitialize, once the thread is in its apartment */
+    void(WINAPI *free_str)(BSTR); /* SysFreeString, from oleaut32 */
 } Provider;
 
 typedef struct {
@@ -176,16 +203,21 @@ typedef struct {
     int visited, n; /* elements looked at; rectangles in session->found */
 } Search;
 
-static void search_cache(Search *q, RECT bounds)
+static void search_cache(Search *q, RECT bounds, const WCHAR *name, const WCHAR *aid)
 {
-    RECT *found = q->session->found, r = rect_isect(bounds, q->request->bounds);
-    if (rect_empty(&r))
+    Element *found = q->session->found, e;
+    e.rc = rect_isect(bounds, q->request->bounds);
+    if (rect_empty(&e.rc) || e.rc.right - e.rc.left < SNAP_MIN_W ||
+        e.rc.bottom - e.rc.top < SNAP_MIN_H)
         return;
     for (int i = 0; i < q->n; i++)
-        if (rect_eq(&found[i], &r))
+        if (rect_eq(&found[i].rc, &e.rc))
             return;
-    if (q->n < SNAP_CACHE)
-        found[q->n++] = r;
+    if (q->n >= SNAP_CACHE)
+        return;
+    wcopy(e.name, COUNTOF(e.name), name);
+    wcopy(e.aid, COUNTOF(e.aid), aid);
+    found[q->n++] = e;
 }
 
 static bool search_more(Search *q)
@@ -196,6 +228,52 @@ static bool search_more(Search *q)
 static bool component_type(CONTROLTYPEID type)
 {
     return type != UIA_TextControlTypeId && type != UIA_ToolTipControlTypeId && type != UIA_SeparatorControlTypeId;
+}
+
+/* The published build's UiRegionDetector asks UIA for the element AT THE POINT
+ * before it walks anywhere: that answer is exact and immediate, while a descent
+ * from the root can be cut short by the time budget on a deep Chromium tree. The
+ * control-view walker then gives the ancestors, which is what the wheel steps
+ * through. Additive: if any call fails, the root walk below still fills the
+ * cache, and search_cache clips every rect to the window we were asked about. */
+static void search_point(Search *q)
+{
+    Provider *p = q->provider;
+    IUIAutomationElement *e = NULL;
+    if (FAILED(IUIAutomation2_ElementFromPointBuildCache(p->automation, q->request->point,
+                                                        p->cache, &e)) || !e)
+        return;
+    IUIAutomationTreeWalker *walker = NULL;
+    IUIAutomation2_get_ControlViewWalker(p->automation, &walker);
+    IUIAutomationElement *cur = e;
+    for (int depth = 0; cur && depth < 8 && search_more(q); depth++) {
+        q->visited++;
+        RECT bounds = {0};
+        BOOL off = FALSE, control = FALSE;
+        CONTROLTYPEID type = 0;
+        BSTR name = NULL, aid = NULL;
+        if (SUCCEEDED(IUIAutomationElement_get_CachedBoundingRectangle(cur, &bounds)) &&
+            SUCCEEDED(IUIAutomationElement_get_CachedIsOffscreen(cur, &off)) && !off &&
+            SUCCEEDED(IUIAutomationElement_get_CachedIsControlElement(cur, &control)) && control &&
+            SUCCEEDED(IUIAutomationElement_get_CachedControlType(cur, &type)) && component_type(type)) {
+            IUIAutomationElement_get_CachedName(cur, &name);
+            IUIAutomationElement_get_CachedAutomationId(cur, &aid);
+            search_cache(q, bounds, name, aid);
+        }
+        if (name)
+            p->free_str(name);
+        if (aid)
+            p->free_str(aid);
+        IUIAutomationElement *parent = NULL;
+        bool up = walker && SUCCEEDED(IUIAutomationTreeWalker_GetParentElementBuildCache(
+                                walker, cur, p->cache, &parent));
+        IUIAutomationElement_Release(cur);
+        cur = up ? parent : NULL;
+    }
+    if (cur)
+        IUIAutomationElement_Release(cur);
+    if (walker)
+        IUIAutomationTreeWalker_Release(walker);
 }
 
 /* The raw tree below parent, one call per level, which brings everything read here.
@@ -219,6 +297,7 @@ static void search_children(Search *q, IUIAutomationElement *parent, int depth)
         RECT bounds = {0};
         BOOL offscreen = FALSE, control = FALSE;
         CONTROLTYPEID type = 0;
+        BSTR name = NULL, aid = NULL;
         q->visited++;
         if (FAILED(IUIAutomationElementArray_GetElement(children, i, &e)) || !e)
             continue;
@@ -226,11 +305,18 @@ static void search_children(Search *q, IUIAutomationElement *parent, int depth)
             SUCCEEDED(IUIAutomationElement_get_CachedIsOffscreen(e, &offscreen)) && !offscreen) {
             bool empty = rect_empty(&bounds);
             if (!empty && SUCCEEDED(IUIAutomationElement_get_CachedIsControlElement(e, &control)) && control &&
-                SUCCEEDED(IUIAutomationElement_get_CachedControlType(e, &type)) && component_type(type))
-                search_cache(q, bounds);
+                SUCCEEDED(IUIAutomationElement_get_CachedControlType(e, &type)) && component_type(type)) {
+                IUIAutomationElement_get_CachedName(e, &name);
+                IUIAutomationElement_get_CachedAutomationId(e, &aid);
+                search_cache(q, bounds, name, aid);
+            }
             if (empty || rect_has(&bounds, at.x, at.y))
                 search_children(q, e, depth + 1);
         }
+        if (name)
+            p->free_str(name);
+        if (aid)
+            p->free_str(aid);
         IUIAutomationElement_Release(e);
     }
     IUIAutomationElementArray_Release(children);
@@ -244,14 +330,20 @@ static bool provider_open(Provider *p)
     typedef HRESULT(WINAPI *PFN_CoCreateInstance)(REFCLSID, IUnknown *, DWORD, REFIID, void **);
     typedef void(WINAPI *PFN_CoUninitialize)(void);
     static const PROPERTYID kRead[] = {UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId,
-                                       UIA_IsControlElementPropertyId, UIA_IsOffscreenPropertyId};
+                                       UIA_IsControlElementPropertyId, UIA_IsOffscreenPropertyId,
+                                       UIA_NamePropertyId, UIA_AutomationIdPropertyId};
     HMODULE ole = GetModuleHandleW(L"ole32.dll");
     if (!ole)
         ole = LoadLibraryW(L"ole32.dll");
+    HMODULE aut = GetModuleHandleW(L"oleaut32.dll");
+    if (!aut)
+        aut = LoadLibraryW(L"oleaut32.dll");
     PFN_CoInitializeEx init = ole ? (PFN_CoInitializeEx)(void *)GetProcAddress(ole, "CoInitializeEx") : NULL;
     PFN_CoCreateInstance create = ole ? (PFN_CoCreateInstance)(void *)GetProcAddress(ole, "CoCreateInstance") : NULL;
     PFN_CoUninitialize leave = ole ? (PFN_CoUninitialize)(void *)GetProcAddress(ole, "CoUninitialize") : NULL;
-    if (!init || !create || !leave || FAILED(init(NULL, COINIT_MULTITHREADED)))
+    typedef void(WINAPI *PFN_FreeStr)(BSTR);
+    p->free_str = aut ? (PFN_FreeStr)(void *)GetProcAddress(aut, "SysFreeString") : NULL;
+    if (!init || !create || !leave || !p->free_str || FAILED(init(NULL, COINIT_MULTITHREADED)))
         return false;
     p->leave = leave;
     if (FAILED(create(&CLSID_CUIAutomation8, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation2, (void **)&p->automation)) ||
@@ -310,7 +402,7 @@ static void publish(Session *s, const Request *r, int n)
     AcquireSRWLockExclusive(&s->lock);
     bool current = valid && s->active && s->version == r->version;
     if (current) {
-        memcpy(s->result, s->found, (size_t)n * sizeof(RECT));
+        memcpy(s->result, s->found, (size_t)n * sizeof(Element));
         s->nresult = n;
         s->ready = true;
     }
@@ -337,10 +429,13 @@ static DWORD WINAPI snap_worker(void *arg)
         while (next_request(s, start, &r)) {
             start = GetTickCount();
             Search q = {s, &r, &p, start, 0, 0};
-            IUIAutomationElement *root = NULL;
-            if (valid_target(&r) && SUCCEEDED(IUIAutomation2_ElementFromHandle(p.automation, r.target, &root)) && root) {
-                search_children(&q, root, 0);
-                IUIAutomationElement_Release(root);
+            if (valid_target(&r)) {
+                search_point(&q); /* the exact element under the point, and its ancestors */
+                IUIAutomationElement *root = NULL;
+                if (SUCCEEDED(IUIAutomation2_ElementFromHandle(p.automation, r.target, &root)) && root) {
+                    search_children(&q, root, 0); /* the neighbours, for the wheel */
+                    IUIAutomationElement_Release(root);
+                }
             }
             publish(s, &r, q.n);
         }
@@ -433,7 +528,11 @@ static int snap_take(Session *s)
     AcquireSRWLockExclusive(&s->lock);
     if (s->ready) {
         n = s->nresult;
-        memcpy(s->incoming, s->result, (size_t)n * sizeof(RECT));
+        for (int i = 0; i < n; i++) {
+            s->incoming[i] = s->result[i].rc;
+            wcopy(s->incoming_name[i], COUNTOF(s->incoming_name[i]), s->result[i].name);
+            wcopy(s->incoming_aid[i], COUNTOF(s->incoming_aid[i]), s->result[i].aid);
+        }
         s->ready = false;
     }
     ReleaseSRWLockExclusive(&s->lock);
@@ -450,12 +549,16 @@ static void cache_merge(Session *s, int n)
             j++;
         if (j < s->ncached)
             continue;
+        int slot;
         if (s->ncached < SNAP_CACHE) {
-            s->cached[s->ncached++] = *r;
+            slot = s->ncached++;
         } else {
-            s->cached[s->next_cache] = *r;
+            slot = s->next_cache;
             s->next_cache = (s->next_cache + 1) % SNAP_CACHE;
         }
+        s->cached[slot] = *r;
+        wcopy(s->cached_name[slot], COUNTOF(s->cached_name[slot]), s->incoming_name[i]);
+        wcopy(s->cached_aid[slot], COUNTOF(s->cached_aid[slot]), s->incoming_aid[i]);
     }
 }
 
@@ -504,6 +607,47 @@ static int session_level(Session *s, const RECT *chain, int count, int received)
     return level;
 }
 
+/* colour_cells works in screen coordinates (like clip and point), but tile
+ * pixels are addressed from the virtual-screen origin: subtract vx/vy. */
+static uint32_t colour_pixel(void *ctx, int x, int y)
+{
+    const Shot *sh = (const Shot *)ctx;
+    return shot_pixel(sh, x - sh->vx, y - sh->vy);
+}
+
+/* The name of the highlighted chain entry, for the UI (and the probe tool) to
+ * show what the wheel is about to select. Screen coords: OV_HL is in the
+ * capture's client space, so it is moved back before the lookup. Returns false
+ * when this entry came from a window or a colour cell rather than UIA. */
+bool snap_hl_name(WCHAR *out, int cap, const RECT *hl_client)
+{
+    Session *s = snap_session;
+    if (!s || !cap)
+        return false;
+    const Shot *shot = (const Shot *)(O + OV_SHOT);
+    RECT hl = moved(*hl_client, shot->vx, shot->vy);
+    int best = -1;
+    uint64_t best_area = 0;
+    for (int i = 0; i < s->ncached; i++) {
+        RECT cut = rect_isect(s->cached[i], hl);
+        const WCHAR *label = s->cached_name[i][0] ? s->cached_name[i] : s->cached_aid[i];
+        if (rect_empty(&cut) || !label[0])
+            continue;
+        /* the entry whose name covers most of the highlight wins; when UIA gave
+         * no name, its AutomationId still tells the user what was selected */
+        uint64_t a = area(&cut);
+        if (a > best_area) {
+            best = i;
+            best_area = a;
+        }
+    }
+    if (best < 0)
+        return false;
+    const WCHAR *label = s->cached_name[best][0] ? s->cached_name[best] : s->cached_aid[best];
+    wcopy(out, cap, label);
+    return true;
+}
+
 /* O.chain, O.nchain, O.level and O.hl for where the mouse is, as update_chain (ov_base.S)
  * leaves them. Without a session: from the window and its child windows alone. */
 void snap_update(void)
@@ -519,8 +663,19 @@ void snap_update(void)
     HWND target = window_at(point, &bounds);
     RECT window = rect_isect(bounds, desktop), clip = target ? window : desktop;
 
-    RECT rects[SNAP_INPUTS]; /* what is under the mouse: of the session's elements, then the child windows */
+    RECT rects[SNAP_INPUTS]; /* what is under the mouse: colour cells, session elements, then child windows */
     int n = 0, received = -1;
+    int detect = STATE(int, OV_DETECT);
+    if (detect == DETECT_COLOURS || detect == DETECT_ELEMENTS) {
+        /* Colour partitions join the same chain as UIA elements: the coarse
+         * sidebar/work-area split is geometric even where UIA says nothing, and
+         * the finer controls come from the session. Scanning the tiles is
+         * synchronous but cheap: every 4th row found the same borders. */
+        ColorBox cells[COLOR_MAX];
+        int ncell = color_cells((void *)shot, colour_pixel, clip, cells, COLOR_MAX, 4);
+        for (int i = 0; i < ncell; i++)
+            add_rect(rects, &n, &cells[i], &clip, point);
+    }
     if (s) {
         received = session_follow(s, target, &bounds, point);
         for (int i = 0; i < s->ncached; i++)
@@ -547,5 +702,11 @@ void snap_update(void)
         chain[i] = moved(chain[i], -shot->vx, -shot->vy);
     STATE(int, OV_NCHAIN) = count;
     STATE(int, OV_LEVEL) = level;
-    STATE(RECT, OV_HL) = chain[level];
+    RECT *hl = &STATE(RECT, OV_HL);
+    *hl = chain[level];
+    /* OV_SNAP_NAME holds the characters themselves; pass their address, not the
+     * first eight bytes read as a pointer (which was NULL and crashed wcopy). */
+    WCHAR *name = (WCHAR *)(O + OV_SNAP_NAME);
+    if (!snap_hl_name(name, 64, hl))
+        name[0] = 0;
 }

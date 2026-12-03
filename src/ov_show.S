@@ -856,6 +856,22 @@ FUNC ov_begin
         mov byte ptr OV(OV_HAS_ACT), 0
         mov dword ptr OV(OV_PICK), -1
         mov byte ptr OV(OV_NUDGING), 0
+        mov qword ptr OV(OV_SNAP_NAME + 0), 0   /* the name of the capture before does not name this one's files */
+        mov qword ptr OV(OV_SNAP_NAME + 8), 0
+        mov qword ptr OV(OV_SNAP_NAME + 16), 0
+        mov qword ptr OV(OV_SNAP_NAME + 24), 0
+        mov qword ptr OV(OV_SNAP_NAME + 32), 0
+        mov qword ptr OV(OV_SNAP_NAME + 40), 0
+        mov qword ptr OV(OV_SNAP_NAME + 48), 0
+        mov qword ptr OV(OV_SNAP_NAME + 56), 0
+        mov qword ptr OV(OV_SNAP_NAME + 64), 0
+        mov qword ptr OV(OV_SNAP_NAME + 72), 0
+        mov qword ptr OV(OV_SNAP_NAME + 80), 0
+        mov qword ptr OV(OV_SNAP_NAME + 88), 0
+        mov qword ptr OV(OV_SNAP_NAME + 96), 0
+        mov qword ptr OV(OV_SNAP_NAME + 104), 0
+        mov qword ptr OV(OV_SNAP_NAME + 112), 0
+        mov qword ptr OV(OV_SNAP_NAME + 120), 0
         mov qword ptr [rsp + BG_PT], 0
         lea rcx, [rsp + BG_PT]
         API GetCursorPos
@@ -872,8 +888,10 @@ FUNC ov_begin
         subsd xmm0, qword ptr [rsp + BG_T0]
         movsd qword ptr OV(OV_T + OVT_TOTAL), xmm0
         cmp byte ptr OV(OV_DETECT), DETECT_ELEMENTS
+        je 4f
+        cmp byte ptr OV(OV_DETECT), DETECT_COLOURS
         jne 4f
-        call snap_begin                 /* its thread starts now, not on the way to visible */
+        call snap_begin                 /* the UIA thread starts now, not on the way to visible */
 4:
         cmp byte ptr OV(OV_PIXELS), 0
         jne .Lbg_true
@@ -1025,7 +1043,7 @@ FUNC output_image
 ENDF
 
 /* void finish(int act): ACT_COPY, ACT_SAVE or ACT_PIN the selection, ACT_OCR its text,
- * ACT_LONG a long screenshot that begins with it */
+ * ACT_LONG a long screenshot that begins with it, ACT_GIF a recording that begins with it */
 #define FI_OUT 48                       /* Img */
 #define FI_PATH 96                      /* WCHAR[MAX_PATH * 2] */
 #define FI_FRAME (FI_PATH + 2 * W_PATH_CAP)
@@ -1057,8 +1075,13 @@ FUNC finish
         jmp .Lfi_cancel
 .Lfi_notocr:
         cmp ebx, ACT_LONG
-        jne .Lfi_picture
+        jne .Lfi_notgif
         call long_begin                 /* the selection, growing as the user scrolls (scroll.c) */
+        jmp .Lfi_cancel
+.Lfi_notgif:
+        cmp ebx, ACT_GIF
+        jne .Lfi_picture
+        call rec_begin                  /* the selection, recorded as a GIF (rec.c) */
         jmp .Lfi_cancel
 .Lfi_picture:
         /* gone from the screen first: nothing is painted until the next message */
@@ -1264,6 +1287,8 @@ FUNC back_to_select
         API KillTimer
         call update_scale
         cmp byte ptr OV(OV_DETECT), DETECT_ELEMENTS
+        je 1f
+        cmp byte ptr OV(OV_DETECT), DETECT_COLOURS
         jne 1f
         call snap_begin
 1:      call update_chain
@@ -2379,6 +2404,9 @@ FUNC on_button
         je .Lob_finish
         mov ecx, ACT_LONG
         cmp ebx, B_LONG
+        je .Lob_finish
+        mov ecx, ACT_GIF
+        cmp ebx, B_GIF
         je .Lob_finish
         mov ecx, ACT_PIN
         cmp ebx, B_PIN
