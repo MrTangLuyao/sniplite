@@ -27,6 +27,10 @@ typedef struct {
     WCHAR save_dir[MAX_PATH];         /* default save location; empty: the desktop */
     WCHAR last_dir[MAX_PATH];         /* the folder of the file last saved through the save dialog */
     WCHAR block_apps[256];            /* no hotkeys while a program of these is in front: file names, | between them */
+    WCHAR llm_url[256];               /* the LLM chat completions address (llm.h) */
+    WCHAR llm_key[128];               /* its API key, sent as "Bearer"; empty: no translation */
+    WCHAR llm_model[64];
+    int llm_target;                   /* what to translate into: a lang.h LG_*, LG_AUTO = the one in use */
 } Config;
 
 void config_defaults(Config *c);             /* Snipaste-compatible: F1 / F3 / Shift+F3; Shift+F1 quick; for text F4 / Shift+F4 */

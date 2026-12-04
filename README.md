@@ -29,6 +29,7 @@
 - **Pins**: pin a screenshot on top of every other window, so it stays in view while you work
 - **Complete**: screenshots, pins, arrows, text, mosaic, spotlight, magnifier: it is all there
 - **Text recognition**: read the text in a capture, tables included; an optional module that runs entirely on your computer
+- **Translation**: translate the recognized text with a large language model (LLM) of your choice, right in the text panel
 - **Long screenshots**: scroll a page and it is stitched together as you go
 - **Clean**: no ads, open source, no logs, no data collected
 - **Multilingual**: 8 languages, following Windows unless you pick one
@@ -91,6 +92,10 @@ The parts that have to be fast (capture, composition, drawing and the capture ov
 
 Select an area and click the text button (Ctrl+O): the text appears in a panel beside the selection, where you can select, edit and copy it. A table keeps its columns and pastes into a spreadsheet as cells, or as Markdown if you prefer. Ctrl+Shift+C copies the text straight away. It needs the text recognition module (12 MB; PaddleOCR PP-OCRv6 models on ONNX Runtime, running entirely on your computer): install it on the OCR page of Settings, tick it in the installer, or use the portable version with OCR. Until it is installed, the text buttons are not shown. F4 and Shift+F4 start a capture that reads or copies the text right away.
 
+**How do I translate the text of a screenshot?**
+
+With the text in the panel, click Translate: the text goes to the language model you have set up, and the translation replaces it in the panel; click Translate again (or uncheck it) to get the text as it was read. The model, its address and the key are set on the LLM page of Settings. The default points at DeepSeek (deepseek-flash at https://api.deepseek.com/chat/completions); any service that speaks the OpenAI chat format works, local ones included. The key is stored in plain text in sniplite.ini next to the program, and each request carries the text of the selection, nothing else.
+
 **How do I take a long screenshot?**
 
 Select the area, click the long screenshot button (Ctrl+L) and scroll the page yourself. sniplite stitches what scrolls by, and a strip beside the area shows the result so far. Enter copies it and Esc cancels; you can also save it, pin it or read its text.
@@ -133,7 +138,7 @@ Yes. Run `sniplite help` to see it.
 
 ## Settings
 
-<img src="pics/ui/en.png" alt="The six pages of the settings, the shortcut list and the installer">
+<img src="pics/ui/en.png" alt="The settings pages, the shortcut list and the installer">
 
 ## Build it yourself
 

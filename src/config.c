@@ -3,6 +3,7 @@
  * without it everything uses the defaults. */
 #include "config.h"
 #include "lang.h"
+#include "llm.h"
 
 static const struct {
     const WCHAR *name;
@@ -107,6 +108,9 @@ void config_defaults(Config *c)
     c->pin_text = true;
     c->auto_update = true;
     c->exit_ask = true;
+    lstrcpynW(c->llm_url, LLM_URL_DEFAULT, COUNTOF(c->llm_url));
+    lstrcpynW(c->llm_model, LLM_MODEL_DEFAULT, COUNTOF(c->llm_model));
+    c->llm_target = LG_AUTO;
 }
 
 void config_path(WCHAR *out, int cap) { ini_path(out, cap); }
@@ -242,7 +246,27 @@ bool config_load(Config *c)
         ini_utf8(text, "quick_dir", c->save_dir, COUNTOF(c->save_dir));
     ini_utf8(text, "block_apps", c->block_apps, COUNTOF(c->block_apps));
     ini_utf8(text, "last_dir", c->last_dir, COUNTOF(c->last_dir));
+    /* the LLM's URL, key and model may hold any characters, and the file is UTF-8: through ini_utf8,
+     * not GetPrivateProfileString, which reads the file as the ANSI code page */
+    WCHAR v8[256];
+    ini_utf8(text, "llm_url", v8, COUNTOF(v8));
+    if (v8[0])
+        lstrcpynW(c->llm_url, v8, COUNTOF(c->llm_url));
+    ini_utf8(text, "llm_key", v8, COUNTOF(v8));
+    if (v8[0])
+        lstrcpynW(c->llm_key, v8, COUNTOF(c->llm_key));
+    ini_utf8(text, "llm_model", v8, COUNTOF(v8));
+    if (v8[0])
+        lstrcpynW(c->llm_model, v8, COUNTOF(c->llm_model));
     mem_free(text);
+    /* which language to translate into: its code, as `lang=` has it, or auto */
+    WCHAR tgt[64];
+    GetPrivateProfileStringW(L"sniplite", L"llm_target", L"auto", tgt, COUNTOF(tgt), path);
+    c->llm_target = LG_AUTO;
+    if (tgt[0] && !arg_eq(tgt, L"auto"))
+        for (int i = 0; i < LG_COUNT; i++)
+            if (arg_eq(tgt, lang_code(i)))
+                c->llm_target = i;
     return true;
 }
 
@@ -271,7 +295,14 @@ bool config_save(const Config *c)
     str_add(&s, c->save_dir); /* by itself: str_addf stops at 1024 characters */
     str_add(&s, L"\r\nlast_dir=");
     str_add(&s, c->last_dir);
-    str_add(&s, L"\r\n");
+    str_add(&s, L"\r\nllm_url=");
+    str_add(&s, c->llm_url);
+    str_add(&s, L"\r\nllm_key=");
+    str_add(&s, c->llm_key);
+    str_add(&s, L"\r\nllm_model=");
+    str_add(&s, c->llm_model);
+    str_addf(&s, L"\r\nllm_target=%s\r\n",
+             c->llm_target == LG_AUTO ? L"auto" : lang_code(c->llm_target));
     if (lang_choice() != LG_AUTO) /* kept by lang.c; without the line the language follows Windows */
         str_addf(&s, L"lang=%s\r\n", lang_code(lang_choice()));
     /* UTF-8 without BOM: Notepad shows the comments, and the ASCII keys/values

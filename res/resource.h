@@ -80,6 +80,7 @@
 #define IDC_O_STATUS 191
 
 /* preferences, more: ids that are free between the pages above and the installer */
+#define IDD_PAGE_LLM 117 /* and its controls, below */
 #define IDC_PIN_TOP 192
 #define IDC_PROJECT 193 /* the About page: opens the project's page */
 #define IDC_HK_LABEL6 194
@@ -100,6 +101,20 @@
 #define IDC_HK_APPS 231
 #define IDC_APP_NAME 239 /* the program's name in front of a file's */
 #define IDC_OPEN_CAPTURE 240 /* opened by hand: a capture, then quit */
+
+/* preferences: the LLM page */
+#define IDD_PAGE_LLM 117
+#define IDC_LLM_URL_LABEL 241
+#define IDC_LLM_URL 242
+#define IDC_LLM_KEY_LABEL 243
+#define IDC_LLM_KEY 244
+#define IDC_LLM_MODEL_LABEL 245
+#define IDC_LLM_MODEL 246
+#define IDC_LLM_TARGET_LABEL 247
+#define IDC_LLM_TARGET 248
+#define IDC_LLM_TEST 249
+#define IDC_LLM_STATUS 250
+#define IDC_LLM_HINT 251
 
 /* the list of programs the hotkeys step aside for (settings.c), and its text */
 #define IDD_APPS 115
