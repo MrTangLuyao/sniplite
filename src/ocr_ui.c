@@ -716,17 +716,35 @@ static void edit_make(void)
         SetFocus(U.edit);
 }
 
+/* Whether the bar shows the button: its style, not IsWindowVisible, which is false while
+ * the panel itself is hidden. */
+static bool bar_shows(HWND h)
+{
+    return h && (GetWindowLongW(h, GWL_STYLE) & WS_VISIBLE);
+}
+
+/* The buttons the bar shows, from the right. One that is hidden takes no room: with a
+ * fixed place for all four, a hidden table's copy would push the translation out of the
+ * panel's left side. */
 static void panel_layout(void)
 {
     RECT rc;
     GetClientRect(U.panel, &rc);
-    int bh = px(26), by = rc.bottom - px(44) + (px(44) - bh) / 2, cw = px(84), tw = px(72), mw = px(104), rw = px(84),
-        gap = px(8);
-    SetWindowPos(U.copy, NULL, rc.right - gap - cw, by, cw, bh, SWP_NOZORDER | SWP_NOACTIVATE);
-    SetWindowPos(U.table, NULL, rc.right - gap - cw - gap - tw, by, tw, bh, SWP_NOZORDER | SWP_NOACTIVATE);
-    SetWindowPos(U.mark, NULL, rc.right - gap - cw - gap - tw - gap - mw, by, mw, bh, SWP_NOZORDER | SWP_NOACTIVATE);
-    SetWindowPos(U.trans, NULL, rc.right - gap - cw - gap - tw - gap - mw - gap - rw, by, rw, bh,
-                 SWP_NOZORDER | SWP_NOACTIVATE);
+    int bh = px(26), by = rc.bottom - px(44) + (px(44) - bh) / 2, gap = px(8), x = rc.right - gap;
+    x -= px(84);
+    SetWindowPos(U.copy, NULL, x, by, px(84), bh, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (bar_shows(U.table)) {
+        x -= gap + px(72);
+        SetWindowPos(U.table, NULL, x, by, px(72), bh, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (bar_shows(U.mark)) {
+        x -= gap + px(104);
+        SetWindowPos(U.mark, NULL, x, by, px(104), bh, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (bar_shows(U.trans)) {
+        x -= gap + px(84);
+        SetWindowPos(U.trans, NULL, x, by, px(84), bh, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
     if (U.edit)
         SetWindowPos(U.edit, NULL, px(10), px(8), rc.right - px(10) - 1, rc.bottom - px(44) - px(8), SWP_NOZORDER | SWP_NOACTIVATE);
 }
@@ -754,9 +772,9 @@ static void panel_paint(HWND h)
         HGDIOBJ old = SelectObject(dc, U.font);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, RGB(110, 110, 110));
-        RECT r = {px(12), bar.top, rc.right - px(8) - px(84) - (IsWindowVisible(U.table) ? px(8) + px(72) : 0) -
-                                       (IsWindowVisible(U.mark) ? px(8) + px(104) : 0) -
-                                       (IsWindowVisible(U.trans) ? px(8) + px(84) : 0) - px(8), bar.bottom};
+        RECT r = {px(12), bar.top, rc.right - px(8) - px(84) - (bar_shows(U.table) ? px(8) + px(72) : 0) -
+                                       (bar_shows(U.mark) ? px(8) + px(104) : 0) -
+                                       (bar_shows(U.trans) ? px(8) + px(84) : 0) - px(8), bar.bottom};
         DrawTextW(dc, U.status, -1, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         SelectObject(dc, old);
     }
@@ -847,6 +865,7 @@ static LRESULT CALLBACK panel_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             U.as_table = SendMessageW(U.table, BM_GETCHECK, 0, 0) == BST_CHECKED;
             U.as_md = SendMessageW(U.mark, BM_GETCHECK, 0, 0) == BST_CHECKED;
             ShowWindow(U.mark, U.as_table ? SW_SHOW : SW_HIDE);
+            panel_layout(); /* the bar has one button more or less */
             if (U.as_table && U.as_md)
                 md_build();
             edit_make();
@@ -868,8 +887,8 @@ static LRESULT CALLBACK panel_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 static int bar_need(void)
 {
     int gap = px(8);
-    return px(84) + (IsWindowVisible(U.table) ? gap + px(72) : 0) + (IsWindowVisible(U.mark) ? gap + px(104) : 0) +
-           (IsWindowVisible(U.trans) ? gap + px(84) : 0) + gap;
+    return px(84) + (bar_shows(U.table) ? gap + px(72) : 0) + (bar_shows(U.mark) ? gap + px(104) : 0) +
+           (bar_shows(U.trans) ? gap + px(84) : 0) + gap;
 }
 
 static void panel_move(void)
@@ -985,6 +1004,7 @@ static void panel_fill(Result *r)
     ShowWindow(U.mark, r->table ? SW_SHOW : SW_HIDE);
     SendMessageW(U.mark, BM_SETCHECK, U.as_md ? BST_CHECKED : BST_UNCHECKED, 0);
     ShowWindow(U.trans, r->good && U.plain.n ? SW_SHOW : SW_HIDE); /* a translation belongs to the text that is here now */
+    panel_layout(); /* the bar shows other buttons now: their places follow what it shows */
     if (r->table && U.as_md)
         md_build();
     edit_make();
@@ -1051,6 +1071,7 @@ static void trans_views(void)
     bool tab = U.tab.n > 0 && !U.show_tr;
     ShowWindow(U.table, tab ? SW_SHOW : SW_HIDE);
     ShowWindow(U.mark, tab && U.as_table ? SW_SHOW : SW_HIDE);
+    panel_layout();
 }
 
 static void panel_translate(void)
