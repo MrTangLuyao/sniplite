@@ -11,6 +11,7 @@
 #include "config.h"
 #include "draw.h"
 #include "image.h"
+#include "llm.h"
 #include "resource.h"
 #include "install.h"
 #include "lang.h"
@@ -41,8 +42,9 @@ typedef HRESULT(WINAPI *PFN_DrawThemeParentBackground)(HWND, HDC, const RECT *);
 #define WM_APP_OCR_PROGRESS (WM_APP + 25) /* wParam = percent */
 #define WM_APP_OCR_DONE (WM_APP + 26)     /* wParam = OCR_GET_... */
 #define WM_APP_SAVE_FAILED (WM_APP + 27)  /* sniplite.ini could not be written */
+#define WM_APP_LLM_DONE (WM_APP + 28)     /* lParam = LlmTest*, the test of the LLM page is over */
 
-enum { PG_GENERAL, PG_CAPTURE, PG_HOTKEYS, PG_UPDATE, PG_OCR, PG_ABOUT, PG_COUNT };
+enum { PG_GENERAL, PG_CAPTURE, PG_HOTKEYS, PG_UPDATE, PG_OCR, PG_LLM, PG_ABOUT, PG_COUNT };
 enum { RI_NONE, RI_CLEAR, RI_OK, RI_FAIL, RI_HELP }; /* round icons */
 
 static struct {
@@ -62,6 +64,9 @@ static struct {
     bool reopen;     /* the language changed: show the window again, in that language */
     bool ocr_busy;   /* the text recognition module is being downloaded */
     bool ocr_auto;   /* opened to download it: begin at once */
+    bool llm_busy;   /* the LLM page's test is running */
+    bool llm_dirty;  /* one of its fields holds more than the file does */
+    bool llm_filling; /* the page is being written from the settings: its notifications mean nothing */
     bool portable;   /* the program by itself, not installed */
     volatile LONG ocr_cancel;
     POINT at;        /* where it was */
@@ -1077,6 +1082,134 @@ static void ocr_done(int result)
         daemon_cmd(L"_reload", NULL); /* its toolbar gets the text buttons */
 }
 
+/* ---- LLM page: the translation service, tested on a worker thread ---------------- */
+
+typedef struct {
+    bool ok;
+    Str text;     /* the translation, or empty */
+    WCHAR why[160]; /* why it failed */
+} LlmTest;
+
+static WCHAR *trim_ws(WCHAR *s)
+{
+    while (*s == L' ' || *s == L'\t')
+        s++;
+    for (int n = lstrlenW(s); n > 0 && (s[n - 1] == L' ' || s[n - 1] == L'\t'); n--)
+        s[n - 1] = 0;
+    return s;
+}
+
+/* The list of the languages to translate into: the one in use, then each by its own name. */
+static void llm_targets(void)
+{
+    HWND l = S.page[PG_LLM];
+    SendDlgItemMessageW(l, IDC_LLM_TARGET, CB_RESETCONTENT, 0, 0);
+    SendDlgItemMessageW(l, IDC_LLM_TARGET, CB_ADDSTRING, 0, (LPARAM)T(LLM_TARGET_AUTO));
+    for (int i = 0; i < LG_COUNT; i++)
+        SendDlgItemMessageW(l, IDC_LLM_TARGET, CB_ADDSTRING, 0, (LPARAM)lang_name(i));
+}
+
+/* The file's settings into the page's fields. */
+static void llm_show(void)
+{
+    HWND l = S.page[PG_LLM];
+    S.llm_filling = true; /* what the controls are given is the dialog speaking, not the user */
+    SetDlgItemTextW(l, IDC_LLM_URL, S.cfg.llm_url);
+    SetDlgItemTextW(l, IDC_LLM_KEY, S.cfg.llm_key);
+    SetDlgItemTextW(l, IDC_LLM_MODEL, S.cfg.llm_model);
+    SendDlgItemMessageW(l, IDC_LLM_TARGET, CB_SETCURSEL,
+                        (WPARAM)(S.cfg.llm_target == LG_AUTO ? 0 : S.cfg.llm_target + 1), 0);
+    S.llm_filling = false;
+    S.llm_dirty = false;
+}
+
+/* The page's fields into S.cfg, and to the file. */
+static void llm_fields_save(void)
+{
+    if (!S.page[PG_LLM])
+        return;
+    int caps[3] = {COUNTOF(S.cfg.llm_url), COUNTOF(S.cfg.llm_key), COUNTOF(S.cfg.llm_model)};
+    WCHAR *dst[3] = {S.cfg.llm_url, S.cfg.llm_key, S.cfg.llm_model};
+    for (int f = 0; f < 3; f++) {
+        WCHAR t[COUNTOF(S.cfg.llm_url)];
+        GetDlgItemTextW(S.page[PG_LLM], IDC_LLM_URL + 2 * f, t, caps[f]);
+        lstrcpynW(dst[f], trim_ws(t), caps[f]);
+    }
+    int i = (int)SendDlgItemMessageW(S.page[PG_LLM], IDC_LLM_TARGET, CB_GETCURSEL, 0, 0);
+    S.cfg.llm_target = i <= 0 ? LG_AUTO : i - 1; /* -1: nothing chosen yet */
+    apply();
+    S.llm_dirty = false;
+}
+
+static DWORD WINAPI llm_thread(void *p)
+{
+    LlmCfg *cfg = p;
+    LlmTest *r = mem_alloc(sizeof *r);
+    if (r)
+        r->ok = llm_translate(cfg, L"Hello, world!", &r->text, r->why, COUNTOF(r->why));
+    mem_free(cfg);
+    PostMessageW(S.dlg, WM_APP_LLM_DONE, 0, (LPARAM)r);
+    return 0;
+}
+
+static void llm_test(void)
+{
+    if (S.llm_busy)
+        return;
+    llm_fields_save();
+    if (!S.cfg.llm_url[0]) {
+        SetDlgItemTextW(S.page[PG_LLM], IDC_LLM_STATUS, T(LLM_BAD_URL));
+        return;
+    }
+    if (!S.cfg.llm_key[0]) {
+        SetDlgItemTextW(S.page[PG_LLM], IDC_LLM_STATUS, T(LLM_NO_KEY));
+        return;
+    }
+    LlmCfg *cfg = mem_alloc(sizeof *cfg);
+    if (!cfg)
+        return;
+    lstrcpynW(cfg->url, S.cfg.llm_url, COUNTOF(cfg->url));
+    lstrcpynW(cfg->key, S.cfg.llm_key, COUNTOF(cfg->key));
+    lstrcpynW(cfg->model, S.cfg.llm_model, COUNTOF(cfg->model));
+    cfg->target = S.cfg.llm_target;
+    HANDLE t = CreateThread(NULL, 0, llm_thread, cfg, 0, NULL);
+    if (!t) {
+        mem_free(cfg);
+        SetDlgItemTextW(S.page[PG_LLM], IDC_LLM_STATUS, T(LLM_FAILED));
+        return;
+    }
+    CloseHandle(t);
+    S.llm_busy = true;
+    EnableWindow(GetDlgItem(S.page[PG_LLM], IDC_LLM_TEST), FALSE);
+    SetDlgItemTextW(S.page[PG_LLM], IDC_LLM_STATUS, T(LLM_TESTING));
+}
+
+/* One line: what the answer is, with the line breaks of a model's reply turned into spaces. */
+static void llm_done(LlmTest *r)
+{
+    S.llm_busy = false;
+    EnableWindow(GetDlgItem(S.page[PG_LLM], IDC_LLM_TEST), TRUE);
+    WCHAR t[420];
+    if (r && r->ok && r->text.n) {
+        WCHAR what[256] = L"";
+        int n = 0;
+        for (const WCHAR *p = r->text.p; *p && n < COUNTOF(what) - 5; p++) /* one line: breaks become spaces */
+            what[n++] = *p == L'\r' || *p == L'\n' || *p == L'\t' ? L' ' : *p;
+        if (r->text.n > n)
+            lstrcpynW(what + n, L"...", COUNTOF(what) - n);
+        wsprintfW(t, T(LLM_TEST_OK), what);
+    } else if (r) {
+        wsprintfW(t, T(LLM_TEST_FAILED), r->why[0] ? r->why : L"error");
+    } else {
+        lstrcpynW(t, T(LLM_FAILED), COUNTOF(t));
+    }
+    SetDlgItemTextW(S.page[PG_LLM], IDC_LLM_STATUS, t);
+    if (r) {
+        str_free(&r->text);
+        mem_free(r);
+    }
+}
+
 static void ensure_ini(WCHAR *path)
 {
     config_path(path, MAX_PATH);
@@ -1091,6 +1224,8 @@ static void set_language(int lang)
 {
     lang_choose(lang);
     apply();
+    if (S.page[PG_LLM])
+        llm_targets(); /* the list speaks the language it is shown in */
     RECT rc;
     GetWindowRect(S.dlg, &rc);
     S.at.x = rc.left;
@@ -1106,7 +1241,7 @@ static void page_command(HWND page, int id, int code, HWND ctl)
         int lang = (int)SendMessageW(ctl, CB_GETCURSEL, 0, 0) - 1; /* the first entry is LG_AUTO */
         if (code != CBN_SELCHANGE || lang == lang_choice())
             return;
-        if (S.busy || S.ocr_busy) /* a worker thread is about to report to this window */
+        if (S.busy || S.ocr_busy || S.llm_busy) /* a worker thread is about to report to this window */
             SendMessageW(ctl, CB_SETCURSEL, (WPARAM)(lang_choice() + 1), 0);
         else
             set_language(lang);
@@ -1120,6 +1255,20 @@ static void page_command(HWND page, int id, int code, HWND ctl)
             *choice = i;
             apply();
         }
+        return;
+    }
+    if (id == IDC_LLM_TARGET) {
+        if (code == CBN_SELCHANGE && !S.llm_filling)
+            llm_fields_save();
+        return;
+    }
+    if (id == IDC_LLM_URL || id == IDC_LLM_KEY || id == IDC_LLM_MODEL) {
+        if (S.llm_filling)
+            return;
+        if (code == EN_CHANGE)
+            S.llm_dirty = true; /* written when the field loses focus, the page or the window closes */
+        else if (code == EN_KILLFOCUS && S.llm_dirty)
+            llm_fields_save();
         return;
     }
     if (id >= IDC_HK_FIELD1 && id <= IDC_HK_FIELD6) {
@@ -1212,6 +1361,9 @@ static void page_command(HWND page, int id, int code, HWND ctl)
         ocr_show();
         daemon_cmd(L"_reload", NULL); /* its toolbar no longer has the text buttons */
         break;
+    case IDC_LLM_TEST:
+        llm_test();
+        break;
     case IDC_U_AUTO:
         S.cfg.auto_update = IsDlgButtonChecked(page, IDC_U_AUTO) == BST_CHECKED;
         apply();
@@ -1262,7 +1414,7 @@ static void page_command(HWND page, int id, int code, HWND ctl)
             SendDlgItemMessageW(page, IDC_THEME, CB_SETCURSEL, (WPARAM)d.theme, 0);
             if (!S.portable && (autostart_on() || autostart_set(true))) /* on by default */
                 CheckDlgButton(page, IDC_AUTOSTART, BST_CHECKED);
-            if (lang_choice() != LG_AUTO && !S.busy && !S.ocr_busy) { /* as for the list of languages */
+            if (lang_choice() != LG_AUTO && !S.busy && !S.ocr_busy && !S.llm_busy) { /* as for the list of languages */
                 set_language(LG_AUTO);
                 return;
             }
@@ -1294,6 +1446,11 @@ static void page_command(HWND page, int id, int code, HWND ctl)
         } else if (page == S.page[PG_UPDATE] && !S.portable) {
             S.cfg.auto_update = d.auto_update;
             CheckDlgButton(page, IDC_U_AUTO, d.auto_update ? BST_CHECKED : BST_UNCHECKED);
+        } else if (page == S.page[PG_LLM]) { /* the key stays: a credential is no default */
+            lstrcpynW(S.cfg.llm_url, d.llm_url, COUNTOF(S.cfg.llm_url));
+            lstrcpynW(S.cfg.llm_model, d.llm_model, COUNTOF(S.cfg.llm_model));
+            S.cfg.llm_target = d.llm_target;
+            llm_show();
         }
         apply();
         break;
@@ -1394,6 +1551,12 @@ static const struct {
     {PG_UPDATE, IDC_HINT, S_U_HINT},
     {PG_OCR, IDC_O_REMOVE, S_O_REMOVE_BTN},
     {PG_OCR, IDC_HINT, S_O_HINT},
+    {PG_LLM, IDC_LLM_URL_LABEL, S_LLM_URL},
+    {PG_LLM, IDC_LLM_KEY_LABEL, S_LLM_KEY},
+    {PG_LLM, IDC_LLM_MODEL_LABEL, S_LLM_MODEL},
+    {PG_LLM, IDC_LLM_TARGET_LABEL, S_LLM_TARGET},
+    {PG_LLM, IDC_LLM_TEST, S_LLM_TEST_BTN},
+    {PG_LLM, IDC_HINT, S_LLM_HINT},
     {PG_ABOUT, IDC_TAGLINE, S_TAGLINE},
     {PG_ABOUT, IDC_LICENSE, S_A_LICENSE},
 };
@@ -1432,7 +1595,7 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         SetPropW(h, SETTINGS_MARK, (HANDLE)1);
         SetWindowTextW(h, T(SETTINGS_TITLE));
         static const int ids[PG_COUNT] = {IDD_PAGE_GENERAL, IDD_PAGE_CAPTURE, IDD_PAGE_HOTKEYS, IDD_PAGE_UPDATE,
-                                           IDD_PAGE_OCR,     IDD_PAGE_ABOUT};
+                                           IDD_PAGE_OCR,     IDD_PAGE_LLM,     IDD_PAGE_ABOUT};
         RECT rc;
         GetWindowRect(S.tabs, &rc);
         MapWindowPoints(NULL, h, (POINT *)&rc, 2);
@@ -1495,6 +1658,8 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         ShowWindow(GetDlgItem(u, IDC_U_INSTALL), SW_HIDE);
         SendDlgItemMessageW(S.page[PG_OCR], IDC_O_BAR, PBM_SETRANGE, 0, MAKELPARAM(0, 100));
         ocr_show();
+        llm_targets();
+        llm_show();
         show_hotkeys();
         HWND k = S.page[PG_HOTKEYS];
         CheckDlgButton(k, IDC_HK_FULLSCREEN, S.cfg.block_fullscreen ? BST_CHECKED : BST_UNCHECKED);
@@ -1520,10 +1685,16 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return FALSE;
     case WM_NOTIFY: {
         const NMHDR *nm = (const NMHDR *)lp;
-        if (nm->idFrom == IDC_TABS && nm->code == TCN_SELCHANGE)
+        if (nm->idFrom == IDC_TABS && nm->code == TCN_SELCHANGE) {
+            if (S.llm_dirty) /* the fields of the page being left belong in the file first */
+                llm_fields_save();
             select_page((int)SendMessageW(S.tabs, TCM_GETCURSEL, 0, 0));
+        }
         return TRUE;
     }
+    case WM_APP_LLM_DONE:
+        llm_done((LlmTest *)lp);
+        return TRUE;
     case WM_APP_UPD_CHECKED:
         upd_checked((int)wp);
         return TRUE;
@@ -1579,12 +1750,18 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         MessageBoxW(h, T(O_WRITE_FAILED), T(SETTINGS_TITLE), MB_OK | MB_ICONWARNING);
         return TRUE;
     case WM_COMMAND:
-        if (LOWORD(wp) == IDCANCEL && !S.installing) /* not while the installer is swapping files */
+        if (LOWORD(wp) == IDCANCEL && !S.installing) { /* not while the installer is swapping files */
+            if (S.llm_dirty)
+                llm_fields_save();
             EndDialog(h, 0);
+        }
         return TRUE;
     case WM_CLOSE:
-        if (!S.installing)
+        if (!S.installing) {
+            if (S.llm_dirty)
+                llm_fields_save();
             EndDialog(h, 0);
+        }
         return TRUE;
     }
     return FALSE;
@@ -1627,6 +1804,7 @@ int settings_main(HINSTANCE inst, const WCHAR *page)
     S.start_page = !page                                  ? PG_GENERAL
                    : arg_eq(page, L"update")              ? PG_UPDATE
                    : arg_eq(page, L"ocr") || S.ocr_auto   ? PG_OCR
+                   : arg_eq(page, L"llm")                 ? PG_LLM
                    : arg_eq(page, L"about")               ? PG_ABOUT
                                                           : PG_GENERAL;
     HWND open = ipc_find_dialog(SETTINGS_MARK);

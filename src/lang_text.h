@@ -555,6 +555,7 @@ X(TAB_CAPTURE, "截屏", "截圖", "Capture", "キャプチャ", "캡처", "Capt
 X(TAB_HOTKEYS, "控制", "快速鍵", "Hotkeys", "ホットキー", "단축키", "Raccourcis", "Tasten", "Atajos")
 X(TAB_UPDATE, "更新", "更新", "Update", "更新", "업데이트", "Mise à jour", "Update", "Actualización")
 X(TAB_OCR, "文字识别", "文字辨識", "OCR", "OCR", "OCR", "OCR", "OCR", "OCR")
+X(TAB_LLM, "LLM", "LLM", "LLM", "LLM", "LLM", "LLM", "LLM", "LLM")
 X(TAB_ABOUT, "关于", "關於", "About", "情報", "정보", "À propos", "Info", "Acerca de")
 X(G_AUTOSTART,
   "开机启动", "開機啟動", "Start with Windows", "Windows 起動時に実行", "Windows 시작 시 실행",
@@ -1004,6 +1005,33 @@ X(OCR_FAILED, "识别失败", "辨識失敗", "Text recognition failed", "文字
   "Échec de la reconnaissance", "Texterkennung fehlgeschlagen", "Error al reconocer el texto")
 X(OCR_COPY, "复制", "複製", "Copy", "コピー", "복사", "Copier", "Kopieren", "Copiar")
 X(OCR_TABLE, "表格", "表格", "Table", "表", "표", "Tableau", "Tabelle", "Tabla")
+X(OCR_TRANS, "翻译", "翻譯", "Translate", "翻訳", "번역", "Traduire", "Übersetzen", "Traducir")
+X(OCR_TRANS_WORKING,
+  "正在翻译...", "正在翻譯...", "Translating...", "翻訳中...", "번역 중...", "Traduction...",
+  "Übersetzung läuft...", "Traduciendo...")
+X(OCR_TRANS_BACK,
+  "已显示译文，再点一次翻译返回原文", "已顯示譯文，再點一次翻譯返回原文",
+  "Showing the translation; click Translate again for the original",
+  "訳文を表示しています。もう一度翻訳を押すと原文に戻ります",
+  "번역문을 표시 중입니다. 번역을 다시 누르면 원문으로 돌아갑니다",
+  "Traduction affichée ; recliquez sur Traduire pour retrouver l'original",
+  "Übersetzung wird angezeigt; erneut auf Übersetzen klicken für den Originaltext",
+  "Mostrando la traducción; pulsa Traducir otra vez para volver al original")
+X(LLM_NO_KEY,
+  "还没有填写 LLM 的 API 密钥，请在首选项的 LLM 页设置。", "尚未填寫 LLM 的 API 金鑰，請在偏好設定的 LLM 頁設定。",
+  "No LLM API key yet; set one on the LLM page of the preferences.",
+  "LLM の API キーが未設定です。設定の LLM ページで入力してください。",
+  "LLM API 키가 없습니다. 설정의 LLM 페이지에서 입력하세요.",
+  "Pas encore de clé API LLM ; renseignez-en une dans l'onglet LLM des préférences.",
+  "Noch kein LLM-API-Schlüssel; auf der LLM-Seite der Einstellungen festlegen.",
+  "Aún no hay clave de API LLM; configúrala en la página LLM de los ajustes.")
+X(LLM_FAILED, "翻译失败", "翻譯失敗", "Translation failed", "翻訳に失敗しました", "번역 실패", "Échec de la traduction",
+  "Übersetzung fehlgeschlagen", "Error al traducir")
+X(LLM_BAD_URL,
+  "API 地址无效，请在 LLM 页填写完整。", "API 位址無效，請在 LLM 頁填寫完整。", "The API URL is not usable; fill it in on the LLM page.",
+  "API URL が無効です。LLM ページで入力してください。", "API URL이 올바르지 않습니다. LLM 페이지에서 입력하세요.",
+  "URL de l'API inutilisable ; renseignez-la dans l'onglet LLM.", "API-URL ungültig; auf der LLM-Seite eingeben.",
+  "La URL de la API no es válida; escríbela en la página LLM.")
 
 /* ---- the long screenshot (scroll.c) ---- */
 X(LONG_HINT, "滚动页面，自动拼接", "捲動頁面，自動拼接", "Scroll the page: it is stitched as you go", "ページをスクロールすると自動でつなぎます",
@@ -1043,6 +1071,47 @@ X(O_HINT,
   "Facultatif : 12 Mo à télécharger, 23 Mo installés. Lit le texte et les tableaux d'une capture, entièrement sur cet ordinateur.\nModèles : PaddleOCR PP-OCRv6. Moteur : ONNX Runtime. Source : la page GitHub de sniplite, avec leurs licences.",
   "Optional: 12 MB Download, 23 MB installiert. Liest Text und Tabellen einer Aufnahme, vollständig auf diesem Computer.\nModelle: PaddleOCR PP-OCRv6. Laufzeit: ONNX Runtime. Geladen von der GitHub-Seite von sniplite, samt Lizenzen.",
   "Opcional: 12 MB de descarga, 23 MB instalado. Lee el texto y las tablas de una captura, todo en este equipo.\nModelos: PaddleOCR PP-OCRv6. Motor: ONNX Runtime. Se descargan de la página de sniplite en GitHub, con sus licencias.")
+
+/* ---- preferences: the LLM page (settings.c) ---- */
+X(LLM_URL, "API 地址:", "API 位址:", "API URL:", "API URL:", "API URL:", "URL de l'API :", "API-URL:", "URL de la API:")
+X(LLM_KEY, "API 密钥:", "API 金鑰:", "API key:", "API キー:", "API 키:", "Clé API :", "API-Schlüssel:", "Clave de API:")
+X(LLM_MODEL, "模型:", "模型:", "Model:", "モデル:", "모델:", "Modèle :", "Modell:", "Modelo:")
+X(LLM_TARGET, "翻译为:", "翻譯為:", "Translate into:", "翻訳先:", "번역 언어:", "Traduire en :", "Übersetzen in:",
+  "Traducir a:")
+X(LLM_TARGET_AUTO,
+  "跟随界面语言", "跟隨介面語言", "The interface language", "画面の言語に合わせる", "인터페이스 언어 따름",
+  "Comme la langue de l'interface", "Wie die Sprache der Oberfläche", "Como el idioma de la interfaz")
+X(LLM_TEST_BTN, "测试", "測試", "Test", "テスト", "테스트", "Tester", "Testen", "Probar")
+X(LLM_TESTING, "正在测试...", "正在測試...", "Testing...", "テスト中...", "테스트 중...", "Test...", "Teste...", "Probando...")
+X(LLM_TEST_OK, "翻译成功：%s", "翻譯成功：%s", "Translated: %s", "翻訳できました：%s", "번역 성공: %s", "Traduit : %s",
+  "Übersetzt: %s", "Traducido: %s")
+X(LLM_TEST_FAILED, "测试失败：%s", "測試失敗：%s", "Test failed: %s", "テスト失敗：%s", "테스트 실패: %s",
+  "Échec du test : %s", "Test fehlgeschlagen: %s", "Error en la prueba: %s")
+X(LLM_HINT,
+  "用大语言模型翻译文字（截图识别出的文字面板上的“翻译”按钮）。\n"
+  "默认 DeepSeek：地址 https://api.deepseek.com/chat/completions，密钥在 platform.deepseek.com 申请。\n"
+  "密钥以明文写在 sniplite.ini 里，请勿在公共电脑上填写。",
+  "用大型語言模型翻譯文字（截圖辨識出的文字面板上的「翻譯」按鈕）。\n"
+  "預設 DeepSeek：位址 https://api.deepseek.com/chat/completions，金鑰在 platform.deepseek.com 申請。\n"
+  "金鑰以明文寫在 sniplite.ini 裡，請勿在公用電腦上填寫。",
+  "Translates text with a large language model: the Translate button on the panel of a captured text.\n"
+  "Default: DeepSeek at https://api.deepseek.com/chat/completions; get a key at platform.deepseek.com.\n"
+  "The key is written in plain text in sniplite.ini; do not enter it on a shared computer.",
+  "大規模言語モデルでテキストを翻訳します（キャプチャの文字パネルの「翻訳」ボタン）。\n"
+  "既定は DeepSeek（https://api.deepseek.com/chat/completions）。キーは platform.deepseek.com で取得。\n"
+  "キーは sniplite.ini に平文で書かれます。共有のパソコンでは入力しないでください。",
+  "대규모 언어 모델로 텍스트를 번역합니다(캡처 텍스트 패널의 '번역' 버튼).\n"
+  "기본값은 DeepSeek(https://api.deepseek.com/chat/completions)이며 키는 platform.deepseek.com에서 발급받습니다.\n"
+  "키는 sniplite.ini에 평문으로 저장되므로 공용 컴퓨터에서는 입력하지 마세요.",
+  "Traduit du texte avec un grand modèle de langage : le bouton Traduire du panneau de texte d'une capture.\n"
+  "Par défaut : DeepSeek, https://api.deepseek.com/chat/completions ; obtenez une clé sur platform.deepseek.com.\n"
+  "La clé est écrite en clair dans sniplite.ini ; ne la saisissez pas sur un ordinateur partagé.",
+  "Übersetzt Text mit einem großen Sprachmodell: die Schaltfläche Übersetzen im Textfenster einer Aufnahme.\n"
+  "Standard: DeepSeek unter https://api.deepseek.com/chat/completions; Schlüssel auf platform.deepseek.com.\n"
+  "Der Schlüssel steht im Klartext in sniplite.ini; auf fremden Rechnern nicht eingeben.",
+  "Traduce texto con un gran modelo de lenguaje: el botón Traducir del panel de texto de una captura.\n"
+  "Por defecto: DeepSeek en https://api.deepseek.com/chat/completions; consigue una clave en platform.deepseek.com.\n"
+  "La clave se guarda en texto plano en sniplite.ini; no la introduzcas en un equipo compartido.")
 
 /* ---- the save dialog (image.S); | stands for the separator between filter parts ---- */
 X(SAVE_FILTER,

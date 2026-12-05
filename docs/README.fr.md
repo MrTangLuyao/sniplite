@@ -29,6 +29,7 @@
 - **Épingles** : épinglez une capture au-dessus de toutes les fenêtres pour la garder sous les yeux pendant que vous travaillez
 - **Complet** : captures, épingles, flèches, texte, mosaïque, projecteur, loupe : tout y est
 - **Reconnaissance de texte** : lit le texte d'une capture, tableaux compris ; un module facultatif qui fonctionne entièrement sur votre ordinateur
+- **Traduction** : traduisez le texte reconnu dans le panneau avec le grand modèle de langage (LLM) de votre choix
 - **Captures défilantes** : faites défiler une page, elle est assemblée au fur et à mesure
 - **Propre** : sans publicité, open source, sans journaux, sans collecte de données
 - **Multilingue** : 8 langues ; suit celle de Windows, sauf si vous en choisissez une

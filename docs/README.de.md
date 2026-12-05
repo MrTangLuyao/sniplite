@@ -29,6 +29,7 @@
 - **Pins**: einen Screenshot über allen Fenstern anheften, damit er beim Arbeiten im Blick bleibt
 - **Komplett**: Screenshots, Pins, Pfeile, Text, Verpixeln, Spotlight, Lupe, alles dabei
 - **Texterkennung**: liest den Text einer Aufnahme, auch Tabellen; ein optionales Modul, das vollständig auf dem eigenen Computer läuft
+- **Übersetzung**: den erkannten Text im Textfenster mit einem großen Sprachmodell (LLM) Ihrer Wahl übersetzen
 - **Scrollaufnahmen**: Seite scrollen, sie wird laufend zusammengesetzt
 - **Sauber**: keine Werbung, Open Source, keine Protokolle, keine Datensammlung
 - **Mehrsprachig**: 8 Sprachen; richtet sich nach Windows, solange Sie keine wählen
