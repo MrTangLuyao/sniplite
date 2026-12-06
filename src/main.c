@@ -624,7 +624,7 @@ static bool run_helper(const WCHAR *args, bool quiet)
     return ok;
 }
 
-/* page: NULL, or the tab to open the window on: "update", "ocr" (an open window switches) */
+/* page: NULL, or the tab to open the window on: "update", "ocr", "llm" (an open window switches) */
 bool settings_open(const WCHAR *page)
 {
     WCHAR args[40] = L" --settings ";
@@ -944,7 +944,7 @@ static int cmd_run(int argc, WCHAR **argv, const WCHAR *cwd, Str *out)
     /* sniplite was started while it runs (_again), or `settings`; `settings update`, `settings ocr`,
      * `settings about`: on that tab */
     if (arg_eq(c, L"_again") || arg_eq(c, L"settings")) {
-        static const WCHAR *pages[] = {L"update", L"ocr", L"about"};
+        static const WCHAR *pages[] = {L"update", L"ocr", L"llm", L"about"};
         const WCHAR *page = NULL;
         for (int i = 0; argc > 1 && i < COUNTOF(pages); i++)
             if (arg_eq(argv[1], pages[i]))

@@ -25,8 +25,10 @@
  * sniplite.exe --ocr-file <picture> [--tab] prints a picture's text instead (UTF-8,
  * on standard output): for scripts. */
 #include "ocr.h"
+#include "config.h"
 #include "image.h"
 #include "lang.h"
+#include "llm.h"
 #include "overlay.h"
 #include "settings.h"
 #include "shot.h"
@@ -360,6 +362,7 @@ void ocr_picture_hide(void) { job_send(OP_HIDE, NULL, NULL, NULL); }
 #define WM_APP_JOB (WM_APP + 1)  /* lParam = Wire*, from the pipe */
 #define WM_APP_DONE (WM_APP + 2) /* lParam = Result*, from the reading thread */
 #define WM_APP_EOF (WM_APP + 3)  /* the background program closed the pipe, or is gone */
+#define WM_APP_TRANS (WM_APP + 4) /* lParam = Trans*, from the translation thread */
 #define TIMER_IDLE 1
 #define TIMER_SLOW 2 /* reading takes long enough to say so */
 #define TIMER_STAY 3
@@ -368,6 +371,7 @@ void ocr_picture_hide(void) { job_send(OP_HIDE, NULL, NULL, NULL); }
 #define ID_TABLE 11
 #define ID_MD 13
 #define ID_EDIT 12
+#define ID_TRANS 14
 
 typedef struct {
     Wire wire;
@@ -375,6 +379,15 @@ typedef struct {
     Str plain, tab; /* the text line by line, and as a table when it is one */
     WCHAR why[160];
 } Result;
+
+/* A translation asked for: what to translate (a copy of the panel's own text), what came back. */
+typedef struct {
+    WCHAR *src;
+    Str text;
+    bool ok;
+    WCHAR why[160];
+    DWORD seq; /* the text it belongs to: stale answers are dropped (panel_fill) */
+} Trans;
 
 static struct {
     HWND hub;
@@ -389,6 +402,12 @@ static struct {
     bool as_md;   /* the table written as Markdown: chosen by its button, and kept for the next table */
     HWND mark;    /* that button */
     Str md;
+    HWND trans;   /* the button that asks a model for the text in another language */
+    Str tr;       /* what it answered, for as long as the text stays the same */
+    bool show_tr; /* the panel shows the translation instead of what was read */
+    bool tr_busy; /* a request is on its way */
+    bool filling; /* edit_make is putting the text in: not something the user typed */
+    DWORD tr_seq; /* counts the text that fills the panel */
     int pw;       /* the width the panel wants: more for a table */
     int table_px; /* how wide the table's columns are together */
     const WCHAR *status; /* a line at the bottom left, or NULL */
@@ -573,6 +592,17 @@ static void panel_status(const WCHAR *t)
     }
 }
 
+/* A line of the panel's own (the reason a translation failed): the buffer it lives in
+ * has to outlive the call, and its address has to change for the bar to repaint. */
+static WCHAR tr_line[320];
+
+static void panel_status_text(const WCHAR *t)
+{
+    lstrcpynW(tr_line, t, COUNTOF(tr_line));
+    U.status = NULL;
+    panel_status(tr_line);
+}
+
 /* Tab stops that make the columns of a table line up: each column as wide as its
  * widest cell. An edit control counts them in quarters of a character's width. */
 static void edit_tabs(void)
@@ -667,30 +697,54 @@ static void edit_make(void)
     RECT rc;
     GetClientRect(U.panel, &rc);
     /* shown only when its text is in it: a control that gets a scroll bar after its first paint leaves lines undrawn */
+    bool as_tab = U.as_table && !(U.show_tr && U.tr.n); /* a translation is text, not a table */
     DWORD style = WS_CHILD | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | ES_NOHIDESEL;
-    if (U.as_table)
+    if (as_tab)
         style |= WS_HSCROLL | ES_AUTOHSCROLL;
     U.edit = CreateWindowExW(0, L"EDIT", NULL, style, px(10), px(8), rc.right - px(10) - 1, rc.bottom - px(44) - px(8), U.panel,
                              (HMENU)(INT_PTR)ID_EDIT, GetModuleHandleW(NULL), NULL);
     SendMessageW(U.edit, WM_SETFONT, (WPARAM)U.font, 0);
     SendMessageW(U.edit, EM_SETLIMITTEXT, 0, 0);
-    if (U.as_table)
+    if (as_tab)
         edit_tabs();
-    const Str *t = !U.as_table ? &U.plain : U.as_md ? &U.md : &U.tab;
+    const Str *t = U.show_tr && U.tr.n ? &U.tr : !U.as_table ? &U.plain : U.as_md ? &U.md : &U.tab;
+    U.filling = true; /* what the control is given is not a change of the user's */
     SetWindowTextW(U.edit, t->n ? t->p : L"");
+    U.filling = false;
     SetWindowPos(U.edit, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     if (focus)
         SetFocus(U.edit);
 }
 
+/* Whether the bar shows the button: its style, not IsWindowVisible, which is false while
+ * the panel itself is hidden. */
+static bool bar_shows(HWND h)
+{
+    return h && (GetWindowLongW(h, GWL_STYLE) & WS_VISIBLE);
+}
+
+/* The buttons the bar shows, from the right. One that is hidden takes no room: with a
+ * fixed place for all four, a hidden table's copy would push the translation out of the
+ * panel's left side. */
 static void panel_layout(void)
 {
     RECT rc;
     GetClientRect(U.panel, &rc);
-    int bh = px(26), by = rc.bottom - px(44) + (px(44) - bh) / 2, cw = px(84), tw = px(72), mw = px(104), gap = px(8);
-    SetWindowPos(U.copy, NULL, rc.right - gap - cw, by, cw, bh, SWP_NOZORDER | SWP_NOACTIVATE);
-    SetWindowPos(U.table, NULL, rc.right - gap - cw - gap - tw, by, tw, bh, SWP_NOZORDER | SWP_NOACTIVATE);
-    SetWindowPos(U.mark, NULL, rc.right - gap - cw - gap - tw - gap - mw, by, mw, bh, SWP_NOZORDER | SWP_NOACTIVATE);
+    int bh = px(26), by = rc.bottom - px(44) + (px(44) - bh) / 2, gap = px(8), x = rc.right - gap;
+    x -= px(84);
+    SetWindowPos(U.copy, NULL, x, by, px(84), bh, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (bar_shows(U.table)) {
+        x -= gap + px(72);
+        SetWindowPos(U.table, NULL, x, by, px(72), bh, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (bar_shows(U.mark)) {
+        x -= gap + px(104);
+        SetWindowPos(U.mark, NULL, x, by, px(104), bh, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (bar_shows(U.trans)) {
+        x -= gap + px(84);
+        SetWindowPos(U.trans, NULL, x, by, px(84), bh, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
     if (U.edit)
         SetWindowPos(U.edit, NULL, px(10), px(8), rc.right - px(10) - 1, rc.bottom - px(44) - px(8), SWP_NOZORDER | SWP_NOACTIVATE);
 }
@@ -718,8 +772,9 @@ static void panel_paint(HWND h)
         HGDIOBJ old = SelectObject(dc, U.font);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, RGB(110, 110, 110));
-        RECT r = {px(12), bar.top, rc.right - px(8) - px(84) - (IsWindowVisible(U.table) ? px(8) + px(72) : 0) -
-                                       (IsWindowVisible(U.mark) ? px(8) + px(104) : 0) - px(8), bar.bottom};
+        RECT r = {px(12), bar.top, rc.right - px(8) - px(84) - (bar_shows(U.table) ? px(8) + px(72) : 0) -
+                                       (bar_shows(U.mark) ? px(8) + px(104) : 0) -
+                                       (bar_shows(U.trans) ? px(8) + px(84) : 0) - px(8), bar.bottom};
         DrawTextW(dc, U.status, -1, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         SelectObject(dc, old);
     }
@@ -746,6 +801,9 @@ static void panel_hide(bool by_user)
     if (by_user && IsWindow(U.owner))
         SetForegroundWindow(U.owner); /* the keyboard back to the capture */
 }
+
+static void panel_translate(void);
+static void trans_done(Trans *t);
 
 /* the whole text to the clipboard, and the capture is done. When the clipboard cannot be
  * had, the panel stays with its text for another try. */
@@ -793,12 +851,21 @@ static LRESULT CALLBACK panel_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return p.y >= rc.bottom - px(44) ? HTCAPTION : HTCLIENT;
     }
     case WM_COMMAND:
-        if (LOWORD(wp) == ID_COPY) {
+        if (LOWORD(wp) == ID_EDIT && HIWORD(wp) == EN_CHANGE && !U.filling) { /* edited: a translation of the text before is no use */
+            str_free(&U.tr);
+            U.show_tr = false;
+            U.tr_seq++;
+            if (IsWindow(U.trans))
+                SendMessageW(U.trans, BM_SETCHECK, BST_UNCHECKED, 0);
+        } else if (LOWORD(wp) == ID_COPY) {
             panel_copy();
+        } else if (LOWORD(wp) == ID_TRANS) {
+            panel_translate();
         } else if (LOWORD(wp) == ID_TABLE || LOWORD(wp) == ID_MD) {
             U.as_table = SendMessageW(U.table, BM_GETCHECK, 0, 0) == BST_CHECKED;
             U.as_md = SendMessageW(U.mark, BM_GETCHECK, 0, 0) == BST_CHECKED;
             ShowWindow(U.mark, U.as_table ? SW_SHOW : SW_HIDE);
+            panel_layout(); /* the bar has one button more or less */
             if (U.as_table && U.as_md)
                 md_build();
             edit_make();
@@ -807,7 +874,7 @@ static LRESULT CALLBACK panel_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         }
         return 0;
     case WM_DESTROY: /* the capture window took it along */
-        U.panel = U.edit = U.copy = U.table = U.mark = NULL;
+        U.panel = U.edit = U.copy = U.table = U.mark = U.trans = NULL;
         return 0;
     }
     return DefWindowProcW(h, m, wp, lp);
@@ -815,13 +882,23 @@ static LRESULT CALLBACK panel_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 
 /* Beside the selection: to its right, else to its left, else over its right part. As
  * wide as it wants to be where there is room for that, never in the selection's way. */
+
+/* How wide the panel has to be for the buttons its bar shows. */
+static int bar_need(void)
+{
+    int gap = px(8);
+    return px(84) + (bar_shows(U.table) ? gap + px(72) : 0) + (bar_shows(U.mark) ? gap + px(104) : 0) +
+           (bar_shows(U.trans) ? gap + px(84) : 0) + gap;
+}
+
 static void panel_move(void)
 {
     const RECT *sel = &U.at;
     MONITORINFO mi = {sizeof mi};
     GetMonitorInfoW(MonitorFromRect(sel, MONITOR_DEFAULTTONEAREST), &mi);
     const RECT *mon = &mi.rcMonitor;
-    int gap = px(8), least = px(340), pw = MAXI(U.pw, least), x;
+    int gap = px(8);
+    int least = MAXI(px(340), bar_need()), pw = MAXI(U.pw, least), x;
     int right = mon->right - gap - (sel->right + gap), left = sel->left - gap - (mon->left + gap);
     if (right >= least) {
         pw = MINI(pw, right);
@@ -877,9 +954,13 @@ static void panel_place(const Wire *w)
                                   (HMENU)(INT_PTR)ID_TABLE, wc.hInstance, NULL);
         U.mark = CreateWindowExW(0, L"BUTTON", L"Markdown", WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX | BS_PUSHLIKE, 0, 0, 0, 0, U.panel,
                                  (HMENU)(INT_PTR)ID_MD, wc.hInstance, NULL);
+        /* a switch: what it shows is which of the two the panel has */
+        U.trans = CreateWindowExW(0, L"BUTTON", T(OCR_TRANS), WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX | BS_PUSHLIKE, 0, 0, 0, 0, U.panel,
+                                  (HMENU)(INT_PTR)ID_TRANS, wc.hInstance, NULL);
         SendMessageW(U.copy, WM_SETFONT, (WPARAM)U.font, 0);
         SendMessageW(U.table, WM_SETFONT, (WPARAM)U.font, 0);
         SendMessageW(U.mark, WM_SETFONT, (WPARAM)U.font, 0);
+        SendMessageW(U.trans, WM_SETFONT, (WPARAM)U.font, 0);
         U.plain.n = U.tab.n = 0;
         U.as_table = false;
         U.status = NULL;
@@ -891,8 +972,12 @@ static void panel_place(const Wire *w)
     if (fresh) { /* empty until this selection's text is here */
         U.plain.n = U.tab.n = 0;
         U.as_table = false;
+        str_free(&U.tr); /* a translation belongs to one text only */
+        U.show_tr = false;
+        U.tr_seq++;
         ShowWindow(U.table, SW_HIDE);
         ShowWindow(U.mark, SW_HIDE);
+        ShowWindow(U.trans, SW_HIDE);
         edit_make();
         EnableWindow(U.copy, FALSE);
         panel_status(NULL);
@@ -909,23 +994,173 @@ static void panel_fill(Result *r)
     memset(&r->plain, 0, sizeof r->plain);
     memset(&r->tab, 0, sizeof r->tab);
     U.as_table = r->table;
+    /* a new text: the translation of the old one no longer fits it */
+    str_free(&U.tr);
+    U.show_tr = false;
+    U.tr_seq++;
+    SendMessageW(U.trans, BM_SETCHECK, BST_UNCHECKED, 0);
     ShowWindow(U.table, r->table ? SW_SHOW : SW_HIDE);
     SendMessageW(U.table, BM_SETCHECK, r->table ? BST_CHECKED : BST_UNCHECKED, 0);
     ShowWindow(U.mark, r->table ? SW_SHOW : SW_HIDE);
     SendMessageW(U.mark, BM_SETCHECK, U.as_md ? BST_CHECKED : BST_UNCHECKED, 0);
+    ShowWindow(U.trans, r->good && U.plain.n ? SW_SHOW : SW_HIDE); /* a translation belongs to the text that is here now */
+    panel_layout(); /* the bar shows other buttons now: their places follow what it shows */
     if (r->table && U.as_md)
         md_build();
     edit_make();
     if (!r->good)
         SetWindowTextW(U.edit, r->why); /* the reason, whole: the line at the bottom has no room for it */
     int want = r->table ? MINI(U.table_px + px(10) + GetSystemMetrics(SM_CXVSCROLL) + px(12), px(680)) : 0;
-    if (want != U.pw) { /* a table: wide enough for its columns, if the screen has the room */
+    RECT now;
+    GetWindowRect(U.panel, &now);
+    /* a table: wide enough for its columns, if the screen has the room; and always for the buttons the bar has now */
+    if (want != U.pw || bar_need() > now.right - now.left) {
         U.pw = want;
         panel_move();
     }
     EnableWindow(U.copy, U.plain.n > 0);
     panel_status(!r->good ? T(OCR_FAILED) : U.plain.n ? NULL : T(OCR_NONE));
     InvalidateRect(U.panel, NULL, FALSE);
+}
+
+/* ---- translation (llm.c): the text the panel shows, in another language ---------------- */
+
+/* The preferences' LLM page, from this helper: a process of its own, which finds the
+ * window already open, or opens one on that page. */
+static void settings_llm(void)
+{
+    WCHAR exe[MAX_PATH];
+    if (!GetModuleFileNameW(NULL, exe, COUNTOF(exe)))
+        return;
+    Str cmd = {0};
+    str_add_quoted(&cmd, exe);
+    str_add(&cmd, L" --settings llm");
+    STARTUPINFOW si = {sizeof si};
+    PROCESS_INFORMATION pi;
+    AllowSetForegroundWindow(ASFW_ANY);
+    if (cmd.p && CreateProcessW(exe, cmd.p, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    str_free(&cmd);
+}
+
+/* What the model is asked for: the text as it stands in the panel (it can be edited
+ * first), in the language the LLM page says. */
+static DWORD WINAPI trans_thread(void *arg)
+{
+    Trans *t = arg;
+    Config c;
+    config_load(&c);
+    LlmCfg cfg;
+    memset(&cfg, 0, sizeof cfg);
+    lstrcpynW(cfg.url, c.llm_url, COUNTOF(cfg.url));
+    lstrcpynW(cfg.key, c.llm_key, COUNTOF(cfg.key));
+    lstrcpynW(cfg.model, c.llm_model, COUNTOF(cfg.model));
+    cfg.target = c.llm_target;
+    t->ok = llm_translate(&cfg, t->src, &t->text, t->why, COUNTOF(t->why));
+    mem_free(t->src);
+    t->src = NULL;
+    PostMessageW(U.hub, WM_APP_TRANS, 0, (LPARAM)t);
+    return 0;
+}
+
+/* The table's buttons concern what was read; a translation is plain text. */
+static void trans_views(void)
+{
+    bool tab = U.tab.n > 0 && !U.show_tr;
+    ShowWindow(U.table, tab ? SW_SHOW : SW_HIDE);
+    ShowWindow(U.mark, tab && U.as_table ? SW_SHOW : SW_HIDE);
+    panel_layout();
+}
+
+static void panel_translate(void)
+{
+    if (U.tr_busy || !U.panel)
+        return;
+    if (SendMessageW(U.trans, BM_GETCHECK, 0, 0) != BST_CHECKED) { /* unchecked: what was read is back */
+        U.show_tr = false;
+        edit_make();
+        trans_views();
+        panel_status(NULL);
+        InvalidateRect(U.panel, NULL, FALSE);
+        return;
+    }
+    if (U.tr.n) { /* asked before: the answer is kept until the text changes */
+        U.show_tr = true;
+        edit_make();
+        trans_views();
+        panel_status_text(T(OCR_TRANS_BACK));
+        InvalidateRect(U.panel, NULL, FALSE);
+        return;
+    }
+    Config c;
+    config_load(&c);
+    if (!c.llm_url[0] || !c.llm_key[0]) { /* where that is set */
+        SendMessageW(U.trans, BM_SETCHECK, BST_UNCHECKED, 0);
+        panel_status_text(T(LLM_NO_KEY));
+        settings_llm();
+        return;
+    }
+    int n = U.edit ? GetWindowTextLengthW(U.edit) : 0;
+    Trans *t = n > 0 ? mem_alloc(sizeof *t) : NULL;
+    if (!t) {
+        SendMessageW(U.trans, BM_SETCHECK, BST_UNCHECKED, 0);
+        return;
+    }
+    t->src = mem_alloc(((size_t)n + 1) * sizeof(WCHAR));
+    if (!t->src || !GetWindowTextW(U.edit, t->src, n + 1)) {
+        mem_free(t->src);
+        mem_free(t);
+        SendMessageW(U.trans, BM_SETCHECK, BST_UNCHECKED, 0);
+        return;
+    }
+    t->seq = U.tr_seq;
+    HANDLE th = CreateThread(NULL, 0, trans_thread, t, 0, NULL);
+    if (!th) {
+        mem_free(t->src);
+        mem_free(t);
+        SendMessageW(U.trans, BM_SETCHECK, BST_UNCHECKED, 0);
+        return;
+    }
+    CloseHandle(th);
+    U.tr_busy = true;
+    EnableWindow(U.trans, FALSE); /* one at a time */
+    panel_status_text(T(OCR_TRANS_WORKING));
+}
+
+static void trans_done(Trans *t)
+{
+    U.tr_busy = false;
+    if (IsWindow(U.trans))
+        EnableWindow(U.trans, TRUE);
+    if (t && t->seq != U.tr_seq) { /* the text changed while it was away */
+        mem_free(t->src);
+        str_free(&t->text);
+        mem_free(t);
+        return;
+    }
+    bool good = t && t->ok && t->text.n;
+    if (good && IsWindow(U.trans)) {
+        str_free(&U.tr);
+        U.tr = t->text;
+        memset(&t->text, 0, sizeof t->text);
+        U.show_tr = true;
+        SendMessageW(U.trans, BM_SETCHECK, BST_CHECKED, 0);
+        edit_make();
+        trans_views();
+        panel_status_text(T(OCR_TRANS_BACK));
+        InvalidateRect(U.panel, NULL, FALSE);
+    } else if (IsWindow(U.trans)) {
+        SendMessageW(U.trans, BM_SETCHECK, BST_UNCHECKED, 0);
+        U.show_tr = false;
+        panel_status_text(t && t->why[0] ? t->why : T(LLM_FAILED));
+    }
+    if (t) {
+        mem_free(t->src);
+        str_free(&t->text);
+        mem_free(t);
+    }
 }
 
 /* ---- jobs ---- */
@@ -1020,7 +1255,7 @@ static void job_done(Result *r)
  * here: the pipe's thread posts it, and posted messages come before timers. */
 static bool at_work(void)
 {
-    return U.running || U.next || (U.panel && IsWindowVisible(U.panel)) || (N.hwnd && IsWindowVisible(N.hwnd));
+    return U.running || U.next || U.tr_busy || (U.panel && IsWindowVisible(U.panel)) || (N.hwnd && IsWindowVisible(N.hwnd));
 }
 
 static LRESULT CALLBACK hub_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
@@ -1028,6 +1263,7 @@ static LRESULT CALLBACK hub_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     switch (m) {
     case WM_APP_JOB: job_take((Wire *)lp); return 0;
     case WM_APP_DONE: job_done((Result *)lp); return 0;
+    case WM_APP_TRANS: trans_done((Trans *)lp); return 0;
     case WM_APP_EOF: U.eof = true; return 0;
     case WM_TIMER:
         if (wp == TIMER_SLOW) { /* long enough to wonder: say that it is being read */
