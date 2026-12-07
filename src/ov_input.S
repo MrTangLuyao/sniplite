@@ -805,7 +805,7 @@ FUNC on_lbutton_up
 ENDF
 
 /* void on_dblclick(POINT p): a text annotation opens for editing; elsewhere in the
- * selection (no tool, no annotation but a spotlight) copies like Enter; on the button of
+ * selection copies like Enter, even with a drawing tool selected; on the button of
  * the tool in use nothing; otherwise a press. */
 FUNC on_dblclick
         PUSHREG rbx                     /* p */
@@ -839,15 +839,13 @@ FUNC on_dblclick
         cmp dword ptr [rcx + AN_TOOL], T_SPOT
         je .Ldc_none
         cmp dword ptr [rcx + AN_TOOL], T_TEXT
-        jne .Ldc_down
+        jne .Ldc_none
         mov ecx, eax
         call text_edit
         add rsp, 32
         pop rbx
         jmp refresh
 .Ldc_none:
-        cmp dword ptr [rip + O + OV_TOOL], T_NONE
-        jne .Ldc_down
         SEL_HAS_RBX .Ldc_down
         mov rcx, rbx
         call pick_grab_at
