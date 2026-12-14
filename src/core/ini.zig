@@ -69,6 +69,7 @@ const Key = enum(u8) {
     rec_cursor,
     rec_audio,
     rec_click_fx,
+    rec_copy_file,
     color_hex,
     picker_live,
     ocr_enabled,
@@ -93,7 +94,7 @@ const flags = [_]struct { Key, Text }{
     .{ .hdr_output, "hdr_output" },                 .{ .pin_top, "pin_always_on_top" },                .{ .pin_text, "pin_text_enabled" },
     .{ .rec_border, "rec_border" },                 .{ .rec_cursor, "rec_cursor" },                    .{ .rec_click_fx, "rec_click_fx" },
     .{ .color_hex, "picker_hex_default" },          .{ .picker_live, "picker_live" },                  .{ .ocr_enabled, "ocr_enabled" },
-    .{ .ocr_preserve_table, "ocr_preserve_table" }, .{ .block_fullscreen, "yield_hotkey_fullscreen" },
+    .{ .ocr_preserve_table, "ocr_preserve_table" }, .{ .block_fullscreen, "yield_hotkey_fullscreen" }, .{ .rec_copy_file, "rec_copy_file" },
 };
 const hk = std.meta.fieldNames(Key).len;
 const bind = hk + hotkeys.len;
@@ -194,6 +195,11 @@ fn style_bit(key: Key) u8 {
     };
 }
 
+fn flag_field(cfg: anytype, key: Key) ?@TypeOf(&cfg.rec_border) {
+    inline for (flags) |flag| if (key == flag[0]) return &@field(cfg, flag[1]);
+    return null;
+}
+
 fn apply(cfg: *Config, id: u8, value: Text, preview: bool) void {
     if (id >= swatch or id == @backingInt(Key.tool_text_outline_color)) {
         const rgb = if (value.len == 7 and value[0] == '#') value[1..] else value;
@@ -230,10 +236,10 @@ fn apply(cfg: *Config, id: u8, value: Text, preview: bool) void {
         return;
     }
     if (value.len == 0 or value.len >= 64) return;
-    inline for (flags) |flag| if (key == flag[0]) {
-        @field(cfg, flag[1]) = boolean(value, preview);
+    if (flag_field(cfg, key)) |field| {
+        field.* = boolean(value, preview);
         return;
-    };
+    }
     const win = @import("builtin").os.tag == .windows;
     switch (key) {
         .lang => cfg.language = @fromBackingInt(choice(value, &languages, preview) orelse 0),
@@ -333,7 +339,7 @@ fn render(cfg: *const Config, id: usize, buf: *[32]u8) ?Text {
         return value;
     }
     const key: Key = @fromBackingInt(@as(u8, @intCast(id)));
-    inline for (flags) |flag| if (key == flag[0]) return digit(@field(cfg, flag[1]));
+    if (flag_field(cfg, key)) |field| return digit(field.*);
     return switch (key) {
         .lang => languages[@intCast(@backingInt(cfg.language))],
         .theme => themes[@intCast(@backingInt(cfg.theme))],

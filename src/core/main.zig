@@ -51,6 +51,7 @@ const NativeSettings = extern struct {
     hdr_output: bool,
     ocr_enabled: bool,
     save_jpeg: bool,
+    rec_copy_file: bool,
 };
 
 const CoreState = struct {
@@ -580,6 +581,7 @@ fn native_settings(cfg: *const config.Config, has_ocr: bool) NativeSettings {
         .rec_click_fx = cfg.rec_click_fx,
         .hdr_output = cfg.hdr_output,
         .save_jpeg = cfg.default_format == .jpeg,
+        .rec_copy_file = cfg.rec_copy_file,
         .ocr_enabled = cfg.ocr_enabled and has_ocr,
     };
 }

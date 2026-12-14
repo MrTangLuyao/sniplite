@@ -188,6 +188,7 @@ typedef struct {
     bool app_prefix, app_title, ocr_table, capture_gdi;
     int32_t fps, rec_quality, rec_kbps, rec_countdown, rec_format, rec_audio, detect_mode;
     bool rec_click_fx, hdr_output, ocr_enabled, save_jpeg;
+    bool rec_copy_file;
 } snip_settings_t;
 
 snip_settings_t snip_core_settings(void);
