@@ -246,6 +246,34 @@ void win_notice_saved(const char *title, const WCHAR *path, const RECT *monitor)
     show_notice(at, win_label(text, title), path, true, monitor ? 3000 : path ? 2000 : 4000);
 }
 
+bool win_clipboard_write_file(HWND owner, const WCHAR *path) {
+    /* CF_HDROP 只传文件名。零初始化为路径列表补齐第二个结束符。 */
+    size_t bytes = ((size_t)lstrlenW(path) + 1) * sizeof(WCHAR);
+    HGLOBAL mem = GlobalAlloc(GHND, sizeof(DROPFILES) + bytes + sizeof(WCHAR));
+    if (!mem) return false;
+    DROPFILES *drop = GlobalLock(mem);
+    if (!drop) {
+        GlobalFree(mem);
+        return false;
+    }
+    drop->pFiles = sizeof(*drop);
+    drop->fWide = TRUE;
+    memcpy(drop + 1, path, bytes);
+    GlobalUnlock(mem);
+
+    /* 仅在剪贴板被短暂占用时重试，保存好的文件不受影响。 */
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        if (attempt) Sleep(10);
+        if (!OpenClipboard(owner)) continue;
+        bool ok = EmptyClipboard() && SetClipboardData(CF_HDROP, mem);
+        CloseClipboard();
+        if (ok) return true;
+        break;
+    }
+    GlobalFree(mem);
+    return false;
+}
+
 /* Take the short preview before ownership of the movable block
  * passes to the clipboard. Do not put private text in the window title. */
 static bool publish_text(HWND hwnd, HGLOBAL mem, const WCHAR *buf, const POINT *at) {

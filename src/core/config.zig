@@ -313,6 +313,7 @@ pub const Config = struct {
     rec_border: bool = true,
     rec_cursor: bool = true,
     rec_click_fx: bool = false,
+    rec_copy_file: bool = true,
     rec_audio: i32 = 0,
 
     // Color Picker
@@ -454,6 +455,7 @@ pub const Config = struct {
                 self.rec_border = def.rec_border;
                 self.rec_cursor = def.rec_cursor;
                 self.rec_click_fx = def.rec_click_fx;
+                self.rec_copy_file = def.rec_copy_file;
                 self.rec_audio = def.rec_audio;
             },
             4 => {

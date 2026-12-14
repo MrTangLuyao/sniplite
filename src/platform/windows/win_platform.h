@@ -156,6 +156,7 @@ void win_ime_set_caret(void *ctx, int32_t display_index, snip_rect_t caret_rect)
 /* Clipboard, BMP/file saving, Pin windows, and Win32 Prefs (win_io.c). */
 bool win_clipboard_write_image(void *ctx, const uint32_t *px, int32_t w, int32_t h, int32_t stride);
 bool win_clipboard_write_text(void *ctx, const char *text_utf8, size_t len);
+bool win_clipboard_write_file(HWND owner, const WCHAR *path);
 bool win_image_save_file(void *ctx,
                          const char *path_utf8,
                          snip_image_format_t format,

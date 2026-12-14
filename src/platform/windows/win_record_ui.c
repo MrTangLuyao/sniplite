@@ -387,7 +387,11 @@ static void record_save(void) {
         const char *msg = FAILED(g_rec.result) ? "Recording failed. Temporary file retained" : "Save failed. Temporary file retained";
         MessageBoxW(NULL, temp, win_label(text, msg), MB_ICONWARNING);
     } else {
-        win_notice_saved("Recording saved", path, &g_rec.work);
+        const char *title = "Recording saved";
+        if (snip_core_settings().rec_copy_file)
+            title = win_clipboard_write_file(g_rec.bar_hwnd, path)
+                ? "Copied" : "Copy failed";
+        win_notice_saved(title, path, &g_rec.work);
     }
     win_rec_cleanup();
 }
