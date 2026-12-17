@@ -415,7 +415,11 @@ pub const OverlaySession = struct {
         self.selection = .{};
         self.snap_count = 0;
         self.snap_index = 0;
-        self.active_tool = .none;
+        // Keep the tool picked last time preselected for the next capture.
+        self.active_tool = if (self.cfg.remember_tools and self.cfg.last_tool <= @backingInt(ToolKind.star))
+            @fromBackingInt(@intCast(self.cfg.last_tool))
+        else
+            .none;
         self.picked_anno = null;
         self.typing_text = false;
         self.key_focus = false;
@@ -2267,6 +2271,7 @@ pub const OverlaySession = struct {
             self.cfg.shape_tool = @backingInt(self.groups.shape);
             self.cfg.brush_tool = @backingInt(self.groups.brush);
             self.cfg.stroke_choice = self.groups.stroke;
+            if (tool != .none) self.cfg.last_tool = @backingInt(tool);
         }
     }
 

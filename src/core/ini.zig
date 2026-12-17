@@ -22,6 +22,7 @@ const audio = [_]Text{ "off", "system", "mic", "both" };
 const patterns = [_]Text{ "solid", "dashed", "dotted" };
 const shapes = [_]Text{ "rectangle", "ellipse", "star" };
 const shape_ids = [_]u8{ 1, 2, 12 };
+const tool_ids = [_]u8{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
 const filenames = [_]Text{
     "sniplite_yyyy-MM-dd_HH-mm-ss",   "sniplite_yyyyMMdd_HHmmss",
     "Screenshot_yyyy-MM-dd_HH-mm-ss", "Screenshot_yyyyMMdd_HHmmss",
@@ -52,6 +53,7 @@ const Key = enum(u8) {
     detect,
     rotate,
     remember_tools,
+    last_tool,
     capture,
     hdr_output,
     image_format,
@@ -170,6 +172,7 @@ fn preview_key(key: Text) ?u8 {
         .{ "capture_gdi", .capture },          .{ "pin_always_on_top", .pin_top },                .{ "pin_text_enabled", .pin_text },
         .{ "picker_hex_default", .color_hex }, .{ "yield_hotkey_fullscreen", .block_fullscreen }, .{ "shape_tool", .tool_shape },
         .{ "brush_tool", .tool_brush },        .{ "stroke_choice", .tool_stroke },                .{ "uniform_arrow", .tool_arrow_head },
+        .{ "last_tool", .last_tool },
         .{ "rec_follow_save", .rec_previous },
     };
     for (aliases) |pair| if (eq(key, pair[0])) return @backingInt(pair[1]);
@@ -313,6 +316,13 @@ fn apply(cfg: *Config, id: u8, value: Text, preview: bool) void {
             const bit = style_bit(key);
             if (eq(value, "on")) cfg.text_style |= bit else if (eq(value, "off")) cfg.text_style &= ~bit;
         },
+        .last_tool => {
+            const n = decimal(value) orelse return;
+            for (tool_ids) |tool| if (n == tool) {
+                cfg.last_tool = tool;
+                break;
+            };
+        },
         else => unreachable,
     }
 }
@@ -369,6 +379,7 @@ fn render(cfg: *const Config, id: usize, buf: *[32]u8) ?Text {
         .tool_arrow_pattern => if (cfg.stroke_choice >= 3) patterns[cfg.stroke_choice % 3] else null,
         .tool_arrow_head => if (cfg.arrow_uniform()) "uniform" else "tapered",
         .tool_text_bold, .tool_text_italic, .tool_text_shadow, .tool_text_outline => if (cfg.text_style & style_bit(key) != 0) "on" else "off",
+        .last_tool => std.fmt.bufPrint(buf, "{d}", .{cfg.last_tool}) catch unreachable,
         else => unreachable,
     };
 }
