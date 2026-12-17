@@ -7,7 +7,7 @@ plutil -lint "$plist"
 codesign --verify --strict "$app"
 min_os=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")
 test "${min_os%%.*}" -ge 15
-test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = io.github.nkbai.sniplite
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = io.github.mrtangluyao.sniplite-next
 arch=$(lipo -archs "$bin")
 case "$arch" in arm64|x86_64) ;; *) exit 1 ;; esac
 binary_os=$(xcrun vtool -show-build "$bin" | awk '$1 == "minos" {print $2}')

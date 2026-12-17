@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 
 tag="${1:?Usage: bash scripts/release.sh vVERSION ASSET_DIRECTORY}"
 assets="${2:?Usage: bash scripts/release.sh vVERSION ASSET_DIRECTORY}"
-repo=nkbai/sniplite
+repo="${RELEASE_REPO:-${GITHUB_REPOSITORY:-MrTangLuyao/sniplite}}"
 version=$(sed -n 's/^pub const version = "\([0-9.]*\)";.*/\1/p' src/core/config.zig)
 if [ "$tag" != "v$version" ]; then
     echo "Release tag must match src/core/config.zig: v$version" >&2
@@ -38,4 +38,6 @@ gh release create "$tag" --repo "$repo" --verify-tag --draft \
     --title "sniplite $version - macOS 15+ and Windows" --notes-file docs/RELEASE.md \
     "$assets/sniplite.exe" "$assets/sniplite-macOS-arm64.dmg" \
     "$assets/sniplite-macOS-x86_64.dmg" "$assets/SHA256SUMS"
-gh release edit "$tag" --repo "$repo" --draft=false --latest
+if [ "${PUBLISH_RELEASE:-0}" = 1 ]; then
+    gh release edit "$tag" --repo "$repo" --draft=false --latest
+fi

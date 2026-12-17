@@ -20,7 +20,7 @@ pub const Status = enum(u32) {
     install_error,
 };
 
-pub const repository = "nkbai/sniplite";
+pub const repository = "MrTangLuyao/sniplite";
 const tag_prefix = "https://github.com/" ++ repository ++ "/releases/tag/";
 
 // Reject prereleases, trailing paths and oversized version components.

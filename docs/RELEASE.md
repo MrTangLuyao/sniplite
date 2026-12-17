@@ -1,6 +1,9 @@
 # sniplite for macOS 15+ and Windows
 
-This is the first macOS-focused release of the `nkbai/sniplite` fork.
+Native macOS 15+ packages alongside the existing Windows implementation.
+This draft contains the three CI-built downloads. Maintainers should review
+signing, release notes and additional Windows installer/OCR packages before
+publishing it.
 
 ## Downloads
 
@@ -22,8 +25,9 @@ archive from the upstream project.
 - Built-in offline Apple Vision OCR, loaded on first use, with table column
   recovery and a bounded background queue.
 - Region capture avoids requesting unrelated displays.
-- Both platforms check for application updates in `nkbai/sniplite`.
-- Version tags automatically build and publish all three downloads.
+- Both platforms continue to check for updates in `MrTangLuyao/sniplite`.
+- Version tags automatically build all three downloads and create a release
+  draft for review, without changing the public latest release.
 
 ## Installation And Verification
 
@@ -32,6 +36,10 @@ community test builds, not Developer ID-signed distribution packages.
 Gatekeeper may block opening them. Verify the checksum and source before
 using the macOS Privacy & Security "Open Anyway" option; do not disable
 Gatekeeper globally.
+
+If macOS says the application is damaged despite a valid release checksum and
+`codesign --verify --strict /Applications/sniplite.app` passing, see
+`docs/MACOS.md` for the application-scoped quarantine troubleshooting steps.
 
 Drag `sniplite.app` into Applications, launch that copy and grant Screen
 Recording permission. Accessibility is optional for advanced input features.

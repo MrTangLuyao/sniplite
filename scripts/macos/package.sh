@@ -33,7 +33,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <dict>
   <key>CFBundleName</key><string>sniplite</string>
   <key>CFBundleDisplayName</key><string>sniplite</string>
-  <key>CFBundleIdentifier</key><string>io.github.nkbai.sniplite</string>
+  <!-- Preserve the existing macOS privacy and preferences identity. -->
+  <key>CFBundleIdentifier</key><string>io.github.mrtangluyao.sniplite-next</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleLocalizations</key>
   <array>

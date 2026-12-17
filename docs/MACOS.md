@@ -1,6 +1,6 @@
 # sniplite for macOS
 
-This fork targets macOS 15 or later, with separate native arm64 (Apple Silicon)
+The macOS backend targets macOS 15 or later, with separate native arm64 (Apple Silicon)
 and x86_64 (Intel) packages. It keeps the Zig core and Objective-C/AppKit host.
 There is no Electron, Qt, Swift runtime bundle, ONNX runtime or bundled OCR model.
 
@@ -34,7 +34,8 @@ bash scripts/macos/verify.sh zig-out/sniplite.app zig-out/sniplite-macOS-arm64.d
 
 `ZIG=/absolute/path/to/zig` selects a compiler without changing your PATH.
 CI builds both macOS architectures and the Windows x64 portable executable.
-Branch builds upload workflow artifacts; version tags also publish a GitHub Release.
+Branch builds upload workflow artifacts; upstream version tags also create a
+GitHub Release draft for maintainer review.
 `test-macos` is a host-native integration test; run it without a cross target.
 
 ## Install And Permissions
@@ -59,9 +60,34 @@ xcrun notarytool submit zig-out/sniplite-macOS-arm64.dmg --keychain-profile YOUR
 xcrun stapler staple zig-out/sniplite-macOS-arm64.dmg
 ```
 
-Public downloads should be signed and notarized; current artifacts and releases
-are ad hoc-signed test builds, not notarized releases. This fork uses the independent bundle ID
-`io.github.nkbai.sniplite`, so privacy grants are separate from upstream.
+Public downloads should be signed and notarized; default artifacts are
+ad hoc-signed test builds, not notarized releases. The existing bundle ID
+`io.github.mrtangluyao.sniplite-next` is preserved.
+
+### Gatekeeper Troubleshooting
+
+An unnotarized download can be blocked with an "is damaged" or "move to Trash"
+message even when its signature is intact. First verify the release's
+`SHA256SUMS` and check the installed bundle:
+
+```sh
+# Run inside the directory containing the three downloads and SHA256SUMS.
+shasum -a 256 -c SHA256SUMS
+codesign --verify --strict --verbose=2 /Applications/sniplite.app
+```
+
+Use Privacy & Security > Open Anyway if available. Only if you trust the source,
+the checks above pass, and that option does not work, remove quarantine from
+this application alone:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/sniplite.app
+open /Applications/sniplite.app
+```
+
+Do not disable Gatekeeper globally, re-sign an unexplained damaged download,
+or remove quarantine from unrelated files. This exception is not notarization;
+browser downloads of later test builds may need the same verification again.
 
 ## Shortcuts And CLI
 
@@ -109,17 +135,14 @@ Measured on an Apple Silicon Mac running macOS 26.4.1, Zig 0.17.1, small build:
 
 | Artifact | Bytes |
 | --- | ---: |
-| Signed arm64 executable | 595,840 |
-| arm64 DMG | 558,650 |
-| Signed x86_64 executable | 677,040 |
-| x86_64 DMG | 591,839 |
-| Unsigned arm64 fast executable | 761,352 |
+| Signed arm64 executable | 595,856 |
+| arm64 DMG | 558,694 |
+| Signed x86_64 executable | 677,056 |
+| x86_64 DMG | 592,224 |
 
 Before opening Preferences or performing OCR, idle RSS was approximately
 48 MiB and CPU read 0.0%; `vmmap` reported about 25 MiB physical footprint.
 These are local observations, not memory guarantees or macOS 15 benchmarks.
-The unsigned arm64 small executable was 580,664 bytes, versus 596,952 bytes
-for the unmodified upstream source built with the same compiler.
 
 Core regression tests, real Vision OCR, bundle signatures, deployment targets,
 CLI region output (320 x 240) and interactive capture/cancel were verified
@@ -128,16 +151,22 @@ hardware still need manual verification; the Intel build was cross-compiled.
 
 ## Releases
 
-Application updates on both platforms point to `nkbai/sniplite`. macOS selects
+Application updates on both platforms continue to point to `MrTangLuyao/sniplite`. macOS selects
 the matching architecture's DMG. Push a stable `v<version>` tag matching
-`src/core/config.zig`; CI publishes the two DMGs, portable `sniplite.exe` and
-`SHA256SUMS` after all builds pass. Release notes come from `docs/RELEASE.md`;
+`src/core/config.zig`; upstream CI creates a draft with the two DMGs, portable
+`sniplite.exe` and `SHA256SUMS` after all builds pass. It does not publish the
+draft or replace the latest release automatically. Maintainers can add the
+existing Windows installer/OCR packages, sign/notarize macOS packages and
+update checksums before publication. Release notes come from `docs/RELEASE.md`;
 update them with the version before tagging.
 
 To publish already-built files locally, place the three exact filenames in
 one directory and run `bash scripts/release.sh v<version> /path/to/assets`.
 The script requires an authenticated GitHub CLI, checks that the remote tag
 matches the checkout, and refuses to overwrite an existing release.
+`RELEASE_REPO=owner/repo` overrides the repository (default: `GITHUB_REPOSITORY`,
+or `MrTangLuyao/sniplite` outside Actions). Set `PUBLISH_RELEASE=1` only when
+the three-file release is ready to be public and marked as latest.
 
 The old optional macOS OCR packaging scripts remain as upstream reference;
 they are not used by this build. Existing OCR files outside the app are left

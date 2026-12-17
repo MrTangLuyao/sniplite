@@ -64,6 +64,7 @@ test "updates accept only this platform's repository and stable tags" {
     inline for ([_][]const u8{ "v2.1-beta", "v01.2", "v2.1/extra", "v65536.1", "v2.1.2.3" }) |bad|
         try std.testing.expectEqual(update.Status.invalid, update.check_release(base ++ bad, &tag));
     try std.testing.expectEqual(update.Status.invalid, update.check_release("https://github.com/untrusted/sniplite/releases/tag/v99.0", &tag));
+    try std.testing.expectEqual(update.Status.invalid, update.check_release("https://github.com/nkbai/sniplite/releases/tag/v99.0", &tag));
 }
 
 test "macOS built-in OCR page does not expose module installation" {

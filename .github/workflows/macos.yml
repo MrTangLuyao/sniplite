@@ -75,7 +75,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'nkbai/sniplite'
+    if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'MrTangLuyao/sniplite'
     needs: [build, windows]
     runs-on: ubuntu-24.04
     permissions:
@@ -90,7 +90,7 @@ jobs:
           pattern: sniplite-*
           merge-multiple: true
           path: release-assets
-      - name: Publish three downloads and checksums
+      - name: Create release draft with three downloads and checksums
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}

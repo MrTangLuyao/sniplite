@@ -2098,7 +2098,7 @@ static double prefs_now_ms(void) {
     char cfg_path[1024];
     switch (act) {
         case 1:
-            [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"https://github.com/nkbai/sniplite"]];
+            [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"https://github.com/MrTangLuyao/sniplite"]];
             break;
         case 2:
             if (macos_config_path(self.macContext, cfg_path, sizeof(cfg_path)) > 0) {
@@ -2143,7 +2143,7 @@ static double prefs_now_ms(void) {
             macos_update_start(self.macContext, act == 12);
             break;
         case 13:
-            [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"https://github.com/nkbai/sniplite/releases/latest"]];
+            [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"https://github.com/MrTangLuyao/sniplite/releases/latest"]];
             break;
         case 16:
             [self applyField];
