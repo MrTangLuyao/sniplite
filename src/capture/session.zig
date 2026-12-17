@@ -484,6 +484,10 @@ pub const OverlaySession = struct {
         };
     }
 
+    pub fn skips_display(self: *const OverlaySession, bounds: Rect) bool {
+        return self.capture_target == .region and !self.requires_display(bounds);
+    }
+
     // A host may ask for the next confirmed selection or request physical
     // desktop pixels immediately. A direct read never presents the overlay.
     pub fn capture_to(self: *OverlaySession, full: bool, requested: ?*const Rect, sink: CaptureSink, ctx: ?*anyopaque) bool {

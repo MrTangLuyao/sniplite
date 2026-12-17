@@ -129,6 +129,7 @@ void snip_core_show_tooltip(void);
 bool snip_core_direct_capture(void);
 /* During capture_begin, would dropping this physical display truncate the request? */
 bool snip_core_capture_requires(snip_rect_t bounds);
+bool snip_core_capture_skips(snip_rect_t bounds);
 /* 0 normal, 1 frozen picker, 2 live requested, 3 editor swatch sampler. */
 int32_t snip_core_picker_mode(void);
 void snip_core_picker_cursor(uint32_t *pixels, int32_t side);

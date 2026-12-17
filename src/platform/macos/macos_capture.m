@@ -399,6 +399,7 @@ bool macos_capture_begin(void *ctx, snip_display_list_t *out_displays) {
         shot->scale = fmax(screen.backingScaleFactor, 1.0);
         shot->width = layout[i].right - layout[i].left;
         shot->height = layout[i].bottom - layout[i].top;
+        if (direct && snip_core_capture_skips(layout[i])) continue;
         SCDisplay *target = filtered ? match_display(sc_content, shot->display) : nil;
         shot->read = request_shot(shot, target, hdr);
     }
@@ -414,6 +415,7 @@ bool macos_capture_begin(void *ctx, snip_display_list_t *out_displays) {
     bool missing = false;
     for (int i = 0; i < n; i++) {
         PendingShot *shot = &shots[i];
+        if (direct && snip_core_capture_skips(layout[i])) continue;
         CGDirectDisplayID disp_id = shot->display;
         CGFloat scale = shot->scale;
         CGImageRef img = shot->read ? shot->read() : NULL;

@@ -273,7 +273,6 @@ static void cli_dispatch(int fd, const cli_request_t *r) {
     case CLI_SETTINGS:
         if (active || r->page > 10) break;
         macos_settings_show_page(mac, r->page == 10 ? 5 : r->page);
-        if (r->page == 10 && macos_ocr_refresh() != 1) macos_ocr_change(YES);
         cli_reply(fd, [(__bridge NSWindow *)mac->prefs_window isVisible] ? 0 : CLI_FAILED, nil);
         return;
     case CLI_PIN: {
@@ -287,7 +286,7 @@ static void cli_dispatch(int fd, const cli_request_t *r) {
     case CLI_PICK:
     case CLI_OCR:
         if (active) break;
-        if (r->verb == CLI_OCR && macos_ocr_refresh() != 1) break;
+        if (r->verb == CLI_OCR) macos_ocr_refresh();
         snip_core_on_action(r->verb == CLI_PICK ? SNIP_ACTION_COLOR_PICK :
                             r->flags & CLI_COPY ? SNIP_ACTION_OCR_COPY : SNIP_ACTION_OCR_SHOW);
         cli_reply(fd, snip_core_is_capturing() ? 0 : CLI_FAILED, nil);

@@ -20,7 +20,8 @@ pub const Status = enum(u32) {
     install_error,
 };
 
-const tag_prefix = "https://github.com/MrTangLuyao/sniplite/releases/tag/";
+pub const repository = "nkbai/sniplite";
+const tag_prefix = "https://github.com/" ++ repository ++ "/releases/tag/";
 
 // Reject prereleases, trailing paths and oversized version components.
 fn parse(text: []const u8) ?u64 {

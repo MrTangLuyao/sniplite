@@ -5,7 +5,12 @@
 
 set -euo pipefail
 app="${1:-zig-out/sniplite.app}"
-out="$(dirname "$app")/sniplite-macOS-arm64.dmg"
+arch=$(lipo -archs "$app/Contents/MacOS/sniplite")
+case "$arch" in
+    arm64|x86_64) ;;
+    *) echo "Expected a single arm64 or x86_64 executable, got: $arch" >&2; exit 1 ;;
+esac
+out="$(dirname "$app")/sniplite-macOS-$arch.dmg"
 stage=$(mktemp -d)
 volume="$stage/sniplite"
 mounted=false
@@ -18,7 +23,8 @@ cleanup() {
 trap cleanup EXIT
 
 xcrun clang -fobjc-arc -framework Cocoa scripts/macos/dmg_background.m -o "$stage/background"
-hdiutil create -quiet -size 8m -fs HFS+ -volname sniplite "$stage/install.dmg"
+size_kib=$(du -sk "$app" | awk '{print $1}')
+hdiutil create -quiet -size "$((size_kib + 8192))k" -fs HFS+ -volname sniplite "$stage/install.dmg"
 hdiutil attach -quiet -noautoopen -mountpoint "$volume" "$stage/install.dmg"
 mounted=true
 # Cloud folders can attach Finder metadata after the app is signed.
@@ -29,6 +35,7 @@ mkdir "$volume/.background"
 "$stage/background" "$volume/.background/install.tiff"
 
 # Refuse to change a different sniplite disk if one is already open.
+if [ "${DMG_FINDER_LAYOUT:-1}" = 1 ]; then
 osascript - "$volume" <<'APPLESCRIPT'
 on run argv
     set root to item 1 of argv
@@ -61,6 +68,7 @@ for ((i=0; i<50; ++i)); do
     sleep 0.1
 done
 test -s "$volume/.DS_Store"
+fi
 hdiutil detach "$volume" -quiet
 mounted=false
 hdiutil convert -quiet "$stage/install.dmg" -format UDZO -imagekey zlib-level=9 -o "$stage/final.dmg"

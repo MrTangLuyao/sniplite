@@ -11,6 +11,7 @@ BIN="${1:?missing executable}"
 ICON="${2:?missing app icon}"
 OUT="${3:?missing output directory}"
 BUDGET="${4:?missing size target}"
+MIN_OS="${5:-15.0}"
 # Cloud-backed directories can add Finder metadata while codesign is running.
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
@@ -32,8 +33,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <dict>
   <key>CFBundleName</key><string>sniplite</string>
   <key>CFBundleDisplayName</key><string>sniplite</string>
-  <!-- Preserve the existing macOS privacy and preferences identity. -->
-  <key>CFBundleIdentifier</key><string>io.github.mrtangluyao.sniplite-next</string>
+  <key>CFBundleIdentifier</key><string>io.github.nkbai.sniplite</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleLocalizations</key>
   <array>
@@ -45,7 +45,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$VERSION</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSMinimumSystemVersion</key><string>$MIN_OS</string>
   <key>LSUIElement</key><true/>
   <key>LSEnvironment</key><dict><key>MallocLargeCache</key><string>0</string></dict>
   <key>NSHighResolutionCapable</key><true/>
@@ -100,4 +100,5 @@ mkdir -p "$OUT"
 rm -rf "$DEST"
 mv "$APP" "$DEST"
 echo "Packaged $DEST (signed with: ${SIGN_ID:-ad hoc})"
+echo "Executable: $size bytes; app: $(du -sk "$DEST" | awk '{print $1}') KiB on disk"
 bash scripts/macos/package_dmg.sh "$DEST"

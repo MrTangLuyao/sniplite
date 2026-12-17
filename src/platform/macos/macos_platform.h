@@ -153,10 +153,9 @@ void macos_text_rasterize(void *ctx,
                           int32_t height,
                           int32_t stride_bytes);
 
-/* Optional OCR-2 module and local worker (macos_ocr.m). */
+/* System-provided offline Vision OCR (macos_ocr.m). */
 int macos_ocr_refresh(void);
 bool macos_ocr_active(void);
-void macos_ocr_change(BOOL install);
 bool macos_ocr_request(const uint32_t *px, int w, int h, int stride, void (^complete)(NSData *));
 
 /* Clipboard, ImageIO codec, Pin panels, OCR results, and AppKit prefs (macos_io.m). */
