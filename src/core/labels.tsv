@@ -191,6 +191,7 @@ set_color_picker_hotkey	Set picker shortcut	设置取色快捷键	設定取色�
 on_device_ocr_engine	On-Device OCR Engine	本地文字识别引擎	本機文字辨識引擎	ローカル文字認識	로컬 문자 인식	OCR sur l’appareil	Lokale Texterkennung	OCR local
 the_system_reads_text_and	Text and tables are recognized on this device.	在本机识别截图中的文字和表格。	在本機辨識擷取畫面中的文字和表格。	このデバイスで文字や表を認識します。	이 기기에서 텍스트와 표를 인식합니다.	Lit le texte et les tableaux sur cet appareil.	Erkennt Text und Tabellen auf diesem Gerät.	Reconoce texto y tablas en este dispositivo.
 ocr_ready	PP-OCRv6 installed	PP-OCRv6 已安装	PP-OCRv6 已安裝	PP-OCRv6 インストール済み	PP-OCRv6 설치됨	PP-OCRv6 installé	PP-OCRv6 installiert	PP-OCRv6 instalado
+vision_ocr_ready	Apple Vision	Apple Vision	Apple Vision	Apple Vision	Apple Vision	Apple Vision	Apple Vision	Apple Vision
 ocr_missing	PP-OCRv6 not installed	PP-OCRv6 未安装	PP-OCRv6 未安裝	PP-OCRv6 未インストール	PP-OCRv6 미설치	PP-OCRv6 non installé	PP-OCRv6 nicht installiert	PP-OCRv6 sin instalar
 ocr_downloading	Downloading and verifying OCR files…	正在下载并校验文字识别模块…	正在下載並驗證文字辨識模組…	文字認識をダウンロードして検証中…	텍스트 인식 모듈 다운로드 및 확인 중…	Téléchargement et vérification…	OCR wird geladen und geprüft…	Descargando y verificando OCR…
 ocr_failure	Could not install OCR. Check the network and folder.	安装失败，请检查网络和目录权限。	安裝失敗，請檢查網路和目錄權限。	ネットワークとフォルダを確認してください。	네트워크 및 폴더 권한을 확인하세요.	Vérifiez le réseau et le dossier.	Netzwerk und Ordner prüfen.	Comprueba la red y la carpeta.

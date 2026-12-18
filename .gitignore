@@ -10,4 +10,3 @@ build/
 *.pdb
 .DS_Store
 *.ini
-tests/

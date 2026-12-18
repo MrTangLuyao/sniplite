@@ -53,9 +53,13 @@ pub fn build(b: *std.Build) void {
     if (os_tag == .macos and target.query.os_version_min == null) {
         var query = target.query;
         query.os_tag = .macos;
-        query.os_version_min = .{ .semver = .{ .major = 14, .minor = 0, .patch = 0 } };
+        query.os_version_min = .{ .semver = .{ .major = 15, .minor = 0, .patch = 0 } };
         app_target = b.resolveTargetQuery(query);
     }
+    if (os_tag == .macos and (arch != .aarch64 and arch != .x86_64))
+        @panic("macOS builds support arm64 and x86_64 only");
+    if (os_tag == .macos and app_target.result.os.version_range.semver.min.major < 15)
+        @panic("sniplite requires macOS 15 or newer");
 
     // 1. Shared Zig core static library (exports snip_core_* via C ABI).
     const core_mod = b.createModule(.{
@@ -82,6 +86,23 @@ pub fn build(b: *std.Build) void {
     core_lib.link_data_sections = is_release;
     b.step("core", "Build the shared core library").dependOn(&b.addInstallArtifact(core_lib, .{}).step);
 
+    const test_step = b.step("test", "Run core regression tests");
+    const test_mod = b.createModule(.{
+        .root_source_file = b.path("src/tests.zig"),
+        .target = app_target,
+        .optimize = .debug,
+        .link_libc = true,
+    });
+    test_mod.addImport("labels", labels);
+    if (os_tag == .macos) {
+        const sdk = std.mem.trimEnd(u8, b.run(&.{ "xcrun", "--show-sdk-path" }), "\r\n");
+        test_mod.addLibraryPath(.{ .cwd_relative = b.fmt("{s}/usr/lib", .{sdk}) });
+        test_mod.linkSystemLibrary("z", .{});
+    }
+    add_simd_assembly(b, test_mod, arch);
+    const tests = b.addTest(.{ .root_module = test_mod });
+    test_step.dependOn(&b.addRunArtifact(tests).step);
+
     // 2. Native platform executable linking the shared Zig core.
     const package = b.step("package", "Build distribution packages for the current platform");
     const prefix = b.graph.path(.install_prefix, "");
@@ -92,7 +113,11 @@ pub fn build(b: *std.Build) void {
         // Apple's linker coalesces Objective-C metadata and compact unwind
         // entries. Keep the same Zig core and build graph for both platforms.
         core_lib.bundle_compiler_rt = true;
-        const link = b.addSystemCommand(&.{ "xcrun", "clang", "-arch", if (arch == .aarch64) "arm64" else "x86_64", "-mmacosx-version-min=14.0", "-fobjc-arc", "-Wall", "-Wextra" });
+        const deployment = b.fmt("-mmacosx-version-min={d}.{d}", .{
+            app_target.result.os.version_range.semver.min.major,
+            app_target.result.os.version_range.semver.min.minor,
+        });
+        const link = b.addSystemCommand(&.{ "xcrun", "clang", "-arch", if (arch == .aarch64) "arm64" else "x86_64", deployment, "-fobjc-arc", "-Wall", "-Wextra" });
         if (is_release) {
             // Share the arm64 objc_msgSend tail across selector stubs.
             if (arch == .aarch64) link.addArg("-Wl,-objc_stubs_small");
@@ -123,8 +148,23 @@ pub fn build(b: *std.Build) void {
         bundle.addFileArg(icon.addOutputFileArg2("sniplite.icns", .{}));
         bundle.addDirectoryArg(prefix);
         bundle.addArg(budget);
+        bundle.addArg(b.fmt("{d}.{d}", .{
+            app_target.result.os.version_range.semver.min.major,
+            app_target.result.os.version_range.semver.min.minor,
+        }));
         bundle.step.dependOn(b.getInstallStep());
         package.dependOn(&bundle.step);
+
+        const native_tests = b.addSystemCommand(&.{ "xcrun", "clang", deployment, "-fobjc-arc", "-Wall", "-Wextra", "-I", "include", "-I", "src/platform/macos" });
+        native_tests.addFileArg(b.path("src/platform/macos/tests/ocr_test.m"));
+        native_tests.addFileArg(b.path("src/platform/macos/macos_image.m"));
+        native_tests.addFileArg(b.path("src/platform/macos/macos_config.m"));
+        native_tests.addArtifactArg2(core_lib, .{});
+        native_tests.addArgs(&.{ "-lz", "-framework", "Cocoa", "-framework", "ImageIO", "-framework", "UniformTypeIdentifiers", "-o" });
+        const test_binary = native_tests.addOutputFileArg2("ocr-test", .{});
+        const run_native = b.addSystemCommand(&.{"/usr/bin/env"});
+        run_native.addFileArg(test_binary);
+        b.step("test-macos", "Run native offline OCR integration tests").dependOn(&run_native.step);
     } else if (os_tag == .windows) {
         const packager = host_tool(b, "package", "scripts/windows/package.zig");
         const ids = generate.addOutputFileArg2("win_labels.h", .{});

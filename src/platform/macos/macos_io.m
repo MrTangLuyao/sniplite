@@ -1068,7 +1068,7 @@ void macos_pause_notices(BOOL pause) {
 
 static NSString *ocr_hint(int state) {
     switch (state) {
-        case 1: return nil;
+        case 1: case 4: return nil;
         case 2: return macos_label("Downloading OCR…");
         default: return macos_label("Install OCR in Preferences under Text Recognition.");
     }
@@ -2150,10 +2150,6 @@ static double prefs_now_ms(void) {
             break;
         case 17:
             [self resetField];
-            break;
-        case 14:
-        case 15:
-            macos_ocr_change(act == 14);
             break;
         default:
             break;

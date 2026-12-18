@@ -444,7 +444,7 @@ pub const PrefsUi = struct {
                 // PG_OCR
                 self.add_heading_help(platform, x0, &y, pane_w, scale, locale.tr(.on_device_ocr_engine), locale.tr(.the_system_reads_text_and));
                 self.add_text(x0, &y, pane_w, scale, switch (self.ocr_state) {
-                    1, 4 => locale.tr(.ocr_ready),
+                    1, 4 => if (builtin.os.tag == .macos) locale.tr(.vision_ocr_ready) else locale.tr(.ocr_ready),
                     2 => locale.tr(.ocr_downloading),
                     3 => locale.tr(.ocr_failure),
                     else => locale.tr(.ocr_missing),

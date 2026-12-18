@@ -12,7 +12,11 @@
 #include <sys/stat.h>
 
 #define REPO @"https://github.com/MrTangLuyao/sniplite"
+#if defined(__arm64__)
 #define ASSET "sniplite-macOS-arm64.dmg"
+#else
+#define ASSET "sniplite-macOS-x86_64.dmg"
+#endif
 
 static BOOL busy(macos_context_t *mac) {
     return mac->capture_pending || snip_core_is_capturing() || macos_record_state() ||

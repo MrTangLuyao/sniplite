@@ -1,0 +1,97 @@
+name: Build And Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-macos
+            arch: arm64
+          - target: x86_64-macos
+            arch: x86_64
+    env:
+      DMG_FINDER_LAYOUT: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Zig
+        shell: bash
+        run: |
+          case "$(uname -m)" in
+            arm64) host=aarch64-macos ;;
+            x86_64) host=x86_64-macos ;;
+            *) exit 1 ;;
+          esac
+          curl -fsSL --retry 3 https://ziglang.org/download/index.json -o "$RUNNER_TEMP/zig-index.json"
+          url=$(jq -r --arg host "$host" '.["0.17.1"][$host].tarball' "$RUNNER_TEMP/zig-index.json")
+          sha=$(jq -r --arg host "$host" '.["0.17.1"][$host].shasum' "$RUNNER_TEMP/zig-index.json")
+          curl -fsSL --retry 3 "$url" -o "$RUNNER_TEMP/zig.tar.xz"
+          printf '%s  %s\n' "$sha" "$RUNNER_TEMP/zig.tar.xz" | shasum -a 256 -c -
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/zig-$host-0.17.1" >> "$GITHUB_PATH"
+      - name: Test native core and Vision OCR
+        run: zig build test test-macos --summary all
+      - name: Build small architecture-specific package
+        run: bash scripts/macos/build.sh -Dtarget=${{ matrix.target }} --summary all
+      - name: Verify bundle and disk image
+        run: bash scripts/macos/verify.sh zig-out/sniplite.app zig-out/sniplite-macOS-${{ matrix.arch }}.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sniplite-macOS-${{ matrix.arch }}
+          path: zig-out/sniplite-macOS-${{ matrix.arch }}.dmg
+          if-no-files-found: error
+
+  windows:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Zig
+        shell: bash
+        run: |
+          curl -fsSL --retry 3 https://ziglang.org/download/index.json -o "$RUNNER_TEMP/zig-index.json"
+          url=$(jq -r '.["0.17.1"]["x86_64-linux"].tarball' "$RUNNER_TEMP/zig-index.json")
+          sha=$(jq -r '.["0.17.1"]["x86_64-linux"].shasum' "$RUNNER_TEMP/zig-index.json")
+          curl -fsSL --retry 3 "$url" -o "$RUNNER_TEMP/zig.tar.xz"
+          printf '%s  %s\n' "$sha" "$RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/zig-x86_64-linux-0.17.1" >> "$GITHUB_PATH"
+      - name: Build portable Windows x64 executable
+        run: zig build -Dtarget=x86_64-windows-gnu --summary all
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sniplite-Windows-x64
+          path: zig-out/bin/sniplite.exe
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'MrTangLuyao/sniplite'
+    needs: [build, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sniplite-*
+          merge-multiple: true
+          path: release-assets
+      - name: Create release draft with three downloads and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: bash scripts/release.sh "$RELEASE_TAG" release-assets

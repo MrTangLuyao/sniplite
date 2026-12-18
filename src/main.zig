@@ -260,6 +260,13 @@ pub export fn snip_core_capture_requires(bounds: types.Rect) callconv(.c) bool {
     return state.session.requires_display(bounds);
 }
 
+// Only a physical desktop region can exclude screens before capture.
+// Display-ID quick saves and pin editing choose their screen later.
+pub export fn snip_core_capture_skips(bounds: types.Rect) callconv(.c) bool {
+    const state = &(core_state orelse return false);
+    return state.session.skips_display(bounds);
+}
+
 pub export fn snip_core_picker_mode() callconv(.c) i32 {
     const state = &(core_state orelse return 0);
     if (state.session.sampling_color) return 3;

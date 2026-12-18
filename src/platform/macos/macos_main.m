@@ -741,8 +741,7 @@ static NSString *menu_label(NSString *title, uint32_t slot) {
     (void)notification;
     macos_refresh_appearance();
     macos_ocr_refresh();
-    if (@available(macOS 15.0, *)) snip_core_prefs_set_click_support(true);
-    else snip_core_prefs_set_click_support(false);
+    snip_core_prefs_set_click_support(true);
     NSString *pictures = [NSSearchPathForDirectoriesInDomains(NSPicturesDirectory, NSUserDomainMask, YES) firstObject];
     if (pictures) snip_core_set_pictures(pictures.UTF8String);
     /* The long-capture bar owns Return, Esc and Save even in a one-off session. */
@@ -781,11 +780,9 @@ static NSString *menu_label(NSString *title, uint32_t slot) {
     item.menu = menu;
     g_mac_ctx.status_item = (__bridge_retained void *)item;
 
-    if (@available(macOS 13.0, *)) {
-        SMAppServiceStatus status = SMAppService.mainAppService.status;
-        g_autostart = status == SMAppServiceStatusEnabled || status == SMAppServiceStatusRequiresApproval;
-        snip_core_sync_autostart(g_autostart);
-    }
+    SMAppServiceStatus status = SMAppService.mainAppService.status;
+    g_autostart = status == SMAppServiceStatusEnabled || status == SMAppServiceStatusRequiresApproval;
+    snip_core_sync_autostart(g_autostart);
     macos_apply_preferences();
     if (permissions) macos_settings_show_page(&g_mac_ctx, 7);
     else if (open) snip_core_on_action(SNIP_ACTION_OPEN_SETTINGS);
