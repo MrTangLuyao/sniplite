@@ -149,3 +149,19 @@ test "only cloud OCR offers a key field and provider switching isolates credenti
         }
     }
 }
+
+test "macOS keeps recognition available without a local model" {
+    if (!@import("features").ocr or @import("builtin").os.tag != .macos) return;
+    var cfg = config.Config{ .ocr_engine = 0 };
+    for ([_]c_int{ 0, 2, 3 }) |status| {
+        var ui = Prefs{ .active_page = 5, .ocr_state = status };
+        ui.layout(&cfg, &.{}, 714, 575, 1);
+        var enabled = false;
+        var download = false;
+        for (ui.widgets[0..ui.widget_count]) |widget| {
+            if (widget.id == .ocr_enabled) enabled = widget.enabled;
+            if (widget.id == .ocr_install) download = true;
+        }
+        try expect(enabled and download == (status != 2));
+    }
+}

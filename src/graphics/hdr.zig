@@ -74,6 +74,45 @@ fn finish_chunk(out: *Buffer, offset: usize) !void {
     try out.writer.writeInt(u32, std.hash.Crc32.hash(bytes[4..]), .big);
 }
 
+inline fn sample_rgb(pixels: [*]const u16, src: [*]const u16, pitch: usize, rect: types.Rect, full: types.Rect, rotation: Rotation, overlay: ?[]const u32, x: usize, y: usize) Rgb {
+    var rgb: Rgb = undefined;
+    if (rotation.radians == 0) {
+        inline for (0..3) |c| rgb[c] = @floatCast(@as(f16, @bitCast(src[x * 4 + c])));
+    } else {
+        const p = rotation.sample(rect, full, @intCast(x), @intCast(y));
+        const idx = p.indices(pitch);
+        inline for (0..3) |c| {
+            var v: [4]f32 = undefined;
+            inline for (0..4) |k| v[k] = @floatCast(@as(f16, @bitCast(pixels[idx[k] * 4 + c])));
+            rgb[c] = p.interpolate(v);
+        }
+    }
+    if (overlay) |layer| rgb = composite(rgb, layer[y * @as(usize, @intCast(rect.width())) + x]);
+    return rgb;
+}
+
+// Render edited HDR pins in display-linear RGB without a PNG round trip.
+pub fn render_pin(dst: [*]u16, disp: *const types.Display, rect: types.Rect, rotation: Rotation, overlay: ?[]const u32) bool {
+    const pixels = disp.hdr_rgba16f orelse return false;
+    const full = types.Rect{ .right = disp.pixel_width, .bottom = disp.pixel_height };
+    if (rect.is_empty() or !rect.intersect(full).equals(rect) or disp.hdr_stride_pixels < disp.pixel_width) return false;
+    const width: usize = @intCast(rect.width());
+    const height: usize = @intCast(rect.height());
+    if (overlay) |layer| if (layer.len != width * height) return false;
+    const pitch: usize = @intCast(disp.hdr_stride_pixels);
+    const first = @as(usize, @intCast(rect.top)) * pitch + @as(usize, @intCast(rect.left));
+    for (0..height) |y| {
+        const src = pixels[(first + y * pitch) * 4 ..];
+        for (0..width) |x| {
+            const rgb = sample_rgb(pixels, src, pitch, rect, full, rotation, overlay, x, y);
+            const p = dst[(y * width + x) * 4 ..];
+            inline for (0..3) |c| p[c] = @bitCast(@as(f16, @floatCast(rgb[c] * (80.0 / 203.0))));
+            p[3] = @bitCast(@as(f16, 1));
+        }
+    }
+    return true;
+}
+
 pub fn encode(alloc: std.mem.Allocator, disp: *const types.Display, rect: types.Rect, rotation: Rotation, overlay: ?[]const u32) ![]u8 {
     const pixels = disp.hdr_rgba16f orelse return error.NoHdr;
     if (rect.left < 0 or rect.top < 0 or rect.right > disp.pixel_width or rect.bottom > disp.pixel_height or
@@ -114,19 +153,7 @@ pub fn encode(alloc: std.mem.Allocator, disp: *const types.Display, rect: types.
         const src = pixels[(first + y * pitch) * 4 ..];
         var previous: [6]u8 = @splat(0);
         for (0..width) |x| {
-            var rgb: Rgb = undefined;
-            if (rotation.radians == 0) {
-                inline for (0..3) |c| rgb[c] = @floatCast(@as(f16, @bitCast(src[x * 4 + c])));
-            } else {
-                const p = rotation.sample(rect, full, @intCast(x), @intCast(y));
-                const idx = p.indices(pitch);
-                inline for (0..3) |c| {
-                    var v: [4]f32 = undefined;
-                    inline for (0..4) |k| v[k] = @floatCast(@as(f16, @bitCast(pixels[idx[k] * 4 + c])));
-                    rgb[c] = p.interpolate(v);
-                }
-            }
-            if (overlay) |layer| rgb = composite(rgb, layer[y * width + x]);
+            const rgb = sample_rgb(pixels, src, pitch, rect, full, rotation, overlay, x, y);
             const wide = convert(rgb);
             var sample: [6]u8 = undefined;
             inline for (0..3) |c| std.mem.writeInt(u16, sample[2 * c ..][0..2], table.encode(wide[c]), .big);

@@ -2818,10 +2818,17 @@ pub const OverlaySession = struct {
     pub fn build_output_image(self: *OverlaySession) ?capture_image.Image {
         if (self.pin_edit) {
             if (self.displays.pin_pixels) |pixels| {
-                return self.scene().pin(pixels, self.displays.pin_size, self.displays.displays[0].scale_factor);
+                return self.scene().pin(pixels, self.displays.pin_size, self.displays.displays[0].scale_factor, null);
             }
         }
         return self.compose(false, null);
+    }
+
+    pub fn pin_marks(self: *OverlaySession, marks: []u32) bool {
+        if (self.displays.pin_pixels) |pixels| {
+            return self.scene().pin(pixels, self.displays.pin_size, self.displays.displays[0].scale_factor, marks) != null;
+        }
+        return self.compose(true, marks) != null;
     }
 
     // A zoomed pin or a long page is only scaled for display.
@@ -2834,7 +2841,10 @@ pub const OverlaySession = struct {
         const image = self.scene();
         if (!transparent and !self.pin_edit) {
             const disp = &self.displays.displays[@intCast(self.active_display)];
-            if (image.read_region(self.active_display, disp, target)) |result| return result;
+            const native_sdr = @import("builtin").os.tag == .macos and (!self.cfg.hdr_output or disp.hdr_rgba16f != null);
+            if (!disp.is_hdr or native_sdr) {
+                if (image.read_region(self.active_display, disp, target)) |result| return result;
+            }
         }
         return image.render(self.ensure_cpu_pixels() orelse return null, transparent, target);
     }
@@ -2969,12 +2979,17 @@ pub const OverlaySession = struct {
         const session = self.stream.session;
         const sel = self.selection;
         const disp_idx = self.active_display;
-        const img = self.build_output_image() orelse return;
-        defer self.allocator.free(img.pixels);
         const replace = self.pin_edit and self.stitch_canvas.len == 0;
         const save = !replace and self.cfg.also_save_on_copy;
         const hdr = if (save and self.cfg.hdr_output) self.platform.hdr_output else null;
         const disp = &self.displays.displays[@intCast(disp_idx)];
+        // A native pin can keep the HDR crop without mapping two whole display buffers.
+        const crop = if (@import("builtin").os.tag == .macos and !self.pin_edit and !save and disp.is_hdr)
+            self.scene().read_region(disp_idx, disp, null)
+        else
+            null;
+        const img = crop orelse self.build_output_image() orelse return;
+        defer self.allocator.free(img.pixels);
         const png = if (hdr != null and disp.hdr_rgba16f != null) self.encode_hdr(disp) catch {
             _ = hdr.?(self.platform.context, null, 0, 4, null, 0, 0);
             return;

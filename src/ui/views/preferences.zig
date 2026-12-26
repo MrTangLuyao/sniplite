@@ -528,6 +528,8 @@ pub const PrefsUi = struct {
                         3 => locale.tr(.ocr_failure),
                         else => locale.tr(.ocr_missing),
                     });
+                    if (builtin.os.tag == .macos and self.ocr_state != 1 and self.ocr_state != 4)
+                        self.add_text(x0, &y, pane_w, scale, locale.tr(.ocr_vision_fallback));
                     if (self.ocr_state == 2) self.add_progress(x0, &y, pane_w, scale);
                     y += dip(scale, 6);
                     if (self.ocr_state == 1) {
@@ -564,7 +566,7 @@ pub const PrefsUi = struct {
                         self.add_combo(x0, &y, split, field_w, row_h, gap, .ocr_model, locale.tr(.ocr_model), if (engine == 5) space else vision, @intFromBool(cfg.ocr_accurate));
                     }
                 }
-                if (self.ocr_state == 1 or self.ocr_state == 4) {
+                if (builtin.os.tag == .macos or self.ocr_state == 1 or self.ocr_state == 4) {
                     y += dip(scale, 6);
                     self.add_choice(.checkbox, x0, &y, pane_w, row_h, gap, .ocr_enabled, locale.tr(.enable_ocr_recognition_and_quick), cfg.ocr_enabled);
                     if (engine <= 2 or (engine == 3 and self.include_permissions_page)) self.add_choice(.checkbox, x0, &y, pane_w, row_h, gap, .ocr_table, locale.tr(.preserve_table_columns_automatically_tab), cfg.ocr_preserve_table);

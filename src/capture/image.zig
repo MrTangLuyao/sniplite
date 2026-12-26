@@ -25,7 +25,7 @@ pub const Scene = struct {
 
     // Render scaled pins once at source resolution. Never resample the
     // preview into the saved image or change the editor's undo snapshots.
-    pub fn pin(self: Scene, pixels: [*]const u32, size: types.Size, display_scale: f32) ?Image {
+    pub fn pin(self: Scene, pixels: [*]const u32, size: types.Size, display_scale: f32, marks: ?[]u32) ?Image {
         const w = size.width;
         const h = size.height;
         const sel = self.selection;
@@ -46,10 +46,13 @@ pub const Scene = struct {
             copy.measure_text(self.platform, scale);
             scaled.items.appendAssumeCapacity(copy);
         }
-        const out = self.allocator.dupe(u32, pixels[0 .. @as(usize, @intCast(w)) * @as(usize, @intCast(h))]) catch return null;
+        const count = @as(usize, @intCast(w)) * @as(usize, @intCast(h));
+        const out = self.buffer(count, marks) orelse return null;
+        if (marks != null) @memset(out, 0) else @memcpy(out, pixels[0..count]);
         var dst = draw.Surface{ .pixels = out.ptr, .stride = w, .clip = .{ .right = w, .bottom = h } };
         var bg = dst;
         bg.pixels = @constCast(pixels);
+        if (marks != null) dst.background = &bg;
         scaled.render_all(null, &dst, &bg, scale, self.platform, dst.clip);
         return .{ .pixels = out, .width = w, .height = h };
     }
@@ -70,7 +73,11 @@ pub const Scene = struct {
     // desktop untouched for a later snapshot, edit or color sample.
     pub fn read_region(self: Scene, index: i32, disp: *const types.Display, target: ?[]u32) ?Image {
         const read = self.platform.capture_read orelse return null;
-        if (disp.pixels_bgra != null or disp.is_hdr or self.rotation.radians != 0 or self.annotations.items.items.len != 0) return null;
+        if (self.rotation.radians != 0) return null;
+        // Native HDR crops tone map the selected background before drawing marks.
+        if (@import("builtin").os.tag != .macos or !disp.is_hdr) {
+            if (disp.pixels_bgra != null or self.annotations.items.items.len != 0) return null;
+        }
         const area = self.selection.intersect(.{ .right = disp.pixel_width, .bottom = disp.pixel_height });
         if (area.is_empty()) return null;
         const pixels = self.buffer(pixel_count(area), target) orelse return null;

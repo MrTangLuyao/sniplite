@@ -25,19 +25,27 @@ cp "$BIN" "$APP/Contents/MacOS/sniplite"
 strip -x "$APP/Contents/MacOS/sniplite"
 
 cp "$ICON" "$APP/Contents/Resources/sniplite.icns"
-if [[ "$EDITION" == portable_full && "$ARCH" == arm64 ]]; then
-    archive=sniplite_ocr_macos_arm64.zip
+if [[ "$EDITION" == portable_full ]]; then
+    archive="sniplite_ocr_macos_$ARCH.zip"
+    case "$ARCH" in
+        arm64)
+            size=15782494
+            expected=02cb21163e98f46fb746a5580d4b64b060cff6e8f794a536e22ae6280ec86c8b ;;
+        x86_64)
+            size=17212138
+            expected=35b4297fa2f8af120cf82837dd0d708edb891eb188b0df5af59e7bf19a0fa6f4 ;;
+        *) exit 1 ;;
+    esac
     mkdir -p "$OUT/ocr-2"
     src="$OUT/ocr-2/$archive"
     if [[ ! -f "$src" ]]; then
         src="$stage/$archive"
         fetch_base() {
-            curl --disable --proto '=https' --retry 3 --max-time 90 --max-filesize 15782494 -fsSL \
+            curl --disable --proto '=https' --retry 3 --max-time 90 --max-filesize "$size" -fsSL \
                 "https://github.com/MrTangLuyao/$1/releases/download/ocr-2/$archive" -o "$src"
         }
-        fetch_base sniplite-ocr || fetch_base sniplite
+        fetch_base sniplite-ocr || { [[ "$ARCH" == arm64 ]] && fetch_base sniplite; } || exit 1
     fi
-    expected=02cb21163e98f46fb746a5580d4b64b060cff6e8f794a536e22ae6280ec86c8b
     [[ "$(shasum -a 256 "$src" | awk '{print $1}')" == "$expected" ]] || exit 1
     if [[ "$src" == "$stage/$archive" ]]; then cp "$src" "$OUT/ocr-2/$archive"; fi
     cp "$src" "$APP/Contents/Resources/$archive"

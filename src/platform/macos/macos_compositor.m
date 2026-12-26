@@ -851,7 +851,7 @@ void macos_layer_bind_texture(void *ctx, snip_layer_handle_t handle, void *tex, 
     if (layer != nil && tex != NULL) {
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
-        layer.contents = (__bridge id)(CGImageRef)tex;
+        macos_layer_image(layer, (CGImageRef)tex);
         [CATransaction commit];
     }
 }

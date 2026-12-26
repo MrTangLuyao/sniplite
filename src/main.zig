@@ -100,6 +100,15 @@ pub export fn snip_core_cli_draw(d: *const cli.Draw) callconv(.c) bool {
     return @import("automation/draw.zig").append(&state.session, d);
 }
 
+// The file sink can also use the native selection. OCR only needs BGRA.
+pub export fn snip_core_selection_frame(frame: *types.Rect) callconv(.c) i32 {
+    const state = &(core_state orelse return -1);
+    const s = &state.session;
+    if (!s.is_active() or s.selection.is_empty()) return -1;
+    frame.* = s.selection;
+    return s.active_display;
+}
+
 pub export fn snip_core_cli_export(sink: overlay.CaptureSink, ctx: ?*anyopaque) callconv(.c) bool {
     const state = &(core_state orelse return false);
     const s = &state.session;
@@ -337,6 +346,35 @@ pub export fn snip_core_simd_name() callconv(.c) [*:0]const u8 {
 
 pub export fn snip_core_version() callconv(.c) [*:0]const u8 {
     return config.product;
+}
+
+// The native host can only reuse a desktop crop if no edits would be lost.
+pub export fn snip_core_plain_selection(display: i32, frame: types.Rect) callconv(.c) bool {
+    const state = &(core_state orelse return false);
+    const s = &state.session;
+    return s.is_active() and display == s.active_display and frame.equals(s.selection) and
+        s.rotation.radians == 0 and s.annotations.items.items.len == 0;
+}
+
+pub export fn snip_core_pin_marks(display: i32, frame: types.Rect, pixels: [*]u32, w: i32, h: i32) callconv(.c) bool {
+    const state = &(core_state orelse return false);
+    const s = &state.session;
+    if (!s.is_active() or display != s.active_display or !frame.equals(s.selection) or
+        s.rotation.radians != 0 or w <= 0 or h <= 0) return false;
+    return s.pin_marks(pixels[0 .. @as(usize, @intCast(w)) * @as(usize, @intCast(h))]);
+}
+
+pub export fn snip_core_render_hdr_pin(display: i32, frame: types.Rect, source: [*]const u16, pixels: [*]u16) callconv(.c) bool {
+    const state = &(core_state orelse return false);
+    const s = &state.session;
+    if (!s.is_active() or s.pin_edit or display < 0 or display >= s.displays.count or display != s.active_display or
+        !frame.equals(s.selection) or frame.is_empty()) return false;
+    var disp = s.displays.displays[@intCast(display)];
+    disp.hdr_rgba16f = source;
+    disp.hdr_stride_pixels = disp.pixel_width;
+    const layer = if (s.annotations.items.items.len == 0) null else s.compose(true, null) orelse return false;
+    defer if (layer) |img| s.allocator.free(img.pixels);
+    return hdr_png.render_pin(pixels, &disp, frame, s.rotation, if (layer) |img| img.pixels else null);
 }
 
 // Share the same rotated corners and crop geometry with both compositors.
@@ -1251,7 +1289,7 @@ const ocr_exports = struct {
         const state = &(core_state orelse return);
         if (status != 2) state.prefs.ocr_progress = .{};
         state.prefs.ocr_state = status;
-        state.session.set_ocr_installed(status == 1 or status == 4);
+        state.session.set_ocr_installed(@import("builtin").os.tag == .macos or status == 1 or status == 4);
     }
 
     pub export fn snip_core_ocr_dismiss() callconv(.c) void {

@@ -232,7 +232,7 @@ static NSString *cli_save_image(const char *name, const uint32_t *px, int w, int
     if (![pattern getFileSystemRepresentation:temp maxLength:sizeof(temp)]) return nil;
     int fd = mkstemp(temp);
     if (fd < 0) return nil;
-    bool ok = macos_encode_fd(fd, px, w, h, fmt, png, length);
+    bool ok = macos_encode_fd(cli_host, fd, px, w, h, fmt, png, length);
     if (!close(fd) && ok) {
         if (folder) {
             NSURL *file = macos_auto_image(dir, @"png", temp);
@@ -304,7 +304,7 @@ static bool cli_recognize_pixels(void *ctx, int32_t display, snip_rect_t box, co
                                  const uint8_t *png, size_t length, uint32_t action, bool scrolling) {
     (void)display; (void)png; (void)length; (void)action; (void)scrolling;
     cli_ocr_request_t *req = ctx;
-    if (!px || req->queued || macos_ocr_refresh() != 1) return false;
+    if (!px || req->queued) return false;
     int fd = req->fd, w = box.right - box.left, h = box.bottom - box.top;
     bool copy = req->copy;
     req->queued = macos_ocr_request(px,w,h,w,^(NSData *text) {

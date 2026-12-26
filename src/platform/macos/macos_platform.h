@@ -111,6 +111,7 @@ void macos_pin_clipboard(macos_context_t *mac);
 bool macos_pin_move_editor(void *ctx, int32_t dx, int32_t dy);
 NSSize macos_pin_source(macos_context_t *mac, NSPasteboard *pb, NSURL *file);
 NSURL *macos_auto_image(NSString *dir, NSString *ext, const char *staged);
+bool macos_write_hdr(NSPasteboard *pb, NSData *png, CGImageRef img);
 bool macos_copy_hdr(const uint8_t *png, size_t length, const uint32_t *bgra, int32_t w, int32_t h);
 void macos_cli_saved(NSString *file);
 
@@ -119,6 +120,13 @@ int macos_desktop_layout(NSArray<NSScreen *> *screens, snip_rect_t *pixels);
 bool macos_capture_begin(void *ctx, snip_display_list_t *out_displays);
 void macos_picker_copied(void);
 bool macos_picker_sample(void *ctx, int32_t display, snip_rect_t rect, uint32_t *pixels);
+bool macos_capture_read(void *ctx, int32_t display, snip_rect_t rect, uint32_t *pixels);
+void macos_draw_sdr(CGContextRef dc, CGRect rect, CGImageRef image);
+bool macos_draw_marks(CGContextRef dc, int index, snip_rect_t frame, int w, int h);
+float macos_content_headroom(CGImageRef image);
+void macos_draw_srgb(CGContextRef dc, CGRect rect, CGImageRef image);
+void macos_layer_image(CALayer *layer, CGImageRef image);
+const uint16_t *macos_hdr_pixels(macos_display_slot_t *slot);
 bool macos_capture_map_cpu(void *ctx, int32_t display_index, snip_display_t *display);
 void macos_capture_end(void *ctx);
 void macos_snap_query_async(void *ctx,
@@ -260,7 +268,8 @@ CGImageRef macos_borrow_bgra(const uint32_t *pixels, int32_t w, int32_t h);
 bool macos_copy_cgimage(CGImageRef img, NSPasteboard *pb);
 bool macos_save_cgimage(CGImageRef img, NSURL *url, snip_image_format_t format);
 bool macos_save_bgra(const uint32_t *px, int32_t w, int32_t h, int32_t stride, NSURL *url, snip_image_format_t format);
-bool macos_encode_fd(int fd, const uint32_t *px, int w, int h, snip_image_format_t format,
+CGImageRef macos_selection_image(macos_context_t *mac, int w, int h);
+bool macos_encode_fd(macos_context_t *mac, int fd, const uint32_t *px, int w, int h, snip_image_format_t format,
                      const uint8_t *png, size_t length);
 
 #endif /* SNIP_MACOS_PLATFORM_H */

@@ -552,3 +552,22 @@ test "drawing tool hints use the same name and shortcut as the rectangle" {
         }
     }
 }
+
+test "HDR pins keep highlights and draw annotations at SDR white" {
+    const hdr = @import("graphics/hdr.zig");
+    const pixels = [_]f16{ 0, 0, 0, 1, 5.075, 2.5375, 0, 1, 0, 0, 0, 1 };
+    const disp = types.Display{
+        .pixel_width = 3,
+        .pixel_height = 1,
+        .hdr_stride_pixels = 3,
+        .hdr_rgba16f = @ptrCast(&pixels),
+    };
+    var result: [8]u16 = undefined;
+    const box = types.Rect{ .left = 1, .right = 3, .bottom = 1 };
+    try expect(hdr.render_pin(&result, &disp, box, .{}, &.{ 0, 0xffffffff }));
+    const values: [8]f16 = @bitCast(result);
+    for (values, [_]f16{ 2, 1, 0, 1, 1, 1, 1, 1 }) |v, expected| {
+        try expect(@abs(v - expected) < 0.002);
+    }
+    try expect(!hdr.render_pin(&result, &disp, box, .{}, &.{0}));
+}

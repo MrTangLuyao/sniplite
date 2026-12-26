@@ -26,9 +26,6 @@ Could not save the HDR image.	无法保存 HDR 图片。	無法儲存 HDR 圖片
 Denied	已拒绝	已拒絕	拒否済み	거부됨	Refusé	Verweigert	Denegado
 Device Control and Data Access	设备控制与数据访问	裝置控制與資料取用	デバイス制御とデータアクセス	기기 제어 및 데이터 접근	Contrôle des appareils et accès aux données	Gerätesteuerung und Datenzugriff	Control de dispositivos y acceso a datos
 Disable Hotkeys	禁用快捷键	停用快速鍵	ホットキーを無効化	단축키 비활성화	Désactiver les raccourcis	Tastenkürzel deaktivieren	Desactivar atajos
-# only ocr
-Downloading OCR…	正在下载文字识别模块…	正在下載文字辨識模組…	文字認識をダウンロード中…	텍스트 인식 다운로드 중…	Téléchargement de l’OCR…	OCR wird heruntergeladen…	Descargando OCR…
-# only shared
 Drag to the list	按住拖入权限列表	按住拖入權限列表	リストにドラッグ	목록으로 드래그	Glisser dans la liste	In die Liste ziehen	Arrastra a la lista
 Drop in the app list.	在应用列表上松开鼠标。	在 App 列表上放開滑鼠。	アプリ一覧にドロップします。	앱 목록에 놓으세요.	Déposez dans la liste des apps.	In der App-Liste ablegen.	Suelta en la lista de apps.
 Edit	编辑	編輯	編集	편집	Modifier	Bearbeiten	Editar
@@ -39,7 +36,6 @@ Flip vertically	垂直翻转	垂直翻轉	上下反転	상하 반전	Retourner v
 Hide All Pins	隐藏所有贴图	隱藏所有貼圖	すべてのピンを隠す	고정 이미지 모두 숨기기	Masquer les épingles	Alle Pins ausblenden	Ocultar las fijadas
 Inactive	未生效	未生效	未有効	비활성	Inactif	Inaktiv	Inactivo
 # only ocr
-Install OCR in Preferences under Text Recognition.	请在首选项的文字识别页面安装识别模块。	請在偏好設定的文字辨識頁面安裝辨識模組。	設定の文字認識から認識モジュールをインストールしてください。	설정의 텍스트 인식에서 인식 모듈을 설치하세요.	Installez l’OCR dans les préférences de reconnaissance de texte.	OCR in den Einstellungen unter Texterkennung installieren.	Instala el OCR en Preferencias, en Reconocimiento de texto.
 Install first	请先安装	請先安裝	要インストール	설치 필요	À installer	Erst installieren	Instalar antes
 # only shared
 Keep capturing	继续截图	繼續截圖	撮影を続ける	캡처 계속	Continuer la capture	Aufnahme fortsetzen	Seguir capturando

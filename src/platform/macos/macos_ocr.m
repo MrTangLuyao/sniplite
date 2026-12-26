@@ -31,8 +31,19 @@ static const struct {
       "cd6e2ea50f6943ca7271eb8c56a877a5a90720b7047fe9c41a2e541a25773c9b" },
 };
 
+/* Match the running slice, including Intel builds running under Rosetta. */
+#if defined(__x86_64__)
+#define OCR_ARCHIVE @"sniplite_ocr_macos_x86_64.zip"
+#define OCR_BYTES 17212138
+#define OCR_SHA "35b4297fa2f8af120cf82837dd0d708edb891eb188b0df5af59e7bf19a0fa6f4"
+#else
+#define OCR_ARCHIVE @"sniplite_ocr_macos_arm64.zip"
+#define OCR_BYTES 15782494
+#define OCR_SHA "02cb21163e98f46fb746a5580d4b64b060cff6e8f794a536e22ae6280ec86c8b"
+#endif
+
 static NSURL *packed_ocr(void) {
-    return [NSBundle.mainBundle URLForResource:@"sniplite_ocr_macos_arm64" withExtension:@"zip"];
+    return [NSBundle.mainBundle URLForResource:OCR_ARCHIVE withExtension:nil];
 }
 
 static const struct {
@@ -40,8 +51,13 @@ static const struct {
     size_t size;
     const char *digest;
 } resources[] = {
+#if defined(__x86_64__)
+    { "sniplite-ocr", 34880, "ffc7eb31139aa14ea9866fae3dce73681bd95d2ba3f33c31a342f60d3e4eb252" },
+    { "libonnxruntime.1.dylib", 39709680, "3690b90bcc79ec6191d4c747cef10403f4a33a1020885cc217a23f9848af3bc8" },
+#else
     { "sniplite-ocr", 69088, "ddf222b1c3df422da619a90beafe5df00eadb22874928ce9154218013587297a" },
     { "libonnxruntime.1.dylib", 37078368, "ba0a017179df8e7b31f261b59c3c17f3aad62c488fa156acb4251e9186701ad7" },
+#endif
     { "PP-OCRv6_det_tiny.onnx", 1829618, "f42c0fbd294d95eac1a550e131b277dac97462c8025fa4b6c3cec1b7894bd3d5" },
     { "PP-OCRv6_rec_tiny.onnx", 4489813, "e16e242de5937ad92609223f19bc2aff3727ee40b095f996907c24749bad251b" },
 };
@@ -153,7 +169,7 @@ static BOOL owned_directory(NSURL *dir) {
 }
 
 static BOOL install_module(NSURL *dir, NSURL *zip) {
-    if (!dir || !matches(zip, 15782494, "02cb21163e98f46fb746a5580d4b64b060cff6e8f794a536e22ae6280ec86c8b"))
+    if (!dir || !matches(zip, OCR_BYTES, OCR_SHA))
         return NO;
     NSFileManager *fm = NSFileManager.defaultManager;
     NSURL *stage = [dir.URLByDeletingLastPathComponent URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
@@ -245,11 +261,19 @@ static void finish_change(BOOL ok) {
     });
 }
 
+static void fetch_extra(unsigned model);
+
 static void fetch_model(unsigned model, BOOL fallback) {
-    NSString *asset = model ? @(extra_models[model - 1].name) : @"sniplite_ocr_macos_arm64.zip";
-    NSString *url = fallback ? (model ? @(extra_models[model - 1].source) :
-        @"https://github.com/MrTangLuyao/sniplite/releases/download/ocr-2/sniplite_ocr_macos_arm64.zip") :
-        [OCR_RELEASE stringByAppendingString:asset];
+    NSString *asset = model ? @(extra_models[model - 1].name) : OCR_ARCHIVE;
+    NSString *url = [OCR_RELEASE stringByAppendingString:asset];
+    if (fallback) {
+        if (model) url = @(extra_models[model - 1].source);
+#if defined(__arm64__)
+        else url = @"https://github.com/MrTangLuyao/sniplite/releases/download/ocr-2/" OCR_ARCHIVE;
+#else
+        else return finish_change(NO);
+#endif
+    }
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]
         cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:60];
     [request setValue:@"sniplite" forHTTPHeaderField:@"User-Agent"];
@@ -263,12 +287,19 @@ static void fetch_model(unsigned model, BOOL fallback) {
             }
             dispatch_sync(worker_queue(), ^{
                 BOOL ok = model ? install_model(model, file) : install_module(module_directory(), file);
-                if (ok && !model && last_model) fetch_model(last_model, NO);
+                if (ok && !model && last_model) fetch_extra(last_model);
                 else finish_change(ok);
             });
         }];
     unsigned kind = !model && last_model ? SNIP_DOWNLOAD_BASE : SNIP_DOWNLOAD_OCR;
-    macos_download(task, kind, model ? (uint32_t)extra_models[model - 1].size : 0);
+    macos_download(task, kind, model ? (uint32_t)extra_models[model - 1].size : OCR_BYTES);
+}
+
+/* Reuse a verified language model when replacing a wrong-architecture worker. */
+static void fetch_extra(unsigned model) {
+    NSURL *cached = [model_directory(model) URLByAppendingPathComponent:@(resources[3].name)];
+    if (owned_directory(model_directory(model)) && install_model(model, cached)) return finish_change(YES);
+    fetch_model(model, NO);
 }
 
 void macos_ocr_change(BOOL install) {
@@ -285,12 +316,13 @@ void macos_ocr_change(BOOL install) {
     installing = YES;
     macos_preferences_refresh();
     dispatch_async(worker_queue(), ^{
-        if (model && !available(module_directory(), 0, NO)) {
+        if (model && !available(module_directory(), 0, YES)) {
             NSURL *zip = packed_ocr();
             if (!zip) return fetch_model(0, NO);
             if (!install_module(module_directory(), zip)) return finish_change(NO);
         }
-        fetch_model(model, NO);
+        if (model) fetch_extra(model);
+        else fetch_model(0, NO);
     });
 }
 
@@ -367,8 +399,10 @@ done:
 }
 
 static NSData *recognize(NSURL *dir, NSData *request, int w, int h, BOOL table, unsigned model) {
-    if (!model && !available(dir, 0, NO) && packed_ocr() && !install_module(dir, packed_ocr())) return nil;
-    if (!start_worker(dir, model)) return nil;
+    if (!start_worker(dir, model)) {
+        NSURL *zip = model ? nil : packed_ocr();
+        if (!zip || !install_module(dir, zip) || !start_worker(dir, model)) return nil;
+    }
     NSData *line = exchange(request);
     NSData *text = line ? format_rows(line, w, h, table) : nil;
     if (!text) {
@@ -406,7 +440,14 @@ static NSData *vision_text(CGImageRef source, int w, int h, snip_ocr_options_t o
     if (opts.language) request.recognitionLanguages = @[@(tags[opts.language])];
     else request.automaticallyDetectsLanguage = YES;
     VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:source options:@{}];
-    if (![handler performRequests:@[request] error:NULL]) return nil;
+    if (![handler performRequests:@[request] error:NULL]) {
+        /* Some Intel configurations cannot load the accurate model. */
+        if (!opts.accurate) return nil;
+        request = [VNRecognizeTextRequest new];
+        request.recognitionLevel = VNRequestTextRecognitionLevelFast;
+        handler = [[VNImageRequestHandler alloc] initWithCGImage:source options:@{}];
+        if (![handler performRequests:@[request] error:NULL]) return nil;
+    }
     NSMutableArray *rows = [NSMutableArray new];
     for (VNRecognizedTextObservation *observation in request.results) {
         NSString *line = [observation topCandidates:1].firstObject.string;
@@ -527,25 +568,31 @@ static NSData *online_text(CGImageRef source, snip_ocr_options_t opts) {
 
 bool macos_ocr_request(const uint32_t *px, int w, int h, int stride, void (^complete)(NSData *)) {
     snip_ocr_options_t opts = snip_core_ocr_options();
-    if (opts.engine < SNIP_OCR_SYSTEM && (removing || installing || (failed && last_model == opts.engine))) return false;
+    BOOL offline = opts.engine < SNIP_OCR_SYSTEM;
+    BOOL changing = installing || removing;
     NSData *request = frame(px, w, h, stride);
     if (!request) return false;
-    NSURL *dir = opts.engine < SNIP_OCR_SYSTEM ? model_directory(opts.engine) : nil;
+    NSURL *dir = offline && !changing ? model_directory(opts.engine) : nil;
     BOOL table = snip_core_settings().ocr_table;
     ++pending_ocr;
     dispatch_async(worker_queue(), ^{
         @autoreleasepool {
-            NSData *text = nil;
-            if (opts.engine < SNIP_OCR_SYSTEM) text = recognize(dir, request, w, h, table, opts.engine);
-            else {
+            NSData *text = dir ? recognize(dir, request, w, h, table, opts.engine) : nil;
+            /* An empty result is valid. Only a missing or failed worker uses Vision. */
+            BOOL broken = dir && !text && available(dir, opts.engine, NO);
+            if (!text) {
                 CGImageRef image = macos_borrow_bgra((const uint32_t *)request.bytes + 2, w, h);
                 if (image) {
-                    text = opts.engine == SNIP_OCR_SYSTEM ? vision_text(image, w, h, opts, table) : online_text(image, opts);
+                    if (offline) {
+                        snip_ocr_options_t local = { .accurate = true, .language = opts.engine == SNIP_OCR_KOREAN ? 5 : 0 };
+                        text = vision_text(image, w, h, local, table);
+                    } else {
+                        text = opts.engine == SNIP_OCR_SYSTEM ? vision_text(image, w, h, opts, table) : online_text(image, opts);
+                    }
                     CGImageRelease(image);
                     (void)request.length;
                 }
             }
-            BOOL broken = !text && dir && !available(dir, opts.engine, YES);
             dispatch_async(dispatch_get_main_queue(), ^{
                 --pending_ocr;
                 if (broken && !removing && !installing) {
