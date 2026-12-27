@@ -1067,8 +1067,8 @@ bool macos_pin_create(void *ctx,
 }
 
 static CGContextRef pin_bitmap(CGImageRef source, int w, int h) {
-    BOOL wide = CGImageGetBitsPerComponent(source) > 8;
-    CGColorSpaceRef space = CGImageGetColorSpace(source);
+    BOOL wide = !source || CGImageGetBitsPerComponent(source) > 8;
+    CGColorSpaceRef space = source ? CGImageGetColorSpace(source) : NULL;
     CGColorSpaceRef cs = wide ? CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB) :
         space && CGColorSpaceGetModel(space) == kCGColorSpaceModelRGB ? CGColorSpaceRetain(space) :
         CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -1084,7 +1084,7 @@ static CGImageRef finish_bitmap(CGContextRef dc, CGImageRef source) {
     CGImageRef img = CGBitmapContextCreateImage(dc);
     CGContextRelease(dc);
     if (@available(macOS 15.0, *)) {
-        if (img && CGImageGetContentHeadroom(source) > 1) {
+        if (img && (!source || CGImageGetContentHeadroom(source) > 1)) {
             CGImageRef tagged = CGImageCreateCopyWithContentHeadroom(macos_content_headroom(img), img);
             if (tagged) {
                 CGImageRelease(img);
@@ -1159,7 +1159,21 @@ CGImageRef macos_selection_image(macos_context_t *mac, int w, int h) {
 bool macos_pin_image(macos_context_t *mac, int display_index, snip_rect_t frame, const uint32_t *px,
                      int w, int h, int stride, bool fit) {
     assert(mac != NULL);
-    CGImageRef img = fit && !editingPin ? NULL : native_pin(mac, display_index, frame, w, h);
+    CGImageRef img = NULL;
+    if (display_index < 0 && !editingPin && snip_core_spanning()) {
+        fit = true;
+        if (w == frame.right - frame.left && h == frame.bottom - frame.top &&
+            snip_core_hdr_selection(display_index, frame) > 0) {
+            CGContextRef dc = pin_bitmap(NULL, w, h);
+            if (!dc) return false;
+            if (!snip_core_render_hdr_pin(display_index, frame, NULL, CGBitmapContextGetData(dc))) {
+                CGContextRelease(dc);
+                return false;
+            }
+            img = finish_bitmap(dc, NULL);
+            if (!img) return false;
+        }
+    } else if (!fit || editingPin) img = native_pin(mac, display_index, frame, w, h);
     if (!img) img = macos_create_cgimage_from_bgra(px, w, h, stride);
     if (!img) return false;
 

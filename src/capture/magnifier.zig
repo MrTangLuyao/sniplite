@@ -16,8 +16,8 @@ pub fn place(cursor: types.Point, bounds: Rect, scale: f32, picker: bool, sampli
     const h = 19 * cell + 2 + px(if (picker) 64 else 46, scale);
     // The sampler points down and left. Keep its handle clear at either edge.
     const gap = px(if (picker or sampling) 32 else 18, scale);
-    const x = if (cursor.x + gap + w <= bounds.right) cursor.x + gap else @max(0, cursor.x - gap - w);
-    const y = if (cursor.y + gap + h <= bounds.bottom) cursor.y + gap else @max(0, cursor.y - gap - h);
+    const x = if (cursor.x + gap + w <= bounds.right) cursor.x + gap else @max(bounds.left, cursor.x - gap - w);
+    const y = if (cursor.y + gap + h <= bounds.bottom) cursor.y + gap else @max(bounds.top, cursor.y - gap - h);
     return box(x, y, w, h);
 }
 

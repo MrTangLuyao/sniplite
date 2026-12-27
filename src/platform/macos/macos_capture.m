@@ -426,14 +426,20 @@ bool macos_capture_begin(void *ctx, snip_display_list_t *out_displays) {
 
     mac->capture_pending = true;
     int picker_mode = snip_core_picker_mode();
+    snip_rect_t layout[SNIP_MAX_DISPLAYS];
+    int n = macos_desktop_layout(screens, layout);
+    bool skip[SNIP_MAX_DISPLAYS] = {0};
+    if (direct) for (int i = 0; i < n; ++i) skip[i] = snip_core_capture_excludes(layout[i]);
     bool hdr = false, extended[SNIP_MAX_DISPLAYS] = {0};
 #if defined(__arm64__) || defined(__aarch64__)
     if (@available(macOS 15.0, *)) {
         /* Preserve live highlights for pins regardless of the export setting.
          * Keep the fast SDR path on ordinary desktops and for the picker. */
         bool output = snip_core_settings().hdr_output;
-        for (NSUInteger i = 0; !picker_mode && i < MIN(screens.count, SNIP_MAX_DISPLAYS); i++) {
-            extended[i] = output || screens[i].maximumExtendedDynamicRangeColorComponentValue > 1;
+        for (int i = 0; !picker_mode && i < n; i++) {
+            if (skip[i]) continue;
+            extended[i] = screens[i].maximumExtendedDynamicRangeColorComponentValue > 1 ||
+                (output && screens[i].maximumPotentialExtendedDynamicRangeColorComponentValue > 1);
             hdr |= extended[i];
         }
     }
@@ -443,9 +449,8 @@ bool macos_capture_begin(void *ctx, snip_display_list_t *out_displays) {
     else if (@available(macOS 15.2, *)) filtered = hdr;
     SCShareableContent *sc_content = filtered || picker_mode == 2 ? fetch_shareable_content() : nil;
     PendingShot shots[SNIP_MAX_DISPLAYS] = {0};
-    snip_rect_t layout[SNIP_MAX_DISPLAYS];
-    int n = macos_desktop_layout(screens, layout);
     for (int i = 0; i < n; i++) {
+        if (skip[i]) continue;
         NSScreen *screen = screens[i];
         PendingShot *shot = &shots[i];
         shot->display = [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
@@ -466,6 +471,7 @@ bool macos_capture_begin(void *ctx, snip_display_list_t *out_displays) {
     int32_t count = 0;
     bool missing = false;
     for (int i = 0; i < n; i++) {
+        if (skip[i]) continue;
         PendingShot *shot = &shots[i];
         CGDirectDisplayID disp_id = shot->display;
         CGFloat scale = shot->scale;
@@ -525,6 +531,7 @@ bool macos_capture_begin(void *ctx, snip_display_list_t *out_displays) {
         }
         out->pixels_bgra = NULL;
         out->is_hdr = has_hdr_pixels(img);
+        out->retained_layers = true;
 
         count++;
     }
@@ -608,11 +615,11 @@ bool macos_capture_map_cpu(void *ctx, int32_t display_index, snip_display_t *dis
             return false;
         }
         slot->cpu_pixels = buf;
-        if (display->is_hdr && snip_core_settings().hdr_output) {
-            display->hdr_rgba16f = macos_hdr_pixels(slot);
-            display->is_hdr = slot->hdr_pixels != NULL;
-            display->hdr_stride_pixels = slot->hdr_pixels ? slot->pixel_width : 0;
-        }
+    }
+    if (display->is_hdr && !display->hdr_rgba16f && (snip_core_settings().hdr_output || snip_core_spanning())) {
+        display->hdr_rgba16f = macos_hdr_pixels(slot);
+        display->is_hdr = slot->hdr_pixels != NULL;
+        display->hdr_stride_pixels = slot->hdr_pixels ? slot->pixel_width : 0;
     }
 
     display->pixels_bgra = slot->cpu_pixels;

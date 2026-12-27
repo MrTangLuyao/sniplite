@@ -21,7 +21,7 @@ typedef struct {
     HDC dc;
     HBITMAP bmp;
     uint32_t *px;
-    uint16_t **hdr_out; /* optional single-frame scRGB copy for the screenshot editor */
+    win_display_slot_t *hdr_out; /* optional single-frame scRGB view for the screenshot editor */
 } Img;
 
 #define SHOT_COLOR_SDR 0
@@ -31,6 +31,11 @@ typedef struct {
 
 #include <d3d11.h>
 #include <dxgi1_6.h>
+
+/* The pin owns a reference to d3d11.dll for the lifetime of the returned device. */
+ID3D11Device *win_pin_device(RECT *screens, int *count);
+bool win_retain_hdr(win_display_slot_t *slot, ID3D11DeviceContext *ctx, ID3D11Texture2D *stage,
+                    const D3D11_MAPPED_SUBRESOURCE *map, UINT white);
 
 /* A pointer update may arrive before a new duplication has a desktop image.
  * Only return a held frame on success. Pointer updates share one deadline. */
@@ -65,6 +70,7 @@ static inline HRESULT win_first_frame(IDXGIOutputDuplication *dup, UINT wait_ms,
 
 int shot_output_mode(IDXGIOutput *out, const WCHAR *device);
 /* Returns the display's SDR white level in units of 80 / 1000 nits, or zero on failure. */
+bool shot_open_hdr(IDXGIOutput1 *out, ID3D11Device *device, IDXGIOutputDuplication **dup);
 UINT shot_hdr_duplicate(IDXGIOutput1 *out, ID3D11Device *device, const WCHAR *name, IDXGIOutputDuplication **dup);
 typedef struct HdrWgc HdrWgc;
 HdrWgc *shot_wgc_open(HMONITOR mon, bool confirmed_hdr);

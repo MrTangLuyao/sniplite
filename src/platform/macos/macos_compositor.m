@@ -171,7 +171,7 @@ static NSPoint leave_point;
 }
 @property (nonatomic, assign) int32_t displayIndex;
 @property (nonatomic, assign) float scaleFactor;
-@property (nonatomic, assign) macos_context_t *picker;
+@property (nonatomic, assign) macos_context_t *screens;
 @end
 
 @implementation SnipOverlayView
@@ -245,11 +245,11 @@ static NSPoint leave_point;
     };
     // AppKit keeps a drag in its original window. Convert points before
     // applying the destination screen's scale, including on mouseUp.
-    if (_picker && button == SNIP_BUTTON_LEFT && !press && !NSPointInRect(p, self.bounds)) {
+    if (_screens && button == SNIP_BUTTON_LEFT && !press && !NSPointInRect(p, self.bounds)) {
         NSPoint at = [self.window convertPointToScreen:event.locationInWindow];
         int32_t i = 0;
-        for (; i < _picker->display_count; ++i) {
-            macos_display_slot_t *slot = &_picker->slots[i];
+        for (; i < _screens->display_count; ++i) {
+            macos_display_slot_t *slot = &_screens->slots[i];
             NSRect f = slot->screen.frame;
             int32_t x = (int32_t)floor((at.x - NSMinX(f)) * slot->scale_factor);
             int32_t y = (int32_t)floor((NSMaxY(f) - at.y) * slot->scale_factor);
@@ -259,7 +259,7 @@ static NSPoint leave_point;
             ev.y = y;
             break;
         }
-        if (i == _picker->display_count) {
+        if (i == _screens->display_count) {
             if (kind == SNIP_POINTER_UP) snip_core_pointer_capture_lost();
             return;
         }
@@ -744,7 +744,7 @@ bool macos_overlay_open(macos_context_t *mac) {
         SnipOverlayView *view = [[SnipOverlayView alloc] initWithFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)];
         view.displayIndex = i;
         view.scaleFactor = slot->scale_factor;
-        if (mac->display_count > 1 && (picker == 1 || picker == 2)) view.picker = mac;
+        if (mac->display_count > 1) view.screens = mac;
 
         /* Create an explicit layer-hosting root CALayer so view.layer is guaranteed non-nil. */
         CALayer *root = [CALayer layer];

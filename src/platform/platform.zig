@@ -111,6 +111,8 @@ pub const Display = extern struct {
     // Optional top-down linear scRGB, RGBA binary16, 1.0 = 80 nits.
     hdr_rgba16f: ?[*]const u16 = null,
     hdr_stride_pixels: i32 = 0,
+    hdr_white: f32 = 0,
+    retained_layers: bool = false,
 };
 
 // Snapshot of active displays for a capture session.
@@ -122,36 +124,38 @@ pub const DisplayList = extern struct {
     // Unscaled BGRA for a zoomed pin, valid until capture_end.
     pin_pixels: ?[*]const u32 = null,
     pin_size: Size = .{},
+    pin_hdr: ?[*]const u16 = null,
 };
 
 // Semantic roles of retained compositor layers.
 pub const LayerKind = enum(c_int) {
     background = 0,
     canvas = 1,
-    dim_top = 2,
-    dim_bottom = 3,
-    dim_left = 4,
-    dim_right = 5,
-    frame_top = 6,
-    frame_bottom = 7,
-    frame_left = 8,
-    frame_right = 9,
-    handles = 10,
-    handle_top = 11,
-    handle_tr = 12,
-    handle_left = 13,
-    handle_right = 14,
-    handle_bl = 15,
-    handle_bottom = 16,
-    handle_br = 17,
-    toolbar = 18,
-    propbar = 19,
-    magnifier = 20,
-    size_badge = 21,
-    tooltip = 22,
-    direction = 23,
-    popup = 24,
-    count = 25,
+    drag = 2,
+    dim_top = 3,
+    dim_bottom = 4,
+    dim_left = 5,
+    dim_right = 6,
+    frame_top = 7,
+    frame_bottom = 8,
+    frame_left = 9,
+    frame_right = 10,
+    handles = 11,
+    handle_top = 12,
+    handle_tr = 13,
+    handle_left = 14,
+    handle_right = 15,
+    handle_bl = 16,
+    handle_bottom = 17,
+    handle_br = 18,
+    toolbar = 19,
+    propbar = 20,
+    magnifier = 21,
+    size_badge = 22,
+    tooltip = 23,
+    direction = 24,
+    popup = 25,
+    count = 26,
 };
 
 pub const LayerHandle = u64;

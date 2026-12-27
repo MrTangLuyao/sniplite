@@ -21,7 +21,8 @@ struct Visual {
         void *parent, *effect;
         HRESULT(WINAPI *interpolation)(Visual *, int);
         HRESULT(WINAPI *border)(Visual *, int);
-        void *clip_object, *clip_rect;
+        void *clip_object;
+        HRESULT(WINAPI *clip_rect)(Visual *, const float *);
         HRESULT(WINAPI *content)(Visual *, Surface *);
         HRESULT(WINAPI *add)(Visual *, Visual *, BOOL, Visual *);
     } *vt;
@@ -158,7 +159,7 @@ void win_present_release(struct win_present *p) {
     }
 }
 
-struct win_present *win_present_open(ID3D11Device *device) {
+static struct win_present *open_device(ID3D11Device *device, bool prime) {
     static const GUID iid_device = {
         0xc37ea93a, 0xe7aa, 0x450d, { 0xb1, 0x6f, 0x97, 0x46, 0xcb, 0x04, 0x07, 0xf3 }
     };
@@ -176,6 +177,7 @@ struct win_present *win_present_open(ID3D11Device *device) {
         HRESULT hr = create(dxgi, &iid_device, (void **)&s->dev);
         scene_release(dxgi);
         if (SUCCEEDED(hr)) {
+            if (!prime) return s;
             /* A single immutable texel covers all four sides of the selection.
              * Initialize the upload path before F1 without touching the desktop. */
             ID3D11DeviceContext *dc;
@@ -191,6 +193,127 @@ struct win_present *win_present_open(ID3D11Device *device) {
     }
     win_present_release(s);
     return NULL;
+}
+
+struct win_present *win_present_open(ID3D11Device *device) {
+    return open_device(device, true);
+}
+
+/* The layered window still owns hit testing, its outline, badge and SDR fallback.
+ * Upload scRGB once. Moving a pin does not touch the texture or the CPU image. */
+struct win_pin_layer {
+    HMODULE library;
+    struct win_present *present;
+    Target *target;
+    Visual *root, *parts[2 * SNIP_MAX_DISPLAYS];
+    RECT screens[SNIP_MAX_DISPLAYS], clips[2 * SNIP_MAX_DISPLAYS];
+    RECT image, regions[2];
+    int count;
+    Surface *surface;
+    int width, height;
+};
+
+void win_pin_layer_close(struct win_pin_layer **ptr) {
+    struct win_pin_layer *s = *ptr;
+    if (!s) return;
+    *ptr = NULL;
+    if (s->target) {
+        s->target->vt->root(s->target, NULL);
+        s->present->dev->vt->commit(s->present->dev);
+    }
+    scene_release(s->target);
+    scene_release(s->root);
+    for (int i = 0; i < s->count * 2; i++) scene_release(s->parts[i]);
+    scene_release(s->surface);
+    win_present_release(s->present);
+    if (s->library) FreeLibrary(s->library);
+    free(s);
+}
+
+struct win_pin_layer *win_pin_layer_open(HWND hwnd, const uint16_t *pixels, int w, int h) {
+    struct win_pin_layer *s = calloc(1, sizeof(*s));
+    if (!s) return NULL;
+    s->library = LoadLibraryExW(L"d3d11.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    ID3D11Device *gpu = s->library ? win_pin_device(s->screens, &s->count) : NULL;
+    if (!gpu || !(s->present = open_device(gpu, false))) goto fail;
+    Device *dev = s->present->dev;
+    s->width = w;
+    s->height = h;
+    if (FAILED(dev->vt->surface(dev, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_ALPHA_MODE_IGNORE, &s->surface)) ||
+        FAILED(dev->vt->target(dev, hwnd, TRUE, &s->target)) || FAILED(dev->vt->visual(dev, &s->root)) ||
+        FAILED(s->target->vt->root(s->target, s->root))) goto fail;
+    POINT offset;
+    ID3D11Texture2D *dst;
+    if (FAILED(s->surface->vt->begin(s->surface, NULL, &texture, (void **)&dst, &offset))) goto fail;
+    ID3D11DeviceContext *dc;
+    ID3D11Device_GetImmediateContext(gpu, &dc);
+    D3D11_BOX box = {offset.x, offset.y, 0, offset.x + w, offset.y + h, 1};
+    ID3D11DeviceContext_UpdateSubresource(dc, (ID3D11Resource *)dst, 0, &box, pixels, w * 8, 0);
+    scene_release(dc);
+    scene_release(dst);
+    if (FAILED(s->surface->vt->end(s->surface))) goto fail;
+    scene_release(gpu);
+    return s;
+fail:
+    scene_release(gpu);
+    win_pin_layer_close(&s);
+    return NULL;
+}
+
+/* Dragging inside one screen needs no composition commit. At a boundary
+ * change only the clips, leaving SDR areas on the tone-mapped base image. */
+static bool clip_pin(struct win_pin_layer *s, RECT view, bool resize) {
+    RECT image = s->image;
+    float sx = (float)(image.right - image.left) / s->width;
+    float sy = (float)(image.bottom - image.top) / s->height;
+    Device *dev = s->present->dev;
+    bool dirty = resize;
+    if (resize) {
+        float m[6] = {sx, 0, 0, sy, image.left, image.top};
+        if (FAILED(s->root->vt->transform(s->root, m))) return false;
+    }
+    for (int i = 0; i < s->count; i++) {
+        RECT screen = s->screens[i];
+        OffsetRect(&screen, -view.left, -view.top);
+        for (int j = 0; j < 2; j++) {
+            int k = i * 2 + j;
+            RECT r;
+            bool show = IntersectRect(&r, &s->regions[j], &screen) != FALSE;
+            if ((!resize || !show) && EqualRect(&r, &s->clips[k])) continue;
+            dirty = true;
+            s->clips[k] = r;
+            Visual *v = s->parts[k];
+            if (!v) {
+                if (!show) continue;
+                if (FAILED(dev->vt->visual(dev, &s->parts[k]))) return false;
+                v = s->parts[k];
+                if (FAILED(s->root->vt->add(s->root, v, TRUE, NULL)) || FAILED(v->vt->border(v, 1))) return false;
+            }
+            if (FAILED(v->vt->content(v, show ? s->surface : NULL))) return false;
+            if (!show) continue;
+            float clip[] = {(r.left - image.left) / sx, (r.top - image.top) / sy,
+                            (r.right - image.left) / sx, (r.bottom - image.top) / sy};
+            if (FAILED(v->vt->clip_rect(v, clip))) return false;
+        }
+    }
+    return !dirty || SUCCEEDED(dev->vt->commit(dev));
+}
+
+bool win_pin_layer_move(struct win_pin_layer *s, RECT view) {
+    return clip_pin(s, view, false);
+}
+
+bool win_pin_layer_place(struct win_pin_layer *s, RECT view, RECT image, RECT badge, bool border) {
+    s->image = image;
+    RECT area = image;
+    if (border) InflateRect(&area, -1, -1);
+    s->regions[0] = area;
+    SetRectEmpty(&s->regions[1]);
+    if (!IsRectEmpty(&badge)) {
+        s->regions[0].top = max(area.top, badge.bottom);
+        s->regions[1] = (RECT){max(area.left, badge.right), area.top, area.right, min(area.bottom, badge.bottom)};
+    }
+    return clip_pin(s, view, true);
 }
 
 /* Build all preview roots before the first commit on each adapter. */
@@ -227,12 +350,13 @@ failed:
 
 /* Only one surface can be open per device. Begin each draw immediately
  * before its own acquire, and end it before advancing to the next output. */
-struct win_scene *win_scene_prepare(struct win_present *p, struct win_scene *s, int w, int h) {
+struct win_scene *win_scene_prepare(struct win_present *p, struct win_scene *s, int w, int h, bool hdr) {
     if (!s) s = win_scene_preview(p, w, h, NULL, (snip_rect_t){0});
     if (!s) return NULL;
     struct plane *bg = &s->planes[0];
     Device *dev = p->dev;
-    if (SUCCEEDED(dev->vt->surface(dev, w, h, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_IGNORE, &bg->image)) &&
+    DXGI_FORMAT format = hdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM;
+    if (SUCCEEDED(dev->vt->surface(dev, w, h, format, DXGI_ALPHA_MODE_IGNORE, &bg->image)) &&
         SUCCEEDED(bg->image->vt->begin(bg->image, NULL, &texture, (void **)&s->pending, &s->offset)))
         return s;
     win_scene_close(&s, false);

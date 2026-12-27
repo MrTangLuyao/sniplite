@@ -105,8 +105,8 @@ pub export fn snip_core_selection_frame(frame: *types.Rect) callconv(.c) i32 {
     const state = &(core_state orelse return -1);
     const s = &state.session;
     if (!s.is_active() or s.selection.is_empty()) return -1;
-    frame.* = s.selection;
-    return s.active_display;
+    frame.* = s.output_rect();
+    return s.output_index();
 }
 
 pub export fn snip_core_cli_export(sink: overlay.CaptureSink, ctx: ?*anyopaque) callconv(.c) bool {
@@ -115,7 +115,10 @@ pub export fn snip_core_cli_export(sink: overlay.CaptureSink, ctx: ?*anyopaque) 
     if (!s.settled(s.stream.session)) return false;
     const image = s.build_output_image() orelse return false;
     defer s.allocator.free(image.pixels);
-    return sink(ctx, -1, .{ .right = image.width, .bottom = image.height }, image.pixels.ptr, null, 0, .copy, false);
+    const disp = &s.displays.displays[@intCast(s.active_display)];
+    const png = if (s.cfg.hdr_output and s.has_hdr(disp)) s.encode_hdr(disp) catch return false else null;
+    defer if (png) |data| s.allocator.free(data);
+    return sink(ctx, -1, .{ .right = image.width, .bottom = image.height }, image.pixels.ptr, if (png) |data| data.ptr else null, if (png) |data| data.len else 0, .copy, false);
 }
 
 // Initialize the shared core, CPU SIMD dispatch table, INI config, and overlay controller.
@@ -218,7 +221,13 @@ pub export fn snip_core_on_key(event: ?*const types.KeyEvent) callconv(.c) void 
 
 pub export fn snip_core_text_caret(display: i32, caret: *types.Rect) callconv(.c) bool {
     const state = &(core_state orelse return false);
-    caret.* = state.session.text_caret(display) orelse return false;
+    const s = &state.session;
+    if (display < 0 or display >= s.displays.count) return false;
+    caret.* = s.text_caret(if (s.view != null) s.active_display else display) orelse return false;
+    if (s.view) |view| {
+        const b = view.screen(display);
+        caret.* = @import("capture/desktop.zig").move(caret.*, -b.left, -b.top);
+    }
     return true;
 }
 
@@ -289,6 +298,14 @@ pub export fn snip_core_requested_selection(box: *types.Rect) callconv(.c) bool 
     return true;
 }
 
+// Interactive editors can move to any screen. Only a fixed, direct crop
+// may skip collecting pixels from outputs outside its rectangle.
+pub export fn snip_core_capture_excludes(bounds: types.Rect) callconv(.c) bool {
+    const state = &(core_state orelse return false);
+    const s = &state.session;
+    return s.capture_target == .region and !s.requires_display(bounds);
+}
+
 pub export fn snip_core_capture_requires(bounds: types.Rect) callconv(.c) bool {
     const state = &(core_state orelse return false);
     return state.session.requires_display(bounds);
@@ -303,7 +320,10 @@ pub export fn snip_core_picker_mode() callconv(.c) i32 {
 
 pub export fn snip_core_overlay_cursor(display: i32, x: i32, y: i32, marker_width: *i32) callconv(.c) types.Cursor {
     const state = &(core_state orelse return .arrow);
-    const kind = state.session.cursor_at(display, .{ .x = x, .y = y });
+    const s = &state.session;
+    if (display < 0 or display >= s.displays.count) return .arrow;
+    const pt = types.Point{ .x = x, .y = y };
+    const kind = if (s.view) |v| s.cursor_at(s.active_display, v.point(display, pt)) else s.cursor_at(display, pt);
     if (kind == .marker) marker_width.* = state.session.marker_width();
     return kind;
 }
@@ -364,25 +384,67 @@ pub export fn snip_core_pin_marks(display: i32, frame: types.Rect, pixels: [*]u3
     return s.pin_marks(pixels[0 .. @as(usize, @intCast(w)) * @as(usize, @intCast(h))]);
 }
 
-pub export fn snip_core_render_hdr_pin(display: i32, frame: types.Rect, source: [*]const u16, pixels: [*]u16) callconv(.c) bool {
+pub export fn snip_core_spanning() callconv(.c) bool {
+    const state = &(core_state orelse return false);
+    return state.session.view != null;
+}
+
+pub export fn snip_core_render_hdr_pin(display: i32, frame: types.Rect, source: ?[*]const u16, pixels: [*]u16) callconv(.c) bool {
     const state = &(core_state orelse return false);
     const s = &state.session;
-    if (!s.is_active() or s.pin_edit or display < 0 or display >= s.displays.count or display != s.active_display or
-        !frame.equals(s.selection) or frame.is_empty()) return false;
-    var disp = s.displays.displays[@intCast(display)];
-    disp.hdr_rgba16f = source;
-    disp.hdr_stride_pixels = disp.pixel_width;
-    const layer = if (s.annotations.items.items.len == 0) null else s.compose(true, null) orelse return false;
-    defer if (layer) |img| s.allocator.free(img.pixels);
-    return hdr_png.render_pin(pixels, &disp, frame, s.rotation, if (layer) |img| img.pixels else null);
+    if (!s.is_active() or display != s.output_index() or !frame.equals(s.output_rect()) or frame.is_empty()) return false;
+    var disp = s.displays.displays[@intCast(s.active_display)];
+    if (source) |src| {
+        disp.hdr_rgba16f = src;
+        if (disp.hdr_stride_pixels == 0) disp.hdr_stride_pixels = disp.pixel_width;
+    } else if (s.view == null) return false;
+    var hdr = s.hdr_frame(&disp) catch return false;
+    defer if (hdr.marks) |marks| s.allocator.free(marks);
+    if (@import("builtin").os.tag == .macos) hdr.source.hdr_white = 0;
+    return hdr_png.render_pin(pixels, &hdr.source, hdr.rect, s.rotation, hdr.marks);
+}
+
+pub export fn snip_core_hdr_selection(display: i32, frame: types.Rect) callconv(.c) f32 {
+    const state = &(core_state orelse return 0);
+    const s = &state.session;
+    if (!s.is_active() or display != s.output_index() or !frame.equals(s.output_rect()) or frame.is_empty()) return 0;
+    return s.pin_white();
+}
+
+pub export fn snip_core_pq_to_scrgb(pixels: [*]u16, bgra: [*]u32, w: i32, h: i32, white: f32) callconv(.c) void {
+    if (w <= 0 or h <= 0 or !(white > 0)) return;
+    hdr_png.decode_pq(pixels, @as(usize, @intCast(w)) * @as(usize, @intCast(h)));
+    const disp = types.Display{ .pixel_width = w, .pixel_height = h, .hdr_stride_pixels = w, .hdr_rgba16f = pixels, .hdr_white = white };
+    hdr_png.map_sdr(&disp, .{ .right = w, .bottom = h }, bgra, @intCast(w), true);
+}
+
+pub export fn snip_core_hdr_pin_output(pixels: [*]const u16, bgra: [*]const u32, w: i32, h: i32, copy: bool) callconv(.c) bool {
+    const state = &(core_state orelse return false);
+    const send = state.platform.hdr_output orelse return false;
+    const source = types.Display{ .pixel_width = w, .pixel_height = h, .hdr_stride_pixels = w, .hdr_rgba16f = pixels };
+    const allocator = state.session.allocator;
+    const png = hdr_png.encode(allocator, &source, .{ .right = w, .bottom = h }, .{}, null) catch {
+        _ = send(state.platform.context, null, 0, 4, null, 0, 0);
+        return false;
+    };
+    defer allocator.free(png);
+    return send(state.platform.context, png.ptr, png.len, if (copy) 2 else 1, bgra, w, h);
 }
 
 // Share the same rotated corners and crop geometry with both compositors.
 pub export fn snip_core_rotation(display: i32, points: *[4]types.Point) callconv(.c) bool {
     const state = &(core_state orelse return false);
     const s = &state.session;
-    if (!s.is_active() or display != s.active_display or s.rotation.radians == 0) return false;
+    if (!s.is_active() or display < 0 or display >= s.displays.count or s.rotation.radians == 0) return false;
+    if (s.view == null and display != s.active_display) return false;
     points.* = s.rotation.corners(s.selection);
+    if (s.view) |v| {
+        const b = v.screen(display);
+        for (points) |*pt| {
+            pt.x -= b.left;
+            pt.y -= b.top;
+        }
+    }
     return true;
 }
 

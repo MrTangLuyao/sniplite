@@ -1,0 +1,271 @@
+const std = @import("std");
+const t = @import("platform/platform.zig");
+const Session = @import("capture/session.zig").OverlaySession;
+const Config = @import("core/config.zig").Config;
+const Action = @import("core/action.zig").CaptureAction;
+const expect = std.testing.expect;
+const equal = std.testing.expectEqual;
+const alloc = std.testing.allocator;
+const Rect = t.Rect;
+const red = 0xffff0000;
+const blue = 0xff0000ff;
+
+const Fixture = struct {
+    sdr: [132 * 128]u32 = @splat(red),
+    hdr: [132 * 128]u32 = @splat(blue),
+    raw: [132 * 128][4]u16 = @splat(.{ 0, 0, 0x4400, 0x3c00 }),
+    top: [2]Rect = @splat(.{}),
+    seen: usize = 0,
+    png: bool = false,
+    box: Rect = .{},
+    index: i32 = 0,
+    fn get(ctx: ?*anyopaque) *Fixture {
+        return @ptrCast(@alignCast(ctx.?));
+    }
+    fn begin(ctx: ?*anyopaque, list: *t.DisplayList) callconv(.c) bool {
+        const f = get(ctx);
+        list.count = 2;
+        list.displays[0] = .{ .bounds = .{ .left = -128, .top = -32, .right = 0, .bottom = 96 }, .pixel_width = 128, .pixel_height = 128, .pixels_bgra = &f.sdr, .stride_pixels = 132, .scale_factor = 1 };
+        list.displays[1] = .{ .bounds = .{ .right = 128, .bottom = 128 }, .pixel_width = 128, .pixel_height = 128, .pixels_bgra = &f.hdr, .stride_pixels = 132, .is_hdr = true, .hdr_rgba16f = @ptrCast(&f.raw), .hdr_stride_pixels = 132, .hdr_white = 2, .scale_factor = 1.5 };
+        return true;
+    }
+    fn sink(ctx: ?*anyopaque, i: i32, box: Rect, pixels: ?[*]const u32, png: ?[*]const u8, len: usize, _: Action, _: bool) callconv(.c) bool {
+        const f = get(ctx);
+        if (pixels == null) return false;
+        f.seen += 1;
+        f.index = i;
+        f.box = box;
+        f.png = if (png) |p| len > 40 and p[24] == 16 and std.mem.indexOf(u8, p[0..len], "cICP") != null else false;
+        return true;
+    }
+    fn layer(_: ?*anyopaque, i: i32, kind: t.LayerKind) callconv(.c) t.LayerHandle {
+        return @intCast(i * 32 + @backingInt(kind));
+    }
+    fn place(ctx: ?*anyopaque, handle: t.LayerHandle, r: Rect, _: u8, visible: bool) callconv(.c) void {
+        if (handle % 32 == @backingInt(t.LayerKind.frame_top)) get(ctx).top[handle / 32] = if (visible) r else .{};
+    }
+    fn record(ctx: ?*anyopaque, index: i32, box: Rect, _: bool) callconv(.c) void {
+        const f = get(ctx);
+        f.index = index;
+        f.box = box;
+        f.seen += 1;
+    }
+
+    fn scroll(ctx: ?*anyopaque, index: i32, box: Rect) callconv(.c) bool {
+        record(ctx, index, box, false);
+        return true;
+    }
+
+    fn platform(f: *Fixture) t.Platform {
+        return .{ .context = f, .capture_begin = begin };
+    }
+};
+fn pointer(s: *Session, i: i32, kind: t.PointerKind, x: i32, y: i32) void {
+    s.on_pointer(&.{ .kind = kind, .button = if (kind == .move) .none else .left, .display_index = i, .x = x, .y = y });
+}
+const mixed = Rect{ .left = -80, .top = 10, .right = 80, .bottom = 90 };
+
+test "captured drag, destination window, release without last move and a cross-screen stroke" {
+    var f = Fixture{};
+    var cfg = Config{};
+    var platform = f.platform();
+    var s = Session.init(alloc, &platform, &cfg);
+    defer s.deinit();
+    for (0..2) |i| {
+        try expect(s.begin(.edit));
+        pointer(&s, 0, .down, 48, 42);
+        if (i == 0) pointer(&s, 0, .move, 200, 119);
+        if (i == 0) pointer(&s, 0, .up, 207, 121) else pointer(&s, 1, .up, 79, 89);
+        try expect(s.phase == .editing and s.output_rect().equals(mixed));
+        try equal(-1, s.output_index());
+        try expect(s.view.?.native.len == 0 and s.view.?.background.len == 0);
+        const img = s.build_output_image().?;
+        defer alloc.free(img.pixels);
+        try equal(160, img.width);
+        try equal(80, img.height);
+        try equal(red, img.pixels[79]);
+        try expect(img.pixels[80] != red);
+        try equal(@as(f32, 2), s.pin_white());
+        const raw = s.view.?.native;
+        try equal(0x4000, raw[79 * 4]);
+        try equal(0x4400, raw[80 * 4 + 2]);
+        s.active_tool = .line;
+        pointer(&s, 0, .down, 80, 82);
+        pointer(&s, 1, .move, 45, 50);
+        pointer(&s, 1, .up, 45, 50);
+        try equal(1, s.annotations.items.items.len);
+        try equal(173, s.annotations.items.items[0].end.x);
+        s.rotation = @import("capture/rotation.zig").from_angle(std.math.pi / 2.0, 0);
+        const png = try s.encode_hdr(&s.displays.displays[0]);
+        alloc.free(png);
+        s.cancel();
+        try expect(s.view == null);
+    }
+}
+
+test "HDR is chosen by the final crop, including a single pixel at the seam" {
+    var f = Fixture{};
+    var cfg = Config{ .hdr_output = true };
+    const platform = f.platform();
+    var s = Session.init(alloc, &platform, &cfg);
+    defer s.deinit();
+    var box = mixed;
+    box.right = 0;
+    try expect(s.capture_to(false, &box, Fixture.sink, &f));
+    try expect(f.seen == 1 and !f.png and f.index == 0);
+    box.right = 1;
+    try expect(s.capture_to(false, &box, Fixture.sink, &f));
+    try expect(f.seen == 2 and f.png and f.index == -1 and f.box.equals(box));
+    try expect(s.capture_to(true, null, Fixture.sink, &f));
+    try expect(f.seen == 3 and f.png and f.box.left == -128 and f.box.top == -32);
+    cfg.hdr_output = false;
+    try expect(s.capture_to(false, &mixed, Fixture.sink, &f));
+    try expect(f.seen == 4 and !f.png);
+    try expect(s.begin(.edit));
+    pointer(&s, 0, .down, 20, 40);
+    pointer(&s, 0, .move, 140, 80);
+    pointer(&s, 0, .up, 120, 80);
+    try expect(!s.has_hdr(&s.displays.displays[0]));
+    try equal(@as(f32, 0), s.pin_white());
+    s.cancel();
+}
+
+test "native mixed export can read HDR without a full SDR staging bitmap" {
+    var f = Fixture{};
+    var cfg = Config{};
+    const platform = f.platform();
+    var s = Session.init(alloc, &platform, &cfg);
+    defer s.deinit();
+    try expect(s.begin_region(mixed));
+    const view = s.view.?;
+    const panel = &view.list.displays[1];
+    panel.pixels_bgra = null;
+    panel.stride_pixels = 0;
+    const frame = try view.linear(s.selection, false);
+    try expect(panel.pixels_bgra == null);
+    try equal(@as(u16, 0x4000), frame.hdr_rgba16f.?[79 * 4]);
+    try equal(@as(u16, 0x4400), frame.hdr_rgba16f.?[80 * 4 + 2]);
+    s.cancel();
+}
+
+test "offset monitors project a shared border and fill desktop gaps identically in both formats" {
+    var f = Fixture{};
+    var cfg = Config{};
+    var platform = f.platform();
+    platform.layer_get = Fixture.layer;
+    platform.layer_set_box = Fixture.place;
+    var s = Session.init(alloc, &platform, &cfg);
+    defer s.deinit();
+    try expect(s.begin_region(mixed));
+    try expect(f.top[0].right == 128 and f.top[1].left == 0 and !f.top[1].is_empty());
+    try equal(f.top[0].top - 32, f.top[1].top);
+    const v = s.view.?;
+    const area = Rect{ .left = 124, .top = 28, .right = 132, .bottom = 36 };
+    var dst: [64]u32 = undefined;
+    try expect(v.read(area, &dst, true));
+    try equal(red, dst[0]);
+    try equal(0xff000000, dst[4]);
+    const linear = try v.linear(area, false);
+    const data = linear.hdr_rgba16f.?;
+    try equal(0, data[4 * 4 + 2]);
+    try equal(0x3c00, data[4 * 4 + 3]);
+    try equal(0x4400, data[36 * 4 + 2]);
+    s.cancel();
+    try expect(s.begin(.edit));
+    pointer(&s, 1, .down, 80, 90);
+    pointer(&s, 1, .move, -80, 10);
+    try expect(s.view != null);
+    s.interrupt_pointer();
+    try expect(s.view == null and s.phase == .choosing);
+    s.cancel();
+}
+test "rotated crop ignores an HDR screen touched only by its bounding box" {
+    var f = Fixture{};
+    const platform = f.platform();
+    var cfg = Config{};
+    var s = Session.init(alloc, &platform, &cfg);
+    defer s.deinit();
+    try expect(s.begin_region(mixed));
+    s.rotation = @import("capture/rotation.zig").from_angle(std.math.pi / 4.0, 0);
+    s.selection = .{ .left = 106, .top = 10, .right = 126, .bottom = 30 };
+    try expect(!s.has_hdr(&s.displays.displays[0]));
+    s.selection = .{ .left = 112, .top = 16, .right = 132, .bottom = 36 };
+    try expect(s.has_hdr(&s.displays.displays[0]));
+    s.cancel();
+}
+
+test "resizing across screens rebases undo and redo without moving the stroke" {
+    var f = Fixture{};
+    const platform = f.platform();
+    var cfg = Config{};
+    var s = Session.init(alloc, &platform, &cfg);
+    defer s.deinit();
+    try expect(s.begin_region(.{ .left = 12, .top = 8, .right = 112, .bottom = 108 }));
+    s.active_tool = .line;
+    pointer(&s, 1, .down, 32, 36);
+    pointer(&s, 1, .move, 83, 36);
+    pointer(&s, 1, .up, 83, 36);
+    try expect(s.annotations.undo(alloc));
+    s.active_tool = .none;
+    pointer(&s, 1, .down, 12, 58);
+    try expect(s.phase == .resizing_select);
+    pointer(&s, 1, .move, -45, 58);
+    pointer(&s, 1, .up, -45, 58);
+    try expect(s.view != null and s.output_rect().left == -45);
+    try expect(s.annotations.redo(alloc));
+    const a = s.annotations.items.items[0];
+    try equal(160, a.start.x);
+    try equal(68, a.start.y);
+    try equal(211, a.end.x);
+    s.cancel();
+}
+
+test "all SDR and multiple HDR displays with different white levels" {
+    var f = Fixture{};
+    const platform = f.platform();
+    var cfg = Config{};
+    var s = Session.init(alloc, &platform, &cfg);
+    defer s.deinit();
+    try expect(s.begin_region(mixed));
+    const v = s.view.?;
+    const wide = v.list.displays[1];
+    v.list.displays[1].is_hdr = false;
+    v.list.displays[1].hdr_rgba16f = null;
+    try expect(!s.has_hdr(&s.displays.displays[0]));
+    try equal(@as(f32, 0), s.pin_white());
+    const img = s.build_output_image().?;
+    defer alloc.free(img.pixels);
+    try equal(red, img.pixels[79]);
+    try equal(blue, img.pixels[80]);
+    try expect(v.native.len == 0);
+    v.list.displays[1] = wide;
+    v.list.displays[0].hdr_white = 3;
+    v.list.displays[0].hdr_rgba16f = wide.hdr_rgba16f;
+    v.list.displays[0].hdr_stride_pixels = wide.hdr_stride_pixels;
+    try equal(@as(f32, 203.0 / 80.0), s.pin_white());
+    try equal(0x4400, v.native[79 * 4 + 2]);
+    try equal(0x4400, v.native[80 * 4 + 2]);
+    s.cancel();
+}
+test "record and scroll require one output and recover after moving back to it" {
+    var f = Fixture{};
+    var platform = f.platform();
+    platform.long_capture_start = Fixture.scroll;
+    platform.record_start = Fixture.record;
+    var cfg = Config{};
+    var s = Session.init(alloc, &platform, &cfg);
+    defer s.deinit();
+    try expect(s.begin_region(mixed));
+    s.finish_long_capture();
+    s.finish_record(false);
+    try expect(f.seen == 0 and s.is_active());
+    s.selection = .{ .left = 138, .top = 52, .right = 218, .bottom = 112 };
+    s.finish_long_capture();
+    try expect(f.seen == 1 and f.index == 1 and f.box.left == 10 and f.box.top == 20 and !s.is_active());
+    if (@import("features").record) {
+        try expect(s.begin_region(mixed));
+        s.selection = .{ .left = 22, .top = 19, .right = 110, .bottom = 96 };
+        s.finish_record(false);
+        try expect(f.seen == 2 and f.index == 0 and f.box.left == 22 and f.box.top == 19 and !s.is_active());
+    }
+}

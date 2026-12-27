@@ -165,7 +165,9 @@ static void composite_rect(win_display_slot_t *slot, snip_rect_t dirty, uint32_t
     /* The four disjoint dim masks surround the selection. Any one can cover
      * the entire strip, so read and darken it in one pass in that case. */
     const win_layer_t *canvas = &slot->layers[SNIP_LAYER_CANVAS];
-    bool annotated = canvas->visible && !empty_rect(intersect_rect(canvas->frame, dirty));
+    const win_layer_t *drag = &slot->layers[SNIP_LAYER_DRAG];
+    bool annotated = (canvas->visible && !empty_rect(intersect_rect(canvas->frame, dirty))) ||
+                     (drag->visible && !empty_rect(intersect_rect(drag->frame, dirty)));
     int first = SNIP_LAYER_CANVAS;
     for (int k = SNIP_LAYER_DIM_TOP; !annotated && !slot->rotated && k <= SNIP_LAYER_DIM_RIGHT; k++) {
         const win_layer_t *mask = &slot->layers[k];
@@ -275,7 +277,7 @@ static bool software_overlay(win_display_slot_t *slot, snip_rect_t full) {
         HWND target = slot->paint_hwnd ? slot->paint_hwnd : hwnd;
         bool cloaked = target != hwnd && cloak(target, TRUE);
         if (cloaked) ShowWindow(target, SW_SHOWNOACTIVATE);
-        if (!slot->back_dc && (slot->rotated || slot->layers[SNIP_LAYER_CANVAS].visible))
+        if (!slot->back_dc && (slot->rotated || slot->layers[SNIP_LAYER_CANVAS].visible || slot->layers[SNIP_LAYER_DRAG].visible))
             win_prepare_backbuffer(slot);
         if (slot->back_dc) composite_rect(slot, full, slot->back_pixels, slot->pixel_width);
         if (target != hwnd && !cloaked) ShowWindow(target, SW_SHOWNOACTIVATE);
@@ -313,7 +315,7 @@ static bool present_display(win_display_slot_t *slot, bool force_software) {
     snip_point_t points[4];
     bool rotated = snip_core_rotation(slot->display_index, points);
     if (slot->scene) {
-        bool presented = !force_software && !slot->screen_dib && !rotated && win_scene_present(slot);
+        bool presented = !force_software && (!slot->screen_dib || slot->hdr_pixels) && !rotated && win_scene_present(slot);
         remember_layers(slot);
         if (presented) return true;
         slot->rotated = rotated;
@@ -349,7 +351,7 @@ static bool present_display(win_display_slot_t *slot, bool force_software) {
     if (!damage.count) return true;
     if (slot->staged || (!slot->editor_dib && !IsWindowVisible(slot->overlay_hwnd))) return true;
     HWND target = slot->paint_hwnd ? slot->paint_hwnd : slot->overlay_hwnd;
-    if (!slot->back_dc && !slot->editor_dib && (rotated || slot->layers[SNIP_LAYER_CANVAS].visible) &&
+    if (!slot->back_dc && !slot->editor_dib && (rotated || slot->layers[SNIP_LAYER_CANVAS].visible || slot->layers[SNIP_LAYER_DRAG].visible) &&
         win_prepare_backbuffer(slot)) {
         damage.rects[0] = damage.bounds;
         damage.count = 1;

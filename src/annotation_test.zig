@@ -7,6 +7,10 @@ const expect = std.testing.expect;
 const equal = std.testing.expectEqual;
 const alt = types.MOD_ALT;
 
+test {
+    _ = @import("desktop_test.zig");
+}
+
 test "a tall pin can always zoom back to its initial fit" {
     const zoom = @import("capture/pin.zig").zoom;
     const fit: f32 = 936.0 / 24000.0;
@@ -247,6 +251,8 @@ test "quick brush strokes restart the one second window even on a double click" 
 const PreviewHost = struct {
     uploads: usize = 0,
     magnifier_uploads: usize = 0,
+    drag_uploads: usize = 0,
+    drag_box: types.Rect = .{},
     toolbar: bool = false,
     properties: bool = false,
     dim_left: types.Rect = .{},
@@ -258,6 +264,7 @@ const PreviewHost = struct {
     fn box(ctx: ?*anyopaque, layer: types.LayerHandle, r: types.Rect, _: u8, visible: bool) callconv(.c) void {
         const self: *PreviewHost = @ptrCast(@alignCast(ctx.?));
         if (layer == @backingInt(types.LayerKind.dim_left)) self.dim_left = if (visible) r else .{};
+        if (layer == @backingInt(types.LayerKind.drag)) self.drag_box = if (visible) r else .{};
         if (layer == @backingInt(types.LayerKind.toolbar)) self.toolbar = visible;
         if (layer == @backingInt(types.LayerKind.propbar)) self.properties = visible;
     }
@@ -265,6 +272,7 @@ const PreviewHost = struct {
     fn upload(ctx: ?*anyopaque, layer: types.LayerHandle, _: types.Rect, _: [*]const u32, _: i32, _: i32, _: i32) callconv(.c) void {
         const self: *PreviewHost = @ptrCast(@alignCast(ctx.?));
         if (layer == @backingInt(types.LayerKind.canvas)) self.uploads += 1;
+        if (layer == @backingInt(types.LayerKind.drag)) self.drag_uploads += 1;
         if (layer == @backingInt(types.LayerKind.magnifier)) self.magnifier_uploads += 1;
     }
 
@@ -272,6 +280,34 @@ const PreviewHost = struct {
         return .{ .context = self, .layer_get = get, .layer_set_box = box, .layer_upload_dirty = upload, .text_measure = measure };
     }
 };
+
+test "drag the foreground once per texture while keeping older marks in their original order" {
+    var cfg = config.Config{};
+    var s = editor(&cfg, .arrow);
+    defer s.deinit();
+    var host = PreviewHost{};
+    const platform = host.platform();
+    s.platform = &platform;
+    s.displays.displays[0].retained_layers = true;
+    drag(&s, 120, 130, 180, 0, 0);
+    drag(&s, 120, 230, 180, 0, 0);
+    pointer(&s, .down, 160, 230, 0);
+    try expect(!host.drag_box.is_empty());
+    const first = host.drag_box;
+    const uploads = host.uploads;
+    for (0..40) |i| pointer(&s, .move, 160 + @as(i32, @intCast(i)), 250, 0);
+    try equal(uploads, host.uploads);
+    try equal(1, host.drag_uploads);
+    try equal(first.left + 39, host.drag_box.left);
+    try equal(first.top + 20, host.drag_box.top);
+    pointer(&s, .up, 199, 250, 0);
+    try expect(host.drag_box.is_empty());
+    try equal(159, s.annotations.items.items[1].start.x);
+    try expect(s.annotations.undo(std.testing.allocator));
+    try equal(120, s.annotations.items.items[1].start.x);
+    drag(&s, 160, 130, 10, 0, 0);
+    try equal(1, host.drag_uploads);
+}
 
 test "the eyedropper exposes the toolbar area and restores both bars on cancel" {
     var cfg = config.Config{};
@@ -570,4 +606,99 @@ test "HDR pins keep highlights and draw annotations at SDR white" {
         try expect(@abs(v - expected) < 0.002);
     }
     try expect(!hdr.render_pin(&result, &disp, box, .{}, &.{0}));
+}
+
+test "scRGB pins respect padded rows, negative channels, rotation and monitor white" {
+    const hdr = @import("graphics/hdr.zig");
+    const pixels = [_]f16{
+        0, 0, 0, 1, -0.25, 0.5, 4, 1, 99, 99, 99, 1,
+        0, 0, 0, 1, 12.5,  2,   1, 1, 99, 99, 99, 1,
+    };
+    const disp = types.Display{
+        .pixel_width = 2,
+        .pixel_height = 2,
+        .hdr_stride_pixels = 3,
+        .hdr_rgba16f = @ptrCast(&pixels),
+        .hdr_white = 2,
+    };
+    const box = types.Rect{ .left = 1, .right = 2, .bottom = 2 };
+    var result: [8]u16 = undefined;
+    try expect(hdr.render_pin(&result, &disp, box, .{}, null));
+    try equal([8]f16{ -0.25, 0.5, 4, 1, 12.5, 2, 1, 1 }, @as([8]f16, @bitCast(result)));
+    try expect(hdr.render_pin(&result, &disp, box, .{ .radians = std.math.pi, .c = -1 }, &.{ 0, 0xffffffff }));
+    try equal([8]f16{ 12.5, 2, 1, 1, 2, 2, 2, 1 }, @as([8]f16, @bitCast(result)));
+    try expect(!hdr.extended(&disp, .{ .right = 1, .bottom = 2 }, true));
+    try expect(hdr.render_pin(&result, &disp, box, .{}, &.{ 0, 0x80800000 }));
+    const mixed: [8]f16 = @bitCast(result);
+    try expect(@abs(mixed[4] - (12.5 * 127 + 2 * 128) / 255.0) < 0.005);
+    try expect(@abs(mixed[5] - 2.0 * 127 / 255.0) < 0.001);
+}
+
+test "SDR mapping only softens highlights in the selected HDR region" {
+    const hdr = @import("graphics/hdr.zig");
+    const pixels = [_]f16{
+        0.5, 0.5, 0.5, 1, 2, 2, 2, 1, 4,     4, 4, 1,
+        10,  10,  10,  1, 8, 4, 2, 1, -0.25, 1, 1, 1,
+    };
+    const disp = types.Display{
+        .pixel_width = 6,
+        .pixel_height = 1,
+        .hdr_stride_pixels = 6,
+        .hdr_rgba16f = @ptrCast(&pixels),
+        .hdr_white = 2,
+    };
+    var out = [_]u32{ 0xff898989, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff };
+    hdr.map_sdr(&disp, .{ .right = 2, .bottom = 1 }, &out, 5, false);
+    try equal(@as(u32, 0xffffffff), out[1]);
+    hdr.map_sdr(&disp, .{ .right = 5, .bottom = 1 }, &out, 5, false);
+    try equal(@as(u32, 0xff898989), out[0]);
+    try expect(out[1] < out[2] and out[2] < out[3]);
+    try expect(out[4] >> 16 & 255 > out[4] >> 8 & 255 and out[4] >> 8 & 255 > out[4] & 255);
+    const wide = types.Rect{ .left = 5, .right = 6, .bottom = 1 };
+    try expect(hdr.extended(&disp, wide, true));
+    try expect(!hdr.extended(&disp, wide, false));
+    var preview: [6]u32 = undefined;
+    hdr.map_sdr(&disp, .{ .right = 6, .bottom = 1 }, &preview, 6, true);
+    try std.testing.expectEqualSlices(u32, &out, preview[0..5]);
+    try equal(@as(u32, 0xff00bcbc), preview[5]);
+}
+
+test "zoomed pin export keeps the unscaled HDR source alongside the SDR editor" {
+    var cfg: config.Config = .{};
+    var s = editor(&cfg, .rect);
+    s.pin_edit = true;
+    s.selection = .{ .left = 15, .top = 15, .right = 85, .bottom = 50 };
+    const pixels = [_]f16{ 1, 2, 4, 1, 6, 8, 10, 1 };
+    s.displays.pin_size = .{ .width = 2, .height = 1 };
+    s.displays.pin_hdr = @ptrCast(&pixels);
+    s.displays.displays[0].hdr_white = 1.5;
+    const original = try s.hdr_frame(&s.displays.displays[0]);
+    try equal(@as(i32, 2), original.rect.width());
+    try equal(@as(i32, 1), original.rect.height());
+    try equal(@as(i32, 2), original.source.hdr_stride_pixels);
+    try equal(@as(f32, 1.5), original.source.hdr_white);
+    try expect(original.source.hdr_rgba16f == s.displays.pin_hdr);
+    s.displays.pin_hdr = null;
+    try std.testing.expectError(error.NoHdr, s.hdr_frame(&s.displays.displays[0]));
+}
+
+test "PQ RGB16 expands in place at absolute luminance and preserves wide gamut" {
+    const hdr = @import("graphics/hdr.zig");
+    var codes = [_]u16{ 0, 0, 0, 31841, 31841, 31841, 49271, 49271, 49271, 31841, 0, 0, 0, 0, 0, 0 };
+    hdr.decode_pq(&codes, 4);
+    const values: [16]f16 = @bitCast(codes);
+    for ([_]f16{ 0, 1, 12.5 }, 0..) |expected, i| {
+        for (0..3) |c| try expect(@abs(values[i * 4 + c] - expected) < 0.002);
+        try equal(@as(f16, 1), values[i * 4 + 3]);
+    }
+    try expect(values[12] > 1.65 and values[13] < -0.12 and values[14] < 0);
+    const png = try hdr.encode(std.testing.allocator, &.{
+        .pixel_width = 4,
+        .pixel_height = 1,
+        .hdr_stride_pixels = 4,
+        .hdr_rgba16f = &codes,
+    }, .{ .right = 4, .bottom = 1 }, .{}, null);
+    defer std.testing.allocator.free(png);
+    try std.testing.expectEqualSlices(u8, &.{ 16, 2 }, png[24..26]);
+    try std.testing.expectEqualSlices(u8, "cICP\x09\x10\x00\x01", png[37..45]);
 }

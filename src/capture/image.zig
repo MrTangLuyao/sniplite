@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const types = @import("../platform/platform.zig");
+const desktop = @import("desktop.zig");
 const draw = @import("../graphics/draw.zig");
 const AnnotationList = @import("../editor/history.zig").AnnotationList;
 const annotation = @import("../editor/annotation.zig");
@@ -22,6 +23,7 @@ pub const Scene = struct {
     annotations: *const AnnotationList,
     selection: Rect,
     rotation: Rotation,
+    view: ?*desktop.View = null,
 
     // Render scaled pins once at source resolution. Never resample the
     // preview into the saved image or change the editor's undo snapshots.
@@ -85,6 +87,8 @@ pub const Scene = struct {
             if (target == null) self.allocator.free(pixels);
             return null;
         }
+        if (disp.hdr_rgba16f != null and disp.hdr_white > 0)
+            @import("../graphics/hdr.zig").map_sdr(disp, area, pixels.ptr, @intCast(area.width()), false);
         return .{ .pixels = pixels, .width = area.width(), .height = area.height() };
     }
 
@@ -97,18 +101,19 @@ pub const Scene = struct {
         const rotated = self.rotation.radians != 0;
         const output = if (rotated) self.selection else area;
         const count = pixel_count(output);
-        const src = disp.pixels_bgra orelse return null;
-        const stride: usize = @intCast(disp.stride_pixels);
-        const start = @as(usize, @intCast(area.top)) * stride + @as(usize, @intCast(area.left));
+        if (!transparent and disp.pixels_bgra == null and self.view == null) return null;
+        if (!desktop.valid(area) or !desktop.valid(output)) return null;
         const w: usize = @intCast(area.width());
         const h: usize = @intCast(area.height());
-        const background = src[start..][0 .. (h - 1) * stride + w];
 
         const pixels = self.buffer(count, target) orelse return null;
         const image = Image{ .pixels = pixels, .width = output.width(), .height = output.height() };
         const marked = self.annotations.items.items.len != 0;
-        if (rotated and !marked and !transparent) {
+        if (rotated and !marked and !transparent and self.view == null and disp.hdr_rgba16f == null) {
             // Sample the frozen desktop directly, even when its rows are padded.
+            const stride: usize = @intCast(disp.stride_pixels);
+            const start = @as(usize, @intCast(area.top)) * stride + @as(usize, @intCast(area.left));
+            const background = disp.pixels_bgra.?[start..][0 .. (h - 1) * stride + w];
             self.rotation.crop_rows(self.selection, area, background, stride, pixels);
             return image;
         }
@@ -121,23 +126,27 @@ pub const Scene = struct {
         defer if (rotated) self.allocator.free(canvas);
         if (transparent) {
             @memset(canvas, 0);
-        } else if (w == stride) {
-            @memcpy(canvas, background);
+        } else if (self.view) |view| {
+            if (!view.read(area, canvas, true)) {
+                if (target == null) self.allocator.free(pixels);
+                return null;
+            }
         } else {
-            for (0..h) |y| @memcpy(canvas[y * w ..][0..w], background[y * stride ..][0..w]);
+            desktop.copy_sdr(disp, area, canvas.ptr, w, true);
         }
 
         if (marked) {
-            const bg = draw.Surface{ .pixels = @constCast(src), .stride = disp.stride_pixels, .clip = full };
+            const bg: ?draw.Surface = if (disp.pixels_bgra) |src| .{ .pixels = @constCast(src), .stride = disp.stride_pixels, .clip = full } else null;
+            const source = if (bg) |*image_bg| image_bg else null;
             const dst = draw.Surface{
                 .pixels = canvas.ptr,
                 .stride = area.width(),
                 .origin_x = area.left,
                 .origin_y = area.top,
                 .clip = area,
-                .background = if (transparent) &bg else null,
+                .background = if (transparent) source else null,
             };
-            self.annotations.render_all(null, &dst, &bg, disp.scale_factor, self.platform, dst.clip);
+            self.annotations.render_all(null, &dst, source, disp.scale_factor, self.platform, dst.clip);
         }
         if (rotated) self.rotation.crop(self.selection, area, canvas, pixels);
         return image;

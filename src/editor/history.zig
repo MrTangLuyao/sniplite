@@ -42,6 +42,24 @@ pub const AnnotationList = struct {
         self.redo_ops.deinit(allocator);
     }
 
+    // Change the editor's origin without creating an undo step. A lens has
+    // two positions, both of which are relative to the captured desktop.
+    fn rebase_item(item: *Annotation, dx: i32, dy: i32) void {
+        item.translate(dx, dy);
+        if (item.lens_at) |*pt| {
+            pt.x += dx;
+            pt.y += dy;
+        }
+    }
+
+    pub fn rebase(self: *AnnotationList, dx: i32, dy: i32) void {
+        if (dx == 0 and dy == 0) return;
+        for (self.items.items) |*item| rebase_item(item, dx, dy);
+        for ([_][]HistoryOp{ self.undo_ops.items, self.redo_ops.items }) |ops| {
+            for (ops) |*op| if (op.snapshot) |*a| rebase_item(a, dx, dy);
+        }
+    }
+
     // Remove all annotations and clear history.
     pub fn clear(self: *AnnotationList, allocator: std.mem.Allocator) void {
         for (self.items.items) |*item| item.deinit(allocator);

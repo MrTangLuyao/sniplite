@@ -19,6 +19,7 @@ const ui_style = @import("../ui/theme.zig");
 const events = @import("../core/events.zig");
 const capture_image = @import("image.zig");
 const hdr_png = @import("../graphics/hdr.zig");
+const desktop = @import("desktop.zig");
 const config = @import("../core/config.zig");
 
 const rotation_ui = @import("rotation.zig");
@@ -75,6 +76,7 @@ pub const OverlaySession = struct {
     sampling_color: bool = false,
 
     displays: types.DisplayList = .{},
+    view: ?*desktop.View = null,
     active_display: i32 = 0,
     last_region: Rect = .{},
     last_screen: Rect = .{},
@@ -165,6 +167,8 @@ pub const OverlaySession = struct {
     tb_layout: toolbar.ToolbarLayout = .{},
 
     canvas_buf: []u32 = &.{},
+    drag_buf: []u32 = &.{},
+    drag_image: ?struct { frame: Rect, start: Point } = null,
     toolbar_buf: []u32 = &.{},
     propbar_buf: []u32 = &.{},
     handles_buf: []u32 = &.{},
@@ -234,9 +238,11 @@ pub const OverlaySession = struct {
     }
 
     fn release_surfaces(self: *OverlaySession) void {
+        self.leave_desktop();
+        self.drag_image = null;
         @import("pages.zig").release(self.stitch_canvas);
         self.stitch_canvas = &.{};
-        for ([_]*[]u32{ &self.canvas_buf, &self.toolbar_buf, &self.propbar_buf, &self.handles_buf, &self.tooltip_buf, &self.magnifier_buf, &self.badge_buf }) |buffer| {
+        for ([_]*[]u32{ &self.canvas_buf, &self.drag_buf, &self.toolbar_buf, &self.propbar_buf, &self.handles_buf, &self.tooltip_buf, &self.magnifier_buf, &self.badge_buf }) |buffer| {
             self.allocator.free(buffer.*);
             buffer.* = &.{};
         }
@@ -452,11 +458,7 @@ pub const OverlaySession = struct {
         // let the first real pointer event supply the magnifier's coordinates.
         self.dirty_magnifier = false;
         if (self.requested_selection) |box| {
-            for (self.displays.displays[0..@intCast(self.displays.count)], 0..) |display, i| {
-                const b = display.bounds;
-                if (!box.intersect(b).equals(box) or box.right - b.left > display.pixel_width or box.bottom - b.top > display.pixel_height) continue;
-                self.active_display = @intCast(i);
-                self.selection = .{ .left = box.left - b.left, .top = box.top - b.top, .right = box.right - b.left, .bottom = box.bottom - b.top };
+            if (self.choose_region(box)) {
                 self.accept_selection(true);
                 self.flush_layers();
                 return true;
@@ -523,83 +525,106 @@ pub const OverlaySession = struct {
         self.suppress_first_frame = false;
         if (!opened) return false;
         if (full or requested != null) {
-            var desktop = Rect{};
-            const screens = self.displays.displays[0..@intCast(self.displays.count)];
-            for (screens) |d| desktop = desktop.unite(d.bounds);
-            const box = if (requested) |r| r.* else desktop;
-            if (box.is_empty() or !box.intersect(desktop).equals(box)) {
+            const box = if (requested) |r| r.* else desktop.bounds(&self.displays);
+            if (!self.choose_region(box)) {
                 self.cancel();
                 return false;
             }
-            for (screens, 0..) |d, index| {
-                if (!box.intersect(d.bounds).equals(box)) continue;
-                if (box.right - d.bounds.left > d.pixel_width or box.bottom - d.bounds.top > d.pixel_height) {
-                    self.cancel();
-                    return false;
-                }
-                self.active_display = @intCast(index);
-                self.selection = .{ .left = box.left - d.bounds.left, .top = box.top - d.bounds.top, .right = box.right - d.bounds.left, .bottom = box.bottom - d.bounds.top };
-                self.emit(.selection, 0);
-                self.sink = sink;
-                self.sink_ctx = ctx;
-                const session = self.stream.session;
-                self.finish_copy(.direct);
-                if (self.is_active() and self.stream.session == session) self.close_capture(.failure);
-                return true;
-            }
-            // Mixed monitors have no shared transfer function. Compose the
-            // same tone-mapped desktop used for the SDR preview.
-            const w: usize = @intCast(box.width());
-            const h: usize = @intCast(box.height());
-            if (w * h > 128 * 1024 * 1024) {
-                self.cancel();
-                return false;
-            }
-            const image = self.allocator.alloc(u32, w * h) catch {
-                self.cancel();
-                return false;
-            };
-            defer self.allocator.free(image);
-            @memset(image, 0xff000000);
-            var any = false;
-            for (screens, 0..) |d, index| {
-                const part = box.intersect(d.bounds);
-                if (part.is_empty()) continue;
-                self.active_display = @intCast(index);
-                const cpu = self.ensure_cpu_pixels() orelse {
-                    self.cancel();
-                    return false;
-                };
-                if (part.right - d.bounds.left > cpu.pixel_width or part.bottom - d.bounds.top > cpu.pixel_height) {
-                    self.cancel();
-                    return false;
-                }
-                const width: usize = @intCast(part.width());
-                const pitch: usize = @intCast(cpu.stride_pixels);
-                const dx: usize = @intCast(part.left - box.left);
-                const sx: usize = @intCast(part.left - d.bounds.left);
-                var y = part.top;
-                while (y < part.bottom) : (y += 1) {
-                    const iy: usize = @intCast(y - d.bounds.top);
-                    const oy: usize = @intCast(y - box.top);
-                    @memcpy(image[oy * w + dx ..][0..width], cpu.pixels_bgra.?[iy * pitch + sx ..][0..width]);
-                }
-                any = true;
-            }
-            if (any) {
-                self.active_display = -1;
-                self.selection = box;
-                self.emit(.selection, 0);
-                self.emit(.output, @backingInt(toolbar.ToolbarButtonId.action_ok));
-            }
-            self.cancel();
-            if (!any) return false;
-            _ = sink(ctx, -1, box, image.ptr, null, 0, .copy, false);
+            self.emit(.selection, 0);
+            self.sink = sink;
+            self.sink_ctx = ctx;
+            const session = self.stream.session;
+            self.finish_copy(.direct);
+            if (self.is_active() and self.stream.session == session) self.close_capture(.failure);
             return true;
         }
         self.sink = sink;
         self.sink_ctx = ctx;
         return true;
+    }
+
+    // Resolve a desktop rectangle once for CLI, hotkeys and preselected edits.
+    fn choose_region(self: *OverlaySession, box: Rect) bool {
+        if (!desktop.valid(box) or !box.intersect(desktop.bounds(&self.displays)).equals(box)) return false;
+        if (desktop.containing(&self.displays, box)) |i| {
+            self.active_display = i;
+        } else {
+            if (!self.enter_desktop()) return false;
+        }
+        const d = &self.displays.displays[@intCast(self.active_display)];
+        const r = desktop.move(box, -d.bounds.left, -d.bounds.top);
+        if (r.right > d.pixel_width or r.bottom > d.pixel_height) return false;
+        if (self.view) |view| {
+            if (!view.includes(r)) return false;
+            for (0..@intCast(view.list.count)) |i| {
+                if (!view.screen(@intCast(i)).intersect(r).is_empty()) {
+                    view.controls = @intCast(i);
+                    break;
+                }
+            }
+        }
+        self.selection = r;
+        return true;
+    }
+
+    // Promotion changes coordinates only. Leave the frozen surfaces on their
+    // own adapters until a crop or a tool actually needs their pixels.
+    fn enter_desktop(self: *OverlaySession) bool {
+        if (self.view != null) return true;
+        if (self.displays.count < 2 or self.pin_edit) return false;
+        const all = desktop.bounds(&self.displays);
+        if (!desktop.valid(all)) return false;
+        const view = self.allocator.create(desktop.View) catch return false;
+        view.* = .{ .list = self.displays, .bounds = all, .platform = self.platform, .allocator = self.allocator, .controls = self.active_display };
+        self.view = view;
+        const anchor = self.active_display;
+        const d = &self.displays.displays[@intCast(anchor)];
+        d.* = .{ .display_id = -1, .bounds = all, .scale_factor = d.scale_factor, .pixel_width = all.width(), .pixel_height = all.height(), .stride_pixels = all.width() };
+        if (self.phase != .choosing and self.phase != .dragging_select) {
+            const b = view.screen(anchor);
+            self.selection = desktop.move(self.selection, b.left, b.top);
+            self.selection_before_drag = desktop.move(self.selection_before_drag, b.left, b.top);
+            self.annotations.rebase(b.left, b.top);
+            if (self.bar_position) |pos| self.bar_position = view.point(anchor, pos);
+            self.canvas_bounds = .{};
+            self.canvas_area = .{};
+            self.dirty_canvas = true;
+            self.dirty_toolbar = true;
+        }
+        d.retained_layers = true;
+        for (view.list.displays[0..@intCast(view.list.count)]) |panel| d.retained_layers = d.retained_layers and panel.retained_layers;
+        self.drag_anchor = view.point(anchor, self.drag_anchor);
+        self.cursor = view.point(anchor, self.cursor);
+        self.snap_count = 0;
+        self.snap_manual = false;
+        self.handle_size = 0;
+        self.dirty_layers = true;
+        self.dirty_magnifier = true;
+        self.dirty_badge = true;
+        return true;
+    }
+
+    fn leave_desktop(self: *OverlaySession) void {
+        const view = self.view orelse return;
+        self.displays = view.list;
+        self.view = null;
+        self.active_display = view.at(self.cursor) orelse self.active_display;
+        const screen = view.screen(self.active_display);
+        self.cursor.x -= screen.left;
+        self.cursor.y -= screen.top;
+        view.deinit();
+        if (self.is_active()) {
+            self.setup_initial_layers();
+            self.dirty_magnifier = true;
+        }
+    }
+
+    pub fn output_index(self: *const OverlaySession) i32 {
+        return if (self.view != null) -1 else self.active_display;
+    }
+
+    pub fn output_rect(self: *const OverlaySession) Rect {
+        return if (self.view) |view| view.global(self.selection) else self.selection;
     }
 
     // Cancel and close the active capture overlay, releasing capture memory.
@@ -629,13 +654,15 @@ pub const OverlaySession = struct {
             end_fn(self.platform.context);
         }
         const was_scroll_editor = self.stitch_canvas.len != 0;
+        const display = self.output_index();
+        const region = self.output_rect();
         self.release_surfaces();
         if (was_scroll_editor) self.finish_scroll(action);
         if (self.sink) |notify| {
             const ctx = self.sink_ctx;
             self.sink = null;
             self.sink_ctx = null;
-            _ = notify(ctx, self.active_display, self.selection, null, null, 0, action, false);
+            _ = notify(ctx, display, region, null, null, 0, action, false);
         }
     }
 
@@ -759,8 +786,34 @@ pub const OverlaySession = struct {
         if (self.phase == .idle) return;
         if (event.display_index < 0 or event.display_index >= self.displays.count) return;
 
-        // Captured drags still arrive in the window where the press began.
-        // Only a standalone picker may cross displays during the gesture.
+        // A drag can arrive in either the press window or the target window.
+        const dragging = self.phase == .dragging_select or self.phase == .resizing_select or self.phase == .moving_select;
+        if (self.view == null and self.displays.count > 1 and dragging and
+            (event.kind == .move or event.kind == .up) and self.intent != .record and self.intent != .gif and self.intent != .long)
+        {
+            const from = self.displays.displays[@intCast(event.display_index)].bounds;
+            const x = event.x +| from.left;
+            const y = event.y +| from.top;
+            const origin = self.displays.displays[@intCast(self.active_display)].bounds;
+            const moving = self.phase == .moving_select;
+            const crop = if (moving) desktop.move(self.selection_before_drag, x - self.drag_anchor.x, y - self.drag_anchor.y) else Rect{};
+            if (!origin.contains(x, y) or (moving and !origin.intersect(crop).equals(crop))) {
+                for (self.displays.displays[0..@intCast(self.displays.count)], 0..) |*other, i| {
+                    if (i == self.active_display) continue;
+                    if (other.bounds.contains(x, y) or (moving and !other.bounds.intersect(crop).is_empty())) {
+                        if (!self.enter_desktop()) return;
+                        break;
+                    }
+                }
+            }
+        }
+        if (self.view) |view| {
+            const p = view.point(event.display_index, .{ .x = event.x, .y = event.y });
+            normalized.x = p.x;
+            normalized.y = p.y;
+            normalized.display_index = self.active_display;
+            if (dragging) view.controls = view.at(p) orelse view.controls;
+        }
         if (self.intent == .picker and self.picker.click == .held and (event.kind == .move or event.kind == .up)) {
             const d = &self.displays.displays[@intCast(event.display_index)];
             if (event.x < 0 or event.y < 0 or event.x >= d.pixel_width or event.y >= d.pixel_height) {
@@ -1005,17 +1058,12 @@ pub const OverlaySession = struct {
     }
 
     fn restore_region(self: *OverlaySession) void {
-        for (self.displays.displays[0..@intCast(self.displays.count)], 0..) |d, i| {
-            if (!d.bounds.equals(self.last_screen)) continue;
-            const full = Rect{ .right = d.pixel_width, .bottom = d.pixel_height };
-            const r = self.last_region.intersect(full);
-            if (r.is_empty()) return;
-            self.active_display = @intCast(i);
-            self.selection = r;
-            self.accept_selection(true);
-            self.flush_layers();
-            return;
-        }
+        if (self.view != null) return;
+        if (!desktop.bounds(&self.displays).equals(self.last_screen) and
+            desktop.containing(&self.displays, self.last_screen) == null) return;
+        if (!self.choose_region(desktop.move(self.last_region, self.last_screen.left, self.last_screen.top))) return;
+        self.accept_selection(true);
+        self.flush_layers();
     }
 
     fn open_size_editor(self: *OverlaySession) void {
@@ -1557,6 +1605,7 @@ pub const OverlaySession = struct {
                 self.selection = self.selection_before_drag;
             },
             .dragging_select => {
+                self.leave_desktop();
                 self.phase = .choosing;
                 self.selection = self.snap_at(self.cursor);
                 self.dirty_magnifier = true;
@@ -1654,6 +1703,7 @@ pub const OverlaySession = struct {
     }
 
     noinline fn control_bounds(self: *const OverlaySession) Rect {
+        if (self.view) |view| return view.screen(view.controls);
         const d = &self.displays.displays[@intCast(self.active_display)];
         const p = self.pin_offset;
         return .{
@@ -2150,6 +2200,7 @@ pub const OverlaySession = struct {
                 const moved = @abs(self.cursor.x - self.drag_anchor.x) > 3 or @abs(self.cursor.y - self.drag_anchor.y) > 3;
                 if (released and !moved) self.selection = self.snap_at(self.drag_anchor);
                 if (!released or !selectable(self.selection)) {
+                    self.leave_desktop();
                     self.phase = .choosing;
                     self.selection = .{};
                     self.snap_count = 0;
@@ -2158,7 +2209,18 @@ pub const OverlaySession = struct {
                         if (self.platform.snap_query_async) |query| query(self.platform.context, self.active_display, self.cursor, snap_trampoline, self);
                     } else self.dirty_badge = true;
                     self.dirty_layers = true;
-                } else self.accept_selection(false);
+                } else {
+                    // A drag can visit another display and finish back on the first.
+                    if (self.view) |v| {
+                        if (desktop.containing(&v.list, self.output_rect())) |i| {
+                            const b = v.screen(i);
+                            self.selection = desktop.move(self.selection, -b.left, -b.top);
+                            self.leave_desktop();
+                            self.active_display = i;
+                        }
+                    }
+                    self.accept_selection(false);
+                }
             },
             .moving_select, .resizing_select, .rotating => {
                 // Opposite handles can coincide for a frame while crossing.
@@ -2796,6 +2858,7 @@ pub const OverlaySession = struct {
     // Ensure CPU-readable background pixels are available on the active display.
     fn ensure_cpu_pixels(self: *OverlaySession) ?*types.Display {
         const disp = &self.displays.displays[@intCast(self.active_display)];
+        if (self.view) |view| return if (view.ensure_background(disp)) disp else null;
         if (disp.pixels_bgra == null) {
             if (self.platform.capture_map_cpu) |map_fn| {
                 _ = map_fn(self.platform.context, self.active_display, disp);
@@ -2810,6 +2873,7 @@ pub const OverlaySession = struct {
             .allocator = self.allocator,
             .platform = self.platform,
             .annotations = &self.annotations,
+            .view = self.view,
             .selection = self.selection,
             .rotation = self.rotation,
         };
@@ -2839,10 +2903,14 @@ pub const OverlaySession = struct {
 
     pub fn compose(self: *OverlaySession, transparent: bool, target: ?[]u32) ?capture_image.Image {
         const image = self.scene();
+        if (self.view != null or transparent) {
+            const source = if (self.annotations.needs_background(null)) self.ensure_cpu_pixels() orelse return null else &self.displays.displays[@intCast(self.active_display)];
+            return image.render(source, transparent, target);
+        }
         if (!transparent and !self.pin_edit) {
             const disp = &self.displays.displays[@intCast(self.active_display)];
             const native_sdr = @import("builtin").os.tag == .macos and (!self.cfg.hdr_output or disp.hdr_rgba16f != null);
-            if (!disp.is_hdr or native_sdr) {
+            if (!disp.is_hdr or native_sdr or disp.hdr_rgba16f != null) {
                 if (image.read_region(self.active_display, disp, target)) |result| return result;
             }
         }
@@ -2870,11 +2938,11 @@ pub const OverlaySession = struct {
         } else {
             const idx = self.active_display;
             const disp = &self.displays.displays[@intCast(idx)];
-            const png = if (self.cfg.hdr_output and disp.hdr_rgba16f != null) self.encode_hdr(disp) catch return else null;
+            const png = if (self.cfg.hdr_output and self.has_hdr(disp)) self.encode_hdr(disp) catch return else null;
             defer if (png) |data| self.allocator.free(data);
             const notify = self.sink.?;
             self.sink = null;
-            const accepted = notify(self.sink_ctx, idx, self.selection, img.pixels.ptr, if (png) |data| data.ptr else null, if (png) |data| data.len else 0, .copy, false);
+            const accepted = notify(self.sink_ctx, self.output_index(), self.output_rect(), img.pixels.ptr, if (png) |data| data.ptr else null, if (png) |data| data.len else 0, .copy, false);
             if (!self.is_active() or session != self.stream.session) return;
             // A direct request has no editor in which the caller could retry.
             if (!accepted and mode == .interactive) {
@@ -2894,10 +2962,62 @@ pub const OverlaySession = struct {
         _ = self.output(if (self.cfg.quick_save_selection) .automatic else .dialog);
     }
 
-    fn encode_hdr(self: *OverlaySession, disp: *const types.Display) ![]u8 {
-        const layer = if (self.annotations.items.items.len == 0) null else self.compose(true, null) orelse return error.NoLayer;
-        defer if (layer) |img| self.allocator.free(img.pixels);
-        return hdr_png.encode(self.allocator, disp, self.selection, self.rotation, if (layer) |img| img.pixels else null);
+    fn source_bounds(self: *const OverlaySession, disp: *const types.Display) Rect {
+        return self.rotation.bounds(self.selection, .{ .right = disp.pixel_width, .bottom = disp.pixel_height });
+    }
+
+    pub fn has_hdr(self: *const OverlaySession, disp: *const types.Display) bool {
+        if (self.view) |view| return view.has_hdr(self.selection, self.rotation);
+        return disp.hdr_rgba16f != null or self.displays.pin_hdr != null;
+    }
+
+    pub fn pin_white(self: *OverlaySession) f32 {
+        const d = &self.displays.displays[@intCast(self.active_display)];
+        const area = self.source_bounds(d);
+        if (self.view) |view| {
+            if (!view.has_hdr(self.selection, self.rotation)) return 0;
+            const linear = view.linear(area, true) catch return 0;
+            return linear.hdr_white;
+        }
+        return if (hdr_png.extended(d, area, true)) d.hdr_white else 0;
+    }
+
+    const HdrFrame = struct {
+        source: types.Display,
+        rect: Rect,
+        marks: ?[]u32 = null,
+    };
+
+    // A pin can be zoomed or partially off screen. Its original pixels and
+    // annotations use the same unscaled coordinates for display and export.
+    pub fn hdr_frame(self: *OverlaySession, disp: *const types.Display) !HdrFrame {
+        var frame = HdrFrame{ .source = disp.*, .rect = self.selection };
+        if (self.view) |view| {
+            const area = self.source_bounds(disp);
+            frame.source = try view.linear(area, false);
+            frame.rect = desktop.move(self.selection, -area.left, -area.top);
+        } else if (self.pin_edit) {
+            const size = self.displays.pin_size;
+            frame.source.hdr_rgba16f = self.displays.pin_hdr orelse return error.NoHdr;
+            frame.source.pixel_width = size.width;
+            frame.source.pixel_height = size.height;
+            frame.source.hdr_stride_pixels = size.width;
+            frame.rect = .{ .right = size.width, .bottom = size.height };
+        }
+        if (self.annotations.items.items.len != 0) {
+            const count = @as(usize, @intCast(frame.rect.width())) * @as(usize, @intCast(frame.rect.height()));
+            const marks = try self.allocator.alloc(u32, count);
+            errdefer self.allocator.free(marks);
+            if (!self.pin_marks(marks)) return error.NoLayer;
+            frame.marks = marks;
+        }
+        return frame;
+    }
+
+    pub fn encode_hdr(self: *OverlaySession, disp: *const types.Display) ![]u8 {
+        const frame = try self.hdr_frame(disp);
+        defer if (frame.marks) |marks| self.allocator.free(marks);
+        return hdr_png.encode(self.allocator, &frame.source, frame.rect, self.rotation, frame.marks);
     }
 
     fn end_output(self: *OverlaySession, dest: Destination) void {
@@ -2925,12 +3045,12 @@ pub const OverlaySession = struct {
         const ctx = self.platform.context;
         const also_save = self.cfg.also_save_on_copy;
         const format = self.cfg.default_format;
-        const hdr = if (!self.pin_edit and self.cfg.hdr_output) self.platform.hdr_output else null;
+        const hdr = if ((!self.pin_edit or self.displays.pin_hdr != null) and self.cfg.hdr_output) self.platform.hdr_output else null;
         const disp = &self.displays.displays[@intCast(self.active_display)];
         if (hdr != null and disp.is_hdr and disp.hdr_rgba16f == null) {
             _ = self.ensure_cpu_pixels() orelse return false;
         }
-        if (hdr != null and disp.hdr_rgba16f != null) {
+        if (hdr != null and self.has_hdr(disp)) {
             const send = hdr.?;
             const png = self.encode_hdr(disp) catch {
                 _ = send(ctx, null, 0, 4, null, 0, 0);
@@ -2939,8 +3059,8 @@ pub const OverlaySession = struct {
             defer self.allocator.free(png);
             const sdr = if (dest == .clipboard) self.build_output_image() orelse return false else null;
             defer if (sdr) |img| self.allocator.free(img.pixels);
-            const w = self.selection.width();
-            const h = self.selection.height();
+            const w = if (self.pin_edit) self.displays.pin_size.width else self.selection.width();
+            const h = if (self.pin_edit) self.displays.pin_size.height else self.selection.height();
             if (!send(ctx, png.ptr, png.len, @backingInt(dest), if (sdr) |img| img.pixels.ptr else null, w, h)) return false;
             if (sdr) |img| self.remember_capture(img);
             if (dest != .clipboard or !also_save) return true;
@@ -2977,7 +3097,6 @@ pub const OverlaySession = struct {
     fn finish_pin(self: *OverlaySession) void {
         const create = self.platform.pin_create orelse return;
         const session = self.stream.session;
-        const sel = self.selection;
         const disp_idx = self.active_display;
         const replace = self.pin_edit and self.stitch_canvas.len == 0;
         const save = !replace and self.cfg.also_save_on_copy;
@@ -2990,13 +3109,13 @@ pub const OverlaySession = struct {
             null;
         const img = crop orelse self.build_output_image() orelse return;
         defer self.allocator.free(img.pixels);
-        const png = if (hdr != null and disp.hdr_rgba16f != null) self.encode_hdr(disp) catch {
+        const png = if (hdr != null and self.has_hdr(disp)) self.encode_hdr(disp) catch {
             _ = hdr.?(self.platform.context, null, 0, 4, null, 0, 0);
             return;
         } else null;
         defer if (png) |bytes| self.allocator.free(bytes);
         const ctx = self.platform.context;
-        if (!create(ctx, disp_idx, sel, img.pixels.ptr, img.width, img.height, img.width)) return;
+        if (!create(ctx, self.output_index(), self.output_rect(), img.pixels.ptr, img.width, img.height, img.width)) return;
         if (!self.is_active() or session != self.stream.session) return;
         self.remember_capture(img);
         self.emit(.output, @backingInt(toolbar.ToolbarButtonId.action_pin));
@@ -3017,20 +3136,27 @@ pub const OverlaySession = struct {
         return area.width() >= 16 and area.height() >= 16;
     }
 
-    fn capture_region(self: *const OverlaySession) ?Rect {
+    const ScreenRegion = struct { index: i32, box: Rect };
+
+    fn capture_region(self: *const OverlaySession) ?ScreenRegion {
         if (self.pin_edit) return null;
         const disp = &self.displays.displays[@intCast(self.active_display)];
-        const sel = self.rotation.bounds(self.selection, .{ .right = disp.pixel_width, .bottom = disp.pixel_height });
-        return if (usable_region(sel)) sel else null;
+        const sel = self.source_bounds(disp);
+        if (!usable_region(sel)) return null;
+        if (self.view) |v| {
+            const i = desktop.containing(&v.list, v.global(sel)) orelse return null;
+            const b = v.screen(i);
+            return .{ .index = i, .box = desktop.move(sel, -b.left, -b.top) };
+        }
+        return .{ .index = self.active_display, .box = sel };
     }
 
     pub fn finish_record(self: *OverlaySession, as_gif: bool) void {
         if (!self.platform.can_record()) return;
         const sel = self.capture_region() orelse return;
         self.emit(.output, @backingInt(toolbar.ToolbarButtonId.action_rec));
-        const disp_idx = self.active_display;
         self.cancel();
-        self.platform.record_start.?(self.platform.context, disp_idx, sel, as_gif);
+        self.platform.record_start.?(self.platform.context, sel.index, sel.box, as_gif);
     }
 
     // Enter honors the original command's destinations. A toolbar save
@@ -3054,8 +3180,9 @@ pub const OverlaySession = struct {
     pub fn finish_long_capture(self: *OverlaySession) void {
         if (self.scroll_reply != null) return;
         const start = self.platform.long_capture_start orelse return;
-        const index = self.active_display;
-        const sel = self.capture_region() orelse return;
+        const region = self.capture_region() orelse return;
+        const index = region.index;
+        const sel = region.box;
         self.emit(.output, @backingInt(toolbar.ToolbarButtonId.action_long));
         if (self.sink) |notify| {
             self.scroll_reply = .{ .sink = notify, .ctx = self.sink_ctx, .display = index, .region = sel };
@@ -3094,7 +3221,7 @@ pub const OverlaySession = struct {
     // a new capture while the recognition worker is still running.
     pub fn recognize_output(self: *OverlaySession, px: [*]const u32, width: i32, height: i32, copy: bool, scrolling: bool) bool {
         const reply: ?CaptureReply = if (scrolling) self.scroll_reply else if (self.sink) |sink|
-            .{ .sink = sink, .ctx = self.sink_ctx, .display = self.active_display, .region = self.selection }
+            .{ .sink = sink, .ctx = self.sink_ctx, .display = self.output_index(), .region = self.output_rect() }
         else
             null;
         if (!self.detached.submit(self.platform, reply, px, width, height, copy, scrolling)) return false;
@@ -3149,7 +3276,10 @@ pub const OverlaySession = struct {
         const display = self.displays.displays[@intCast(self.active_display)];
         const bounds = self.rotation.bounds(self.selection, .{ .right = display.pixel_width, .bottom = display.pixel_height });
         const panel = self.platform.ocr_panel orelse return;
-        panel(self.platform.context, self.active_display, bounds, text, if (ok) len else 0);
+        if (self.view) |v| {
+            const b = v.screen(v.controls);
+            panel(self.platform.context, v.controls, desktop.move(bounds.intersect(b), -b.left, -b.top), text, if (ok) len else 0);
+        } else panel(self.platform.context, self.active_display, bounds, text, if (ok) len else 0);
     }
 
     fn display_cursor(self: *const OverlaySession) Point {
@@ -3165,6 +3295,19 @@ pub const OverlaySession = struct {
     fn picker_source(self: *OverlaySession, point: *Point) ?types.Display {
         const d = &self.displays.displays[@intCast(self.active_display)];
         point.* = self.display_cursor();
+        if (self.view) |view| {
+            const i = view.at(point.*) orelse return null;
+            const b = view.screen(i);
+            point.x -= b.left;
+            point.y -= b.top;
+            const panel = &view.list.displays[@intCast(i)];
+            if (self.picker.sample(self.platform, i, panel, false, point)) |tile| return tile;
+            if (panel.pixels_bgra == null) {
+                const map = self.platform.capture_map_cpu orelse return null;
+                if (!map(self.platform.context, i, panel)) return null;
+            }
+            return panel.*;
+        }
         if (self.picker.sample(self.platform, self.active_display, d, self.intent == .picker and self.cfg.picker_live, point)) |tile| return tile;
         return (self.ensure_cpu_pixels() orelse return null).*;
     }
@@ -3218,7 +3361,7 @@ pub const OverlaySession = struct {
     }
 
     fn tilt_badge(self: *OverlaySession, full: Rect, scale: f32, badge: types.LayerHandle, direction: types.LayerHandle, upload: anytype, set_box: anytype) void {
-        const ctx = self.platform.context;
+        const ctx: ?*anyopaque = if (self.view) |view| view else self.platform.context;
         const sel = self.selection;
         const rot = self.rotation;
         const moving = self.phase == .rotating;
@@ -3260,8 +3403,45 @@ pub const OverlaySession = struct {
     }
 
     // Synchronize retained compositor layers with collision-free UI placement.
+    // Only a foreground mark with no dependency on the pixels below can
+    // move independently. Keep the original ordering for every other edit.
+    fn moving_image(self: *OverlaySession, scale: f32, ctx: ?*anyopaque, layer: types.LayerHandle, upload: anytype, set_box: anytype) bool {
+        const idx = self.picked_anno orelse return false;
+        if (self.phase != .moving_anno or self.resize_anno != .none or self.pin_edit or
+            self.rotation.radians != 0 or self.typing_text or idx + 1 != self.annotations.items.items.len) return false;
+        const a = &self.annotations.items.items[idx];
+        switch (a.tool) {
+            .line, .arrow, .pen, .rect, .ellipse, .star => {},
+            .text => if (a.line_height == 0) return false,
+            else => return false,
+        }
+        if (self.drag_image) |drag| {
+            if (self.damage != null) {
+                const r = desktop.move(drag.frame, a.start.x - drag.start.x, a.start.y - drag.start.y);
+                set_box(ctx, layer, r, 255, true);
+                self.dirty_canvas = false;
+                return true;
+            }
+        }
+        const r = a.bounds(scale).inflate(@intFromFloat(@ceil(8 * scale)));
+        if (r.is_empty() or @as(i64, r.width()) * r.height() > 16 * 1024 * 1024) return false;
+        const count: usize = @intCast(r.width() * r.height());
+        const old = self.prepare_surface(&self.drag_buf, count) orelse return false;
+        defer self.allocator.free(old);
+        @memset(self.drag_buf[0..count], 0);
+        var surface = draw.Surface{ .pixels = self.drag_buf.ptr, .stride = r.width(), .origin_x = r.left, .origin_y = r.top, .clip = r, .viewport = r };
+        a.render(&surface, null, scale, self.platform);
+        a.render_pick_handles(&surface, scale);
+        upload(ctx, layer, .{ .right = r.width(), .bottom = r.height() }, self.drag_buf.ptr, r.width(), r.height(), r.width());
+        set_box(ctx, layer, r, 255, true);
+        self.drag_image = .{ .frame = r, .start = a.start };
+        self.damage = null;
+        return true;
+    }
+
     pub fn flush_layers(self: *OverlaySession) void {
         if (self.phase == .idle) return;
+        if (self.drag_image != null and self.phase != .moving_anno) self.dirty_canvas = true;
         if (!self.dirty_layers and !self.dirty_canvas and !self.dirty_toolbar and !self.hover_main and !self.hover_prop and !self.dirty_popup and !self.dirty_tooltip and !self.dirty_magnifier and !self.dirty_badge) {
             return;
         }
@@ -3270,7 +3450,11 @@ pub const OverlaySession = struct {
             if (self.text_caret(self.active_display)) |caret| {
                 if (!self.ime_active or self.dirty_canvas) {
                     self.ime_active = true;
-                    ime(self.platform.context, self.active_display, caret);
+                    if (self.view) |view| {
+                        const i = view.at(.{ .x = caret.left, .y = caret.top }) orelse view.controls;
+                        const b = view.screen(i);
+                        ime(self.platform.context, i, desktop.move(caret, -b.left, -b.top));
+                    } else ime(self.platform.context, self.active_display, caret);
                 }
             } else if (self.ime_active) {
                 self.ime_active = false;
@@ -3300,36 +3484,37 @@ pub const OverlaySession = struct {
             self.canvas_area = sel;
             return self.finish_frame(updated);
         }
-        const layer_get = self.platform.layer_get.?;
-        const set_box = self.platform.layer_set_box.?;
-        const upload = self.platform.layer_upload_dirty;
+        const layer_ctx: ?*anyopaque = if (self.view) |view| view else self.platform.context;
+        const layer_get: @TypeOf(self.platform.layer_get.?) = if (self.view != null) &desktop.View.layer else self.platform.layer_get.?;
+        const set_box: @TypeOf(self.platform.layer_set_box.?) = if (self.view != null) &desktop.View.box else self.platform.layer_set_box.?;
+        const upload: @TypeOf(self.platform.layer_upload_dirty) = if (self.view != null and self.platform.layer_upload_dirty != null) &desktop.View.upload else self.platform.layer_upload_dirty;
         const pal = ui_style.UiPalette.from_theme(self.cfg.is_dark());
         const pstate = self.current_prop_state();
 
         // 1. Update 4 zero-upload dim rectangles, 4 frame borders, toolbar, propbar, and 8 handles.
         if (self.dirty_layers or self.dirty_toolbar) {
-            const dim_t = layer_get(self.platform.context, disp_idx, .dim_top);
-            const dim_b = layer_get(self.platform.context, disp_idx, .dim_bottom);
-            const dim_l = layer_get(self.platform.context, disp_idx, .dim_left);
-            const dim_r = layer_get(self.platform.context, disp_idx, .dim_right);
+            const dim_t = layer_get(layer_ctx, disp_idx, .dim_top);
+            const dim_b = layer_get(layer_ctx, disp_idx, .dim_bottom);
+            const dim_l = layer_get(layer_ctx, disp_idx, .dim_left);
+            const dim_r = layer_get(layer_ctx, disp_idx, .dim_right);
 
             if (has_sel and !rotated and !self.pin_edit) {
-                set_box(self.platform.context, dim_t, .{ .left = 0, .top = 0, .right = full.right, .bottom = sel.top }, 255, sel.top > 0);
-                set_box(self.platform.context, dim_b, .{ .left = 0, .top = sel.bottom, .right = full.right, .bottom = full.bottom }, 255, sel.bottom < full.bottom);
-                set_box(self.platform.context, dim_l, .{ .left = 0, .top = sel.top, .right = sel.left, .bottom = sel.bottom }, 255, sel.left > 0);
-                set_box(self.platform.context, dim_r, .{ .left = sel.right, .top = sel.top, .right = full.right, .bottom = sel.bottom }, 255, sel.right < full.right);
+                set_box(layer_ctx, dim_t, .{ .left = 0, .top = 0, .right = full.right, .bottom = sel.top }, 255, sel.top > 0);
+                set_box(layer_ctx, dim_b, .{ .left = 0, .top = sel.bottom, .right = full.right, .bottom = full.bottom }, 255, sel.bottom < full.bottom);
+                set_box(layer_ctx, dim_l, .{ .left = 0, .top = sel.top, .right = sel.left, .bottom = sel.bottom }, 255, sel.left > 0);
+                set_box(layer_ctx, dim_r, .{ .left = sel.right, .top = sel.top, .right = full.right, .bottom = sel.bottom }, 255, sel.right < full.right);
             } else {
-                set_box(self.platform.context, dim_t, full, 255, self.intent != .picker and !self.pin_edit);
-                set_box(self.platform.context, dim_b, .{}, 255, false);
-                set_box(self.platform.context, dim_l, .{}, 255, false);
-                set_box(self.platform.context, dim_r, .{}, 255, false);
+                set_box(layer_ctx, dim_t, full, 255, self.intent != .picker and !self.pin_edit);
+                set_box(layer_ctx, dim_b, .{}, 255, false);
+                set_box(layer_ctx, dim_l, .{}, 255, false);
+                set_box(layer_ctx, dim_r, .{}, 255, false);
             }
 
             const bw: i32 = @max(@as(i32, @intFromFloat(@round(1.5 * s))), 1);
-            set_box(self.platform.context, layer_get(self.platform.context, disp_idx, .frame_top), .{ .left = sel.left - bw, .top = sel.top - bw, .right = sel.right + bw, .bottom = sel.top }, 255, has_sel and !rotated);
-            set_box(self.platform.context, layer_get(self.platform.context, disp_idx, .frame_bottom), .{ .left = sel.left - bw, .top = sel.bottom, .right = sel.right + bw, .bottom = sel.bottom + bw }, 255, has_sel and !rotated);
-            set_box(self.platform.context, layer_get(self.platform.context, disp_idx, .frame_left), .{ .left = sel.left - bw, .top = sel.top, .right = sel.left, .bottom = sel.bottom }, 255, has_sel and !rotated);
-            set_box(self.platform.context, layer_get(self.platform.context, disp_idx, .frame_right), .{ .left = sel.right, .top = sel.top, .right = sel.right + bw, .bottom = sel.bottom }, 255, has_sel and !rotated);
+            set_box(layer_ctx, layer_get(layer_ctx, disp_idx, .frame_top), .{ .left = sel.left - bw, .top = sel.top - bw, .right = sel.right + bw, .bottom = sel.top }, 255, has_sel and !rotated);
+            set_box(layer_ctx, layer_get(layer_ctx, disp_idx, .frame_bottom), .{ .left = sel.left - bw, .top = sel.bottom, .right = sel.right + bw, .bottom = sel.bottom + bw }, 255, has_sel and !rotated);
+            set_box(layer_ctx, layer_get(layer_ctx, disp_idx, .frame_left), .{ .left = sel.left - bw, .top = sel.top, .right = sel.left, .bottom = sel.bottom }, 255, has_sel and !rotated);
+            set_box(layer_ctx, layer_get(layer_ctx, disp_idx, .frame_right), .{ .left = sel.right, .top = sel.top, .right = sel.right + bw, .bottom = sel.bottom }, 255, has_sel and !rotated);
 
             // Sampling must also expose the pixels underneath both bars.
             const show_tb = !self.sampling_color and (self.phase == .editing or self.phase == .rotating or self.phase == .drawing_anno or self.phase == .moving_anno or self.phase == .grabbing_endpoint);
@@ -3342,8 +3527,8 @@ pub const OverlaySession = struct {
                 self.tb_layout = toolbar.ToolbarLayout.compute(sel, self.control_bounds(), s, has_props, pstate, self.bar_position);
             }
 
-            set_box(self.platform.context, layer_get(self.platform.context, disp_idx, .toolbar), self.tb_layout.bar_rect, 255, show_tb);
-            set_box(self.platform.context, layer_get(self.platform.context, disp_idx, .propbar), self.tb_layout.prop_rect, 255, show_tb and has_props and !self.tb_layout.prop_rect.is_empty());
+            set_box(layer_ctx, layer_get(layer_ctx, disp_idx, .toolbar), self.tb_layout.bar_rect, 255, show_tb);
+            set_box(layer_ctx, layer_get(layer_ctx, disp_idx, .propbar), self.tb_layout.prop_rect, 255, show_tb and has_props and !self.tb_layout.prop_rect.is_empty());
 
             // All eight handles share one tiny tile. Moving or resizing the
             // selection only changes their layer positions.
@@ -3370,20 +3555,33 @@ pub const OverlaySession = struct {
             }
             for (annotation.box_handles(self.selection), 0..) |coord, i| {
                 const pt = self.rotation.map(self.selection, coord, false);
-                const h = layer_get(self.platform.context, disp_idx, @fromBackingInt(@intCast(@backingInt(types.LayerKind.handles) + i)));
+                const h = layer_get(layer_ctx, disp_idx, @fromBackingInt(@intCast(@backingInt(types.LayerKind.handles) + i)));
                 if (redraw) {
-                    if (upload) |fn_up| fn_up(self.platform.context, h, tile, self.handles_buf.ptr, side, side, side);
+                    if (upload) |fn_up| fn_up(layer_ctx, h, tile, self.handles_buf.ptr, side, side, side);
                 }
-                set_box(self.platform.context, h, .{ .left = pt.x - half, .top = pt.y - half, .right = pt.x - half + side, .bottom = pt.y - half + side }, 255, show_tb and has_sel and !self.pin_edit);
+                set_box(layer_ctx, h, .{ .left = pt.x - half, .top = pt.y - half, .right = pt.x - half + side, .bottom = pt.y - half + side }, 255, show_tb and has_sel and !self.pin_edit);
             }
         }
 
+        // The drag bitmap is retained by the compositor. The list used
+        // for output and undo always contains the complete current drawing.
+        var still = self.annotations;
+        if (self.dirty_canvas and disp.retained_layers and upload != null and (self.phase == .moving_anno or self.drag_image != null)) {
+            const layer = layer_get(layer_ctx, disp_idx, .drag);
+            if (self.moving_image(s, layer_ctx, layer, upload.?, set_box)) {
+                still.items.items.len -= 1;
+            } else if (self.drag_image != null) {
+                self.drag_image = null;
+                self.damage = null;
+                set_box(layer_ctx, layer, .{}, 255, false);
+            }
+        }
         // 2. Empty selections never allocate an annotation backing store.
         const live_ptr: ?*const annotation.Annotation = if (self.live_anno) |*l| l else null;
         const limit = if (self.pin_edit) sel else full;
         var area = Rect{};
         if (self.dirty_canvas and has_sel) {
-            const preview = self.annotations.preview_bounds(live_ptr, sel, limit, s);
+            const preview = still.preview_bounds(live_ptr, sel, limit, s);
             area = preview.bounds;
             self.canvas_tracks_selection = preview.tracks_selection;
         }
@@ -3397,7 +3595,7 @@ pub const OverlaySession = struct {
             }
         }
         if (self.dirty_canvas and area.is_empty()) {
-            set_box(self.platform.context, layer_get(self.platform.context, disp_idx, .canvas), .{}, 255, false);
+            set_box(layer_ctx, layer_get(layer_ctx, disp_idx, .canvas), .{}, 255, false);
             self.canvas_area = sel;
             self.canvas_bounds = .{};
             self.dirty_canvas = false;
@@ -3421,7 +3619,7 @@ pub const OverlaySession = struct {
                     };
                     var bg_surf_val: draw.Surface = undefined;
                     var bg_ptr: ?*const draw.Surface = null;
-                    const source = if (disp.pixels_bgra != null or self.annotations.needs_background(live_ptr))
+                    const source = if (disp.pixels_bgra != null or still.needs_background(live_ptr))
                         self.ensure_cpu_pixels()
                     else
                         null;
@@ -3434,18 +3632,18 @@ pub const OverlaySession = struct {
                         bg_ptr = &bg_surf_val;
                         surf.background = bg_ptr;
                     }
-                    const layer = layer_get(self.platform.context, disp_idx, .canvas);
+                    const layer = layer_get(layer_ctx, disp_idx, .canvas);
                     const reuse = area.equals(self.canvas_bounds) and sel.equals(self.canvas_area);
                     const repaint = if (reuse) self.damage orelse Damage{ .outer = area } else Damage{ .outer = area };
                     var patches: Damage.Patches = undefined;
-                    const changed = repaint.patches(area, sel, &self.annotations, &patches);
+                    const changed = repaint.patches(area, sel, &still, &patches);
                     for (changed) |clip| {
                         if (clip.is_empty()) continue;
                         surf.clip = clip;
-                        self.annotations.render_all(live_ptr, &surf, bg_ptr, s, self.platform, sel);
+                        still.render_all(live_ptr, &surf, bg_ptr, s, self.platform, sel);
                         if (self.picked_anno) |p_idx| {
-                            if (p_idx < self.annotations.items.items.len) {
-                                const picked = &self.annotations.items.items[p_idx];
+                            if (p_idx < still.items.items.len) {
+                                const picked = &still.items.items[p_idx];
                                 if (self.number_editor != null) {
                                     const frame = picked.number_box(s).inflate(@intFromFloat(@ceil(3 * s)));
                                     draw.draw_frame(&surf, frame, @max(1, @as(i32, @intFromFloat(@round(2 * s)))), ui_style.selection_rgb, 255);
@@ -3481,16 +3679,13 @@ pub const OverlaySession = struct {
                     // copied. Several narrow patches can share one tile.
                     for (changed) |clip| {
                         if (clip.is_empty()) continue;
-                        fn_up(self.platform.context, layer, .{
-                            .left = clip.left - area.left,
-                            .top = clip.top - area.top,
-                            .right = clip.right - area.left,
-                            .bottom = clip.bottom - area.top,
-                        }, self.canvas_buf.ptr, cw, ch, cw);
+                        if (self.view) |v| {
+                            v.patch(.canvas, area, clip, self.canvas_buf.ptr);
+                        } else fn_up(layer_ctx, layer, desktop.move(clip, -area.left, -area.top), self.canvas_buf.ptr, cw, ch, cw);
                     }
                     self.canvas_bounds = area;
                     self.canvas_area = sel;
-                    set_box(self.platform.context, layer, area, 255, true);
+                    set_box(layer_ctx, layer, area, 255, true);
                 }
             }
         }
@@ -3513,7 +3708,7 @@ pub const OverlaySession = struct {
                             self.actions(),
                             pal,
                         );
-                        fn_up(self.platform.context, layer_get(self.platform.context, disp_idx, .toolbar), .{ .left = 0, .top = 0, .right = bw, .bottom = bh }, self.toolbar_buf.ptr, bw, bh, bw);
+                        fn_up(layer_ctx, layer_get(layer_ctx, disp_idx, .toolbar), .{ .left = 0, .top = 0, .right = bw, .bottom = bh }, self.toolbar_buf.ptr, bw, bh, bw);
                     }
                 }
 
@@ -3524,7 +3719,7 @@ pub const OverlaySession = struct {
                     if (self.prepare_surface(&self.propbar_buf, needed)) |old| {
                         defer self.allocator.free(old);
                         toolbar.render_propbar(self.propbar_buf, &self.tb_layout, pstate, self.cfg, pal, self.platform, self.hover.rect);
-                        fn_up(self.platform.context, layer_get(self.platform.context, disp_idx, .propbar), .{ .left = 0, .top = 0, .right = pw, .bottom = ph }, self.propbar_buf.ptr, pw, ph, pw);
+                        fn_up(layer_ctx, layer_get(layer_ctx, disp_idx, .propbar), .{ .left = 0, .top = 0, .right = pw, .bottom = ph }, self.propbar_buf.ptr, pw, ph, pw);
                     }
                 }
             }
@@ -3533,18 +3728,18 @@ pub const OverlaySession = struct {
         // 4. Retain the menu while its description appears on a separate layer.
         // The host copies each upload, so both use one scratch buffer.
         if (self.dirty_popup) {
-            const layer = layer_get(self.platform.context, disp_idx, .popup);
+            const layer = layer_get(layer_ctx, disp_idx, .popup);
             const r = if (self.size_editor) |editor| editor.rect else self.popup.rect;
             if (!r.is_empty()) {
                 const needed: usize = @intCast(r.width() * r.height());
                 if (!self.prepare_scratch(&self.tooltip_buf, needed)) return;
                 if (self.size_editor) |editor| editor.render(self.tooltip_buf, pal, s, self.platform) else toolbar.render_popup(self.tooltip_buf, self.popup, pstate, pal, self.platform, self.cfg);
-                if (upload) |fn_up| fn_up(self.platform.context, layer, .{ .right = r.width(), .bottom = r.height() }, self.tooltip_buf.ptr, r.width(), r.height(), r.width());
+                if (upload) |fn_up| fn_up(layer_ctx, layer, .{ .right = r.width(), .bottom = r.height() }, self.tooltip_buf.ptr, r.width(), r.height(), r.width());
             }
-            set_box(self.platform.context, layer, r, 255, !r.is_empty());
+            set_box(layer_ctx, layer, r, 255, !r.is_empty());
         }
         if (self.dirty_tooltip) {
-            const layer = layer_get(self.platform.context, disp_idx, .tooltip);
+            const layer = layer_get(layer_ctx, disp_idx, .tooltip);
             var r = Rect{};
             if (self.tooltip_visible and self.phase == .editing) {
                 var buf: [96]u8 = undefined;
@@ -3558,18 +3753,19 @@ pub const OverlaySession = struct {
                     const needed: usize = @intCast(w * h);
                     if (!self.prepare_scratch(&self.tooltip_buf, needed)) return;
                     toolbar.render_tooltip(self.tooltip_buf, w, h, label, &font, sz, pal, self.platform);
-                    if (upload) |fn_up| fn_up(self.platform.context, layer, .{ .right = w, .bottom = h }, self.tooltip_buf.ptr, w, h, w);
+                    if (upload) |fn_up| fn_up(layer_ctx, layer, .{ .right = w, .bottom = h }, self.tooltip_buf.ptr, w, h, w);
                 }
             }
-            set_box(self.platform.context, layer, r, 255, !r.is_empty());
+            set_box(layer_ctx, layer, r, 255, !r.is_empty());
         }
 
         // 5. Magnifier.
         const show_mag = self.size_editor == null and (self.phase == .choosing or self.phase == .dragging_select or
             self.phase == .resizing_select or self.sampling_color);
-        const mag_layer = layer_get(self.platform.context, disp_idx, .magnifier);
+        const mag_layer = layer_get(layer_ctx, disp_idx, .magnifier);
         if (show_mag and self.dirty_magnifier) {
-            const preview = magnifier.place(self.cursor, full, s, self.intent == .picker, self.sampling_color);
+            const bounds = if (self.view) |v| v.screen(v.at(self.cursor) orelse v.controls) else full;
+            const preview = magnifier.place(self.cursor, bounds, s, self.intent == .picker, self.sampling_color);
             const mw = preview.width();
             const mh = preview.height();
             if (upload) |fn_up| {
@@ -3590,30 +3786,32 @@ pub const OverlaySession = struct {
                             if (self.intent == .picker) .{ .copied = self.picker.feedback(self.platform), .lang = @intCast(@backingInt(self.cfg.active_language())) } else null,
                             self.platform,
                         );
-                        fn_up(self.platform.context, mag_layer, .{ .left = 0, .top = 0, .right = mw, .bottom = mh }, self.magnifier_buf.ptr, mw, mh, mw);
+                        if (self.view) |v| {
+                            v.patch(.magnifier, preview, preview, self.magnifier_buf.ptr);
+                        } else fn_up(layer_ctx, mag_layer, .{ .right = mw, .bottom = mh }, self.magnifier_buf.ptr, mw, mh, mw);
                     }
                 }
             }
             self.magnifier_rect = preview;
-            set_box(self.platform.context, mag_layer, self.magnifier_rect, 255, true);
+            set_box(layer_ctx, mag_layer, self.magnifier_rect, 255, true);
         } else if (!show_mag) {
             self.magnifier_rect = .{};
-            set_box(self.platform.context, mag_layer, .{}, 255, false);
+            set_box(layer_ctx, mag_layer, .{}, 255, false);
         }
 
         // Small retained layers follow the selection's local axes.
-        const badge_layer = layer_get(self.platform.context, disp_idx, .size_badge);
-        const arrow_layer = layer_get(self.platform.context, disp_idx, .direction);
+        const badge_layer = layer_get(layer_ctx, disp_idx, .size_badge);
+        const arrow_layer = layer_get(layer_ctx, disp_idx, .direction);
         if (self.size_editor != null) {
             // The inline fields already show the size. Avoid a sliver of
             // the badge behind the editor near the top of the display.
-            set_box(self.platform.context, badge_layer, .{}, 255, false);
-            set_box(self.platform.context, arrow_layer, .{}, 255, false);
+            set_box(layer_ctx, badge_layer, .{}, 255, false);
+            set_box(layer_ctx, arrow_layer, .{}, 255, false);
         } else if (has_sel and (rotated or self.phase == .rotating)) {
             if (upload) |up| self.tilt_badge(full, s, badge_layer, arrow_layer, up, set_box);
         } else if (has_sel) {
             if (self.last_arrow_size != 0) {
-                set_box(self.platform.context, arrow_layer, .{}, 255, false);
+                set_box(layer_ctx, arrow_layer, .{}, 255, false);
                 self.last_arrow_size = 0;
                 self.last_badge_angle = null;
                 self.last_badge_w = -1;
@@ -3662,18 +3860,18 @@ pub const OverlaySession = struct {
                     const needed: usize = @intCast(bw * bh);
                     if (self.prepare_scratch(&self.badge_buf, needed)) {
                         toolbar.render_size_badge(self.badge_buf, bw, bh, size.width, size.height, null, s, self.platform);
-                        fn_up(self.platform.context, badge_layer, .{ .left = 0, .top = 0, .right = bw, .bottom = bh }, self.badge_buf.ptr, bw, bh, bw);
+                        fn_up(layer_ctx, badge_layer, .{ .left = 0, .top = 0, .right = bw, .bottom = bh }, self.badge_buf.ptr, bw, bh, bw);
                         self.last_badge_w = size.width;
                         self.last_badge_h = size.height;
                     }
                 }
             }
             self.badge_rect = .{ .left = bx, .top = by, .right = bx + bw, .bottom = by + bh };
-            set_box(self.platform.context, badge_layer, self.badge_rect, 255, true);
+            set_box(layer_ctx, badge_layer, self.badge_rect, 255, true);
         } else {
             self.badge_rect = .{};
-            set_box(self.platform.context, badge_layer, .{}, 255, false);
-            set_box(self.platform.context, arrow_layer, .{}, 255, false);
+            set_box(layer_ctx, badge_layer, .{}, 255, false);
+            set_box(layer_ctx, arrow_layer, .{}, 255, false);
             self.last_arrow_size = 0;
         }
 

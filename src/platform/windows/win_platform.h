@@ -92,6 +92,9 @@ typedef struct {
     struct ID3D11DeviceContext *reader;
     HMODULE d3d;
     uint16_t *hdr_pixels;
+    struct HdrTransfer *hdr_transfer;
+    int32_t hdr_stride_pixels;
+    float hdr_white;
     uint32_t *back_pixels;
     HDC back_dc;
     HBITMAP back_dib;
@@ -112,11 +115,16 @@ struct win_present *win_present_ref(struct win_present *);
 void win_present_release(struct win_present *);
 bool win_scene_commit(struct win_scene *);
 bool win_scene_previewing(const struct win_scene *);
-struct win_scene *win_scene_prepare(struct win_present *, struct win_scene *, int, int);
+struct win_scene *win_scene_prepare(struct win_present *, struct win_scene *, int, int, bool hdr);
 struct win_scene *win_scene_preview(struct win_present *, int, int, HWND, snip_rect_t);
 bool win_scene_freeze(struct win_scene *, struct ID3D11DeviceContext *, struct ID3D11Texture2D *, int, int);
 bool win_scene_close(struct win_scene **, bool reuse);
 bool win_scene_present(win_display_slot_t *);
+struct win_pin_layer;
+void win_pin_layer_close(struct win_pin_layer **layer);
+struct win_pin_layer *win_pin_layer_open(HWND hwnd, const uint16_t *pixels, int w, int h);
+bool win_pin_layer_place(struct win_pin_layer *layer, RECT view, RECT image, RECT badge, bool border);
+bool win_pin_layer_move(struct win_pin_layer *layer, RECT view);
 void win_queue_pixels(win_display_slot_t *);
 bool win_finish_probe(win_display_slot_t *);
 void win_preview_selection(win_display_slot_t *);
@@ -158,7 +166,7 @@ typedef struct {
 /* Each bar and the magnifier has a dedicated core surface. Multiple
  * displays can retain different frames, so they keep independent copies. */
 static inline bool win_borrowed_layer(const win_context_t *win, int32_t kind) {
-    return kind == SNIP_LAYER_CANVAS ||
+    return kind == SNIP_LAYER_CANVAS || kind == SNIP_LAYER_DRAG ||
            (win->display_count == 1 && kind >= SNIP_LAYER_TOOLBAR && kind <= SNIP_LAYER_MAGNIFIER);
 }
 
