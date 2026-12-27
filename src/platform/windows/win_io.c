@@ -6,7 +6,7 @@
  */
 
 #define COBJMACROS
-#include "win_platform.h"
+#include "win_media.h"
 #include "win_labels.h"
 #include <assert.h>
 #include <commdlg.h>
@@ -724,12 +724,16 @@ typedef struct {
     HBITMAP dib;
     uint32_t *pixels;
     int w, h;
+    uint16_t *hdr;
+    UINT hdr_white;
 } pin_bitmap_t;
 
 typedef struct {
     win_context_t *win;
     HWND hwnd;
     pin_bitmap_t image;
+    struct win_pin_scene *scene;
+    HMONITOR monitor;
     RECT bounds, view, expanded;
     WCHAR *original_text;
     float expanded_zoom;
@@ -765,10 +769,14 @@ static win_pin_data_t *pin_data(HWND hwnd) {
 }
 
 static bool pin_bitmap(pin_bitmap_t *out, int w, int h) {
-    out->w = w;
-    out->h = h;
+    *out = (pin_bitmap_t){.w = w, .h = h};
     out->dib = win_bitmap(w, h, &out->pixels);
     return out->dib != NULL;
+}
+
+static void release_pin_bitmap(pin_bitmap_t image) {
+    free(image.hdr);
+    DeleteObject(image.dib);
 }
 
 static void release_stage(void) {
@@ -805,13 +813,9 @@ static bool draw_pin_image(win_pin_data_t *p, HDC dst, RECT r, bool coarse) {
     return ok != FALSE;
 }
 
-static bool draw_pin(win_pin_data_t *p, HDC dst, RECT r, bool coarse) {
-    if (!draw_pin_image(p, dst, r, coarse)) return false;
+static RECT draw_pin_badge(win_pin_data_t *p, HDC dst, RECT r) {
     HBRUSH brush = GetStockObject(DC_BRUSH);
-    if (p->border) {
-        SetDCBrushColor(dst, GetForegroundWindow() == p->hwnd ? RGB(26, 140, 255) : RGB(128, 128, 128));
-        FrameRect(dst, &r, brush);
-    }
+    RECT label = {max(0, r.left), max(0, r.top), 0, 0};
     if (*p->badge) {
         int pad = MulDiv(NOTICE_BADGE_PAD, GetDpiForWindow(p->hwnd), 96);
         if (!p->badge_font)
@@ -820,7 +824,6 @@ static bool draw_pin(win_pin_data_t *p, HDC dst, RECT r, bool coarse) {
         HGDIOBJ old = p->badge_font ? SelectObject(dst, p->badge_font) : NULL;
         SIZE sz = {0};
         GetTextExtentPoint32W(dst, p->badge, lstrlenW(p->badge), &sz);
-        RECT label = {max(0, r.left), max(0, r.top), 0, 0};
         label.right = min(r.right, label.left + sz.cx + pad * 2);
         label.bottom = min(r.bottom, label.top + sz.cy + pad);
         SetDCBrushColor(dst, RGB(NOTICE_BG, NOTICE_BG, NOTICE_BG));
@@ -830,6 +833,16 @@ static bool draw_pin(win_pin_data_t *p, HDC dst, RECT r, bool coarse) {
         DrawTextW(dst, p->badge, -1, &label, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         if (old) SelectObject(dst, old);
     }
+    return label;
+}
+
+static bool draw_pin(win_pin_data_t *p, HDC dst, RECT r, bool coarse) {
+    if (!draw_pin_image(p, dst, r, coarse)) return false;
+    if (p->border) {
+        SetDCBrushColor(dst, GetForegroundWindow() == p->hwnd ? RGB(26, 140, 255) : RGB(128, 128, 128));
+        FrameRect(dst, &r, GetStockObject(DC_BRUSH));
+    }
+    if (*p->badge) draw_pin_badge(p, dst, r);
     return true;
 }
 
@@ -917,6 +930,30 @@ fail:
     clear_shadow(p);
 }
 
+/* DWM clips the transformed image to the window. Only a small caption,
+ * when present, needs to be copied out of the scratch bitmap at each zoom. */
+static bool present_hdr_pin(win_pin_data_t *p, HDC dc, RECT image, RECT view) {
+    HMONITOR monitor = MonitorFromRect(&view, MONITOR_DEFAULTTONEAREST);
+    if (p->monitor != monitor) win_pin_scene_close(&p->scene);
+    p->monitor = monitor;
+    RECT label = draw_pin_badge(p, dc, image);
+    int w = min(view.right - view.left, label.right), h = min(view.bottom - view.top, label.bottom);
+    uint32_t *badge = NULL;
+    if (w && h) {
+        GdiFlush();
+        badge = pin_stage.pixels;
+        for (int y = 0; y < h; ++y) {
+            uint32_t *dst = badge + (size_t)y * w, *src = badge + (size_t)y * pin_stage.w;
+            for (int x = 0; x < w; ++x) dst[x] = src[x] | 0xff000000u;
+        }
+    }
+    uint32_t border = !p->border ? 0 : GetForegroundWindow() == p->hwnd ? 0xff1a8cff : 0xff808080;
+    return win_pin_scene_draw(&p->scene, p->hwnd, monitor, image, p->image.hdr, p->image.pixels,
+                              p->image.w, p->image.h, p->opacity, border, badge, w, h) &&
+           SetWindowPos(p->hwnd, NULL, view.left, view.top, view.right - view.left, view.bottom - view.top,
+                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
+}
+
 /* Commit geometry and pixels in one operation so a resize cannot leave an old outline. */
 static bool present_pin(win_pin_data_t *p, RECT bounds, bool coarse) {
     RECT view = pin_view(bounds);
@@ -936,10 +973,30 @@ static bool present_pin(win_pin_data_t *p, RECT bounds, bool coarse) {
     if (!dc) return false;
     SelectObject(dc, pin_stage.dib);
     IntersectClipRect(dc, 0, 0, size.cx, size.cy);
-    bool drawn = draw_pin(p, dc, image, coarse);
-    POINT position = {view.left, view.top}, origin = {0};
-    BLENDFUNCTION blend = {AC_SRC_OVER, 0, (BYTE)(p->opacity * 255 / 100), 0};
-    BOOL ok = drawn && UpdateLayeredWindow(p->hwnd, NULL, &position, &size, dc, &origin, 0, &blend, ULW_ALPHA);
+    BOOL ok = FALSE;
+    if (p->image.hdr || p->scene) {
+        LONG_PTR flags = GetWindowLongPtrW(p->hwnd, GWL_EXSTYLE);
+        if (!(flags & WS_EX_LAYERED)) {
+            ok = p->image.hdr && present_hdr_pin(p, dc, image, view);
+            if (ok) coarse = false;
+            else {
+                /* Unsupported surface, device lost, or an edit removed every
+                 * highlight. Keep the SDR DIB available for software display. */
+                win_pin_scene_close(&p->scene);
+                /* NOREDIRECTIONBITMAP cannot reliably be cleared after creation.
+                 * UpdateLayeredWindow supplies its own pixels without a GDI target. */
+                SetWindowLongPtrW(p->hwnd, GWL_EXSTYLE, flags | WS_EX_LAYERED);
+                SetWindowPos(p->hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
+                             SWP_NOZORDER | SWP_FRAMECHANGED);
+            }
+        }
+    }
+    if (!ok) {
+        POINT position = {view.left, view.top}, origin = {0};
+        BLENDFUNCTION blend = {AC_SRC_OVER, 0, (BYTE)(p->opacity * 255 / 100), 0};
+        ok = draw_pin(p, dc, image, coarse) &&
+             UpdateLayeredWindow(p->hwnd, NULL, &position, &size, dc, &origin, 0, &blend, ULW_ALPHA);
+    }
     if (ok) update_shadow(p, dc, bounds, view);
     DeleteDC(dc);
     if (large && !timer) release_stage();
@@ -970,7 +1027,7 @@ static void move_pin(win_pin_data_t *p, int x, int y, bool final) {
     if (EqualRect(&bounds, &p->bounds)) return;
     OffsetRect(&shifted, bounds.left - p->bounds.left, bounds.top - p->bounds.top);
     RECT view = pin_view(bounds);
-    if (!EqualRect(&view, &shifted)) {
+    if (!EqualRect(&view, &shifted) || (p->scene && MonitorFromRect(&view, MONITOR_DEFAULTTONEAREST) != p->monitor)) {
         present_pin(p, bounds, p->coarse);
     } else {
         UINT flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE;
@@ -1068,10 +1125,10 @@ static bool replace_pin(win_pin_data_t *p, pin_bitmap_t image) {
     p->badge[0] = 0;
     if (!present_pin(p, bounds, false)) {
         p->image = old;
-        DeleteObject(image.dib);
+        release_pin_bitmap(image);
         return false;
     }
-    DeleteObject(old.dib);
+    release_pin_bitmap(old);
     p->expanded_zoom = 0;
     p->history_serial = 0;
     return true;
@@ -1085,6 +1142,19 @@ static void transform_pin(win_pin_data_t *p, unsigned op) {
     if (!snip_core_pin_transform(next.pixels, p->image.pixels, w, h, op)) {
         DeleteObject(next.dib);
         return;
+    }
+    if (p->image.hdr) {
+        next.hdr = malloc((size_t)w * h * 8);
+        if (!next.hdr) { DeleteObject(next.dib); return; }
+        next.hdr_white = p->image.hdr_white;
+        /* Swap complete RGBA16F texels. No conversion or interpolation. */
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                int dx = op == SNIP_PIN_CW ? h-1-y : op == SNIP_PIN_CCW ? y : op == SNIP_PIN_FLIP_X ? w-1-x : x;
+                int dy = op == SNIP_PIN_CW ? x : op == SNIP_PIN_CCW ? w-1-x : op == SNIP_PIN_FLIP_Y ? h-1-y : y;
+                memcpy(next.hdr + ((size_t)dy * next.w + dx) * 4, p->image.hdr + ((size_t)y * w + x) * 4, 8);
+            }
+        }
     }
     replace_pin(p, next);
 }
@@ -1131,9 +1201,11 @@ bool win_pin_capture_begin(void *ctx, snip_display_list_t *list) {
     if (!p) {
         list->pin_pixels = stitch_pixels;
         list->pin_size = stitch_size;
-    } else if (box.right - box.left != p->image.w || box.bottom - box.top != p->image.h) {
+    } else if (p->image.hdr || box.right - box.left != p->image.w || box.bottom - box.top != p->image.h) {
         list->pin_pixels = p->image.pixels;
         list->pin_size = (snip_size_t){p->image.w, p->image.h};
+        list->pin_hdr = p->image.hdr;
+        list->pin_hdr_white = p->image.hdr_white;
     }
     float scale = p ? GetDpiForWindow(editing_pin) / 96.0f : stitch_scale;
     win->slots[0] = (win_display_slot_t){
@@ -1203,7 +1275,8 @@ static void drop_pin_font(win_pin_data_t *p) {
 static void free_pin(win_pin_data_t *p) {
     drop_pin_font(p);
     free(p->original_text);
-    DeleteObject(p->image.dib);
+    win_pin_scene_close(&p->scene);
+    release_pin_bitmap(p->image);
     free(p);
 }
 
@@ -1229,18 +1302,22 @@ static bool pin_command(win_pin_data_t *p, int cmd) {
             pin_status(p, win_label(text, ok ? WL_COPIED : WL_COPY_FAILED));
             return ok;
         }
-        case PIN_COPY: {
-            bool ok = win_clipboard_write_image(win, p->image.pixels, p->image.w, p->image.h, p->image.w);
-            pin_status(p, win_label(text, ok ? WL_COPIED : WL_COPY_FAILED));
-            return ok;
-        }
+        case PIN_COPY:
         case PIN_SAVE: {
             /* A nested dialog may close the pin while still reading its image. */
             if (p->saving) return false;
             p->saving = true;
-            bool ok = win_image_save_dialog(NULL, "", p->image.pixels, p->image.w, p->image.h, p->image.w);
+            pin_bitmap_t img = p->image;
+            bool ok;
+            if (img.hdr && snip_core_settings().hdr_output)
+                ok = snip_core_output_hdr_pin(img.hdr, img.pixels, img.w, img.h, cmd == PIN_SAVE ? 1 : 2);
+            else if (cmd == PIN_COPY)
+                ok = win_clipboard_write_image(win, img.pixels, img.w, img.h, img.w);
+            else
+                ok = win_image_save_dialog(NULL, "", img.pixels, img.w, img.h, img.w);
             p->saving = false;
             if (!p->hwnd) free_pin(p);
+            else if (cmd == PIN_COPY) pin_status(p, win_label(text, ok ? WL_COPIED : WL_COPY_FAILED));
             else if (ok) pin_status(p, win_label(text, WL_SAVED));
             return ok;
         }
@@ -1417,6 +1494,7 @@ static LRESULT CALLBACK pin_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         }
         case WM_DISPLAYCHANGE: {
             RECT r = p->bounds;
+            if (p->scene) p->monitor = NULL;
             keep_pin_visible(&r);
             present_pin(p, r, false);
             return 0;
@@ -1566,7 +1644,7 @@ static bool present_new_pin(win_context_t *win, int x, int y, pin_bitmap_t image
     win_pin_data_t *p = calloc(1, sizeof(*p));
     if (!p || !cls) {
         free(original_text);
-        DeleteObject(image.dib);
+        release_pin_bitmap(image);
         free(p);
         return false;
     }
@@ -1598,7 +1676,8 @@ static bool present_new_pin(win_context_t *win, int x, int y, pin_bitmap_t image
         }
     }
     p->initial_fit = p->zoom;
-    HWND hwnd = CreateWindowExW((p->topmost ? WS_EX_TOPMOST : 0) | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
+    HWND hwnd = CreateWindowExW((p->topmost ? WS_EX_TOPMOST : 0) | WS_EX_TOOLWINDOW |
+                               (image.hdr ? WS_EX_NOREDIRECTIONBITMAP : WS_EX_LAYERED),
                                MAKEINTATOM(cls), L"sniplite", WS_POPUP, x, y, 1, 1,
                                NULL, NULL, win->instance, NULL);
     if (!hwnd) {
@@ -1700,16 +1779,32 @@ bool win_pin_create(void *ctx, int32_t display_index, snip_rect_t frame, const u
     win_context_t *win = ctx;
     if (!win || !px || w <= 0 || h <= 0 || stride < w) return false;
     bool replacing = editing_pin && display_index == 0;
+    win_pin_data_t *previous = replacing ? pin_data(editing_pin) : NULL;
+    if (replacing && (!previous || w != previous->image.w || h != previous->image.h)) return false;
     pin_bitmap_t image;
     if (!pin_bitmap(&image, w, h)) return false;
     for (int32_t y = 0; y < h; ++y)
         memcpy(image.pixels + (size_t)y * w, px + (size_t)y * stride, (size_t)w * sizeof(uint32_t));
-    if (replacing) {
-        win_pin_data_t *p = pin_data(editing_pin);
-        if (p && w == p->image.w && h == p->image.h) return replace_pin(p, image);
-        DeleteObject(image.dib);
-        return false;
+    /* Export preferences are independent of what appears on the desktop.
+     * Keep scRGB only for a crop with highlights or out-of-gamut pixels. */
+    if (replacing || (frame.right - frame.left == w && frame.bottom - frame.top == h))
+        image.hdr_white = snip_core_pin_white(display_index);
+    if (image.hdr_white) {
+        image.hdr = malloc((size_t)w * h * 8);
+        if (!image.hdr || !snip_core_render_hdr_pin(display_index, frame, NULL, image.hdr)) {
+            release_pin_bitmap(image);
+            return false;
+        }
+        /* A plain crop was already classified by the SDR mapper. Explicit
+         * PQ input keeps its format even if the whole image is dark. */
+        if (!replacing && !snip_core_plain_selection(display_index, frame) &&
+            !shot_has_hdr(image.hdr, w * 8, w, h, image.hdr_white)) {
+            free(image.hdr);
+            image.hdr = NULL;
+            image.hdr_white = 0;
+        }
     }
+    if (replacing) return replace_pin(previous, image);
     int x = frame.left, y = frame.top;
     if (display_index >= 0 && display_index < win->captured_count) {
         x += win->slots[display_index].monitor_rect.left;
@@ -1817,31 +1912,105 @@ static bool read_pin_bitmap(pin_bitmap_t *out) {
     return false;
 }
 
-/* Explorer can put a file on the clipboard without offering bitmap data. */
-static bool read_pin_file(pin_bitmap_t *out, const wchar_t *path) {
+/* Check a complete, CRC-correct cICP chunk before IDAT. Neither a 16-bit
+ * format nor an HDR desktop establishes that the file contains PQ samples. */
+static bool pq_png(const BYTE *data, size_t size) {
+    if (size < 33 || memcmp(data, "\x89PNG\r\n\x1a\n\0\0\0\rIHDR", 16) ||
+        (data[25] != 2 && data[25] != 6)) return false;
+    for (size_t pos = 33; size - pos >= 12; ) {
+        const BYTE *p = data + pos;
+        size_t n = (size_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
+        if (n > size - pos - 12 || !memcmp(p + 4, "IDAT", 4) || !memcmp(p + 4, "IEND", 4)) return false;
+        if (!memcmp(p + 4, "cICP", 4))
+            return n == 4 && !memcmp(p + 8, "\x09\x10\x00\x01\x4d\x23\x23\xfe", 8);
+        pos += 12 + n;
+    }
+    return false;
+}
+
+static bool read_pq_frame(pin_bitmap_t *out, IWICBitmapFrameDecode *frame, IWICFormatConverter *convert) {
+    static const GUID rgba64 = {0x6fddc324, 0x4e03, 0x4bfe, {0xb1,0x85,0x3d,0x77,0x76,0x8d,0xc9,0x16}};
+    int w = out->w, h = out->h;
+    if (FAILED(IWICFormatConverter_Initialize(convert, (IWICBitmapSource *)frame, &rgba64,
+                                              WICBitmapDitherTypeNone, NULL, 0, WICBitmapPaletteTypeCustom))) return false;
+    size_t count = (size_t)w * h;
+    out->hdr = malloc(count * 8);
+    if (!out->hdr || FAILED(IWICFormatConverter_CopyPixels(convert, NULL, w * 8, (UINT)(count * 8), (BYTE *)out->hdr)))
+        return false;
+    snip_core_pq_to_scrgb(out->hdr, count);
+    POINT pt = {0};
+    GetCursorPos(&pt);
+    MONITORINFOEXW mi = {.cbSize = sizeof(mi)};
+    if (GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), (MONITORINFO *)&mi))
+        out->hdr_white = shot_active_hdr_white(mi.szDevice, false);
+    /* A file has no Windows desktop white setting. When the destination
+     * is SDR, use the conventional 203-nit HDR graphics reference. */
+    if (!out->hdr_white) out->hdr_white = 2538;
+    if (shot_tonemap_crop(out->pixels, out->hdr, w * 8, w, h, out->hdr_white)) return true;
+    HdrTransfer *table = NULL;
+    bool ok = shot_scrgb_to_bgra(&table, out->pixels, w, out->hdr, w * 8, w, h, out->hdr_white);
+    free(table);
+    return ok;
+}
+
+static bool decode_pin(pin_bitmap_t *out, const wchar_t *path, BYTE *png, DWORD length, bool pq) {
     HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     IWICImagingFactory *factory = NULL;
+    IWICStream *stream = NULL;
     IWICBitmapDecoder *decoder = NULL;
     IWICBitmapFrameDecode *frame = NULL;
     IWICFormatConverter *convert = NULL;
     UINT w = 0, h = 0;
     bool ok = false;
     if (SUCCEEDED(CoCreateInstance(&kClsidWicFactory, NULL, CLSCTX_INPROC_SERVER, &kIidWicFactory, (void **)&factory)) &&
-        SUCCEEDED(IWICImagingFactory_CreateDecoderFromFilename(factory, path, NULL, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder)) &&
+        (png ? (SUCCEEDED(IWICImagingFactory_CreateStream(factory, &stream)) &&
+                SUCCEEDED(IWICStream_InitializeFromMemory(stream, png, length)) &&
+                SUCCEEDED(IWICImagingFactory_CreateDecoderFromStream(factory, (IStream *)stream, NULL, WICDecodeMetadataCacheOnDemand, &decoder))) :
+               SUCCEEDED(IWICImagingFactory_CreateDecoderFromFilename(factory, path, NULL, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder))) &&
         SUCCEEDED(IWICBitmapDecoder_GetFrame(decoder, 0, &frame)) &&
         SUCCEEDED(IWICBitmapFrameDecode_GetSize(frame, &w, &h)) && w && h && w <= 128u * 1024 * 1024 / h &&
-        SUCCEEDED(IWICImagingFactory_CreateFormatConverter(factory, &convert)) &&
-        SUCCEEDED(IWICFormatConverter_Initialize(convert, (IWICBitmapSource *)frame, &kPix32Bgra, WICBitmapDitherTypeNone,
-                                                NULL, 0, WICBitmapPaletteTypeCustom)) && pin_bitmap(out, (int)w, (int)h)) {
-        ok = SUCCEEDED(IWICFormatConverter_CopyPixels(convert, NULL, w * 4, w * h * 4, (BYTE *)out->pixels));
-        if (!ok) DeleteObject(out->dib);
+        SUCCEEDED(IWICImagingFactory_CreateFormatConverter(factory, &convert)) && pin_bitmap(out, (int)w, (int)h)) {
+        if (pq) ok = read_pq_frame(out, frame, convert);
+        else ok = SUCCEEDED(IWICFormatConverter_Initialize(convert, (IWICBitmapSource *)frame, &kPix32Bgra, WICBitmapDitherTypeNone,
+                                                           NULL, 0, WICBitmapPaletteTypeCustom)) &&
+                  SUCCEEDED(IWICFormatConverter_CopyPixels(convert, NULL, w * 4, w * h * 4, (BYTE *)out->pixels));
+        if (!ok) {
+            release_pin_bitmap(*out);
+            *out = (pin_bitmap_t){0};
+        }
     }
     if (convert) IWICFormatConverter_Release(convert);
     if (frame) IWICBitmapFrameDecode_Release(frame);
     if (decoder) IWICBitmapDecoder_Release(decoder);
+    if (stream) IWICStream_Release(stream);
     if (factory) IWICImagingFactory_Release(factory);
     if (SUCCEEDED(hr)) CoUninitialize();
     return ok;
+}
+
+/* Inspect the same read-only bytes WIC decodes. Only touch PNG metadata
+ * before the compressed pixels, even for very large screenshots. */
+static bool read_pin_file(pin_bitmap_t *out, const wchar_t *path) {
+    const wchar_t *ext = wcsrchr(path, L'.');
+    if (ext && !lstrcmpiW(ext, L".png")) {
+        HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+        if (file != INVALID_HANDLE_VALUE) {
+            LARGE_INTEGER size;
+            HANDLE map = GetFileSizeEx(file, &size) && size.QuadPart > 0 && size.QuadPart <= UINT32_MAX ?
+                CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL) : NULL;
+            CloseHandle(file);
+            if (map) {
+                BYTE *p = MapViewOfFile(map, FILE_MAP_READ, 0, 0, 0);
+                CloseHandle(map);
+                if (p) {
+                    bool ok = decode_pin(out, NULL, p, size.LowPart, pq_png(p, size.LowPart));
+                    UnmapViewOfFile(p);
+                    return ok;
+                }
+            }
+        }
+    }
+    return decode_pin(out, path, NULL, 0, false);
 }
 
 #if SNIP_HAS_OCR
@@ -1850,7 +2019,7 @@ bool win_read_image(const WCHAR *path, snip_capture_sink_t sink, void *ctx) {
     if (!read_pin_file(&image,path)) return false;
     snip_rect_t box = {0,0,image.w,image.h};
     bool ok = sink(ctx,-1,box,image.pixels,NULL,0,SNIP_CAPTURE_COPY,false);
-    DeleteObject(image.dib);
+    release_pin_bitmap(image);
     return ok;
 }
 #endif
@@ -1858,6 +2027,28 @@ bool win_read_image(const WCHAR *path, snip_capture_sink_t sink, void *ctx) {
 /* Release the clipboard before decoding a file or opening a window. */
 static bool read_pin_clipboard(win_context_t *win, pin_bitmap_t *image, WCHAR **original) {
     if (!win_clipboard_open(win->daemon_hwnd)) return false;
+    /* Our clipboard offers both a PQ PNG and its SDR compatibility DIB.
+     * Leave ordinary DIB pastes on their direct-copy path. */
+    UINT format = RegisterClipboardFormatW(L"PNG");
+    HANDLE data = format && IsClipboardFormatAvailable(format) ? GetClipboardData(format) : NULL;
+    SIZE_T length = data ? GlobalSize(data) : 0;
+    const BYTE *p = length && length <= UINT32_MAX ? GlobalLock(data) : NULL;
+    bool pq = p && pq_png(p, length);
+    BYTE *png = p && (pq || !IsClipboardFormatAvailable(CF_DIB)) ? malloc(length) : NULL;
+    if (png) memcpy(png, p, length);
+    if (p) GlobalUnlock(data);
+    if (png) {
+        DWORD sequence = GetClipboardSequenceNumber();
+        CloseClipboard();
+        bool decoded = decode_pin(image, NULL, png, (DWORD)length, pq);
+        free(png);
+        if (decoded) return true;
+        if (!win_clipboard_open(win->daemon_hwnd)) return false;
+        if (sequence != GetClipboardSequenceNumber()) {
+            CloseClipboard();
+            return false;
+        }
+    }
     wchar_t path[MAX_PATH] = {0};
     WCHAR *text = NULL;
     bool large = false;

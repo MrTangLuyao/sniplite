@@ -216,6 +216,8 @@ typedef struct {
     bool (*history)(void *context, int cmd, const uint32_t *pixels, int w, int h);
     void (*pin_close_all)(void *context);
     void (*quick_save)(bool window_only);
+    /* Optional HDR selection to SDR. Return false to reuse the BGRA preview. */
+    bool (*tonemap_crop)(uint32_t *dst, const uint16_t *src, uint32_t pitch, int w, int h, uint32_t white);
 } snip_platform_t;
 
 #ifdef __cplusplus

@@ -102,7 +102,7 @@ typedef struct {
     wchar_t high_surrogate;
     bool dragging, staged, primed, text_input, composing, read_failed, masked_probe;
     snip_point_t corners[4];
-    bool rotated;
+    bool rotated, hdr_scene;
     win_layer_t layers[SNIP_LAYER_COUNT];
 } win_display_slot_t;
 
@@ -112,7 +112,7 @@ struct win_present *win_present_ref(struct win_present *);
 void win_present_release(struct win_present *);
 bool win_scene_commit(struct win_scene *);
 bool win_scene_previewing(const struct win_scene *);
-struct win_scene *win_scene_prepare(struct win_present *, struct win_scene *, int, int);
+struct win_scene *win_scene_prepare(struct win_present *, struct win_scene *, int, int, bool hdr);
 struct win_scene *win_scene_preview(struct win_present *, int, int, HWND, snip_rect_t);
 bool win_scene_freeze(struct win_scene *, struct ID3D11DeviceContext *, struct ID3D11Texture2D *, int, int);
 bool win_scene_close(struct win_scene **, bool reuse);

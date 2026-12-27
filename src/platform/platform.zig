@@ -111,6 +111,7 @@ pub const Display = extern struct {
     // Optional top-down linear scRGB, RGBA binary16, 1.0 = 80 nits.
     hdr_rgba16f: ?[*]const u16 = null,
     hdr_stride_pixels: i32 = 0,
+    hdr_white: u32 = 0,
 };
 
 // Snapshot of active displays for a capture session.
@@ -122,6 +123,8 @@ pub const DisplayList = extern struct {
     // Unscaled BGRA for a zoomed pin, valid until capture_end.
     pin_pixels: ?[*]const u32 = null,
     pin_size: Size = .{},
+    pin_hdr: ?[*]const u16 = null,
+    pin_hdr_white: u32 = 0,
 };
 
 // Semantic roles of retained compositor layers.
@@ -467,6 +470,7 @@ pub const Platform = extern struct {
     history: ?*const fn (ctx: ?*anyopaque, cmd: i32, pixels: ?[*]const u32, w: i32, h: i32) callconv(.c) bool = null,
     pin_close_all: ?*const fn (ctx: ?*anyopaque) callconv(.c) void = null,
     quick_save: ?*const fn (window_only: bool) callconv(.c) void = null,
+    tonemap_crop: ?*const fn (dst: [*]u32, src: [*]const u16, pitch: u32, w: i32, h: i32, white: u32) callconv(.c) bool = null,
 
     pub fn can_record(self: *const Platform) bool {
         if (!@import("features").record or self.record_start == null) return false;

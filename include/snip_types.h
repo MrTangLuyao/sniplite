@@ -53,6 +53,7 @@ typedef struct {
     /* Optional top-down linear scRGB, RGBA binary16, 1.0 = 80 nits. */
     const uint16_t *hdr_rgba16f;
     int32_t hdr_stride_pixels;
+    uint32_t hdr_white; /* Windows SDRWhiteLevel (1000 = 80 nits), or 0 for platform default. */
 } snip_display_t;
 
 /* Snapshot of all active displays for a capture session. */
@@ -65,6 +66,8 @@ typedef struct {
     /* Original pixels when the pin preview is scaled, valid until capture_end. */
     const uint32_t *pin_pixels;
     snip_size_t pin_size;
+    const uint16_t *pin_hdr; /* Original tight scRGB pin, borrowed like pin_pixels. */
+    uint32_t pin_hdr_white;
 } snip_display_list_t;
 
 /* Global hotkey actions dispatched from platform to core. */

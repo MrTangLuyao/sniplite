@@ -6,6 +6,7 @@
 
 #define COBJMACROS
 #include "win_platform.h"
+#include "win_media.h"
 #include "win_labels.h"
 #include "win_cli.h"
 #include <dwmapi.h>
@@ -934,6 +935,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR cmdline, int show) 
     plat.choose_color = win_choose_color;
     plat.confirm_exit = win_confirm_exit;
     plat.hdr_output = win_hdr_output;
+    plat.tonemap_crop = shot_tonemap_crop;
     plat.picker_sample = win_picker_sample;
     plat.tooltip_timer = win_tooltip_timer;
     plat.nudge_cursor = win_nudge_cursor;

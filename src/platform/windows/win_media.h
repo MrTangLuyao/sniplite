@@ -21,7 +21,9 @@ typedef struct {
     HDC dc;
     HBITMAP bmp;
     uint32_t *px;
-    uint16_t **hdr_out; /* optional single-frame scRGB copy for the screenshot editor */
+    /* A one-shot capture can borrow its mapped scRGB staging surface. */
+    snip_display_t *hdr_out;
+    win_display_slot_t *slot;
 } Img;
 
 #define SHOT_COLOR_SDR 0
@@ -63,6 +65,13 @@ static inline HRESULT win_first_frame(IDXGIOutputDuplication *dup, UINT wait_ms,
     }
 }
 
+struct win_present *win_capture_pin_device(HMONITOR monitor, ID3D11DeviceContext **reader, bool *hdr);
+struct win_pin_scene;
+void win_pin_scene_close(struct win_pin_scene **pin);
+bool win_pin_scene_draw(struct win_pin_scene **pin, HWND hwnd, HMONITOR monitor, RECT image,
+                        const uint16_t *hdr, const uint32_t *bgra, int w, int h,
+                        int opacity, uint32_t border, uint32_t *badge, int bw, int bh);
+
 int shot_output_mode(IDXGIOutput *out, const WCHAR *device);
 /* Returns the display's SDR white level in units of 80 / 1000 nits, or zero on failure. */
 UINT shot_hdr_duplicate(IDXGIOutput1 *out, ID3D11Device *device, const WCHAR *name, IDXGIOutputDuplication **dup);
@@ -73,7 +82,12 @@ bool shot_wgc_read(HdrWgc *capture, Img *img, const RECT *area, UINT first_wait,
 UINT shot_active_hdr_white(const WCHAR *device, bool confirmed_hdr);
 UINT shot_sdr_white(const WCHAR *device);
 bool shot_hdr_blank(const void *src, UINT pitch, int w, int h);
-uint16_t *shot_copy_hdr(const void *src, UINT pitch, int w, int h);
+bool shot_keep_hdr(win_display_slot_t *slot, snip_display_t *out, ID3D11DeviceContext *ctx,
+                   ID3D11Texture2D *stage, const D3D11_MAPPED_SUBRESOURCE *map, UINT white);
+/* The input starts at the crop origin, pitch in bytes. No change to dst
+ * when the selection is ordinary SDR and the existing preview suffices. */
+bool shot_has_hdr(const uint16_t *src, UINT pitch, int w, int h, UINT white);
+bool shot_tonemap_crop(uint32_t *dst, const uint16_t *src, UINT pitch, int w, int h, UINT white);
 bool shot_gdi_read(Img *img, int x, int y, DWORD operation);
 /* A capture owns this table. Start with NULL and mem_free it when the display closes. */
 typedef struct HdrTransfer HdrTransfer;

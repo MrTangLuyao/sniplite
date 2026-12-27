@@ -313,7 +313,7 @@ static bool present_display(win_display_slot_t *slot, bool force_software) {
     snip_point_t points[4];
     bool rotated = snip_core_rotation(slot->display_index, points);
     if (slot->scene) {
-        bool presented = !force_software && !slot->screen_dib && !rotated && win_scene_present(slot);
+        bool presented = !force_software && (!slot->screen_dib || slot->hdr_scene) && !rotated && win_scene_present(slot);
         remember_layers(slot);
         if (presented) return true;
         slot->rotated = rotated;

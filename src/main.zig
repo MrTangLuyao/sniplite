@@ -110,12 +110,23 @@ pub export fn snip_core_selection_frame(frame: *types.Rect) callconv(.c) i32 {
 }
 
 pub export fn snip_core_cli_export(sink: overlay.CaptureSink, ctx: ?*anyopaque) callconv(.c) bool {
+    return snip_core_cli_export_image(sink, ctx, false);
+}
+
+pub export fn snip_core_cli_export_image(sink: overlay.CaptureSink, ctx: ?*anyopaque, want_png: bool) callconv(.c) bool {
     const state = &(core_state orelse return false);
     const s = &state.session;
     if (!s.settled(s.stream.session)) return false;
     const image = s.build_output_image() orelse return false;
     defer s.allocator.free(image.pixels);
-    return sink(ctx, -1, .{ .right = image.width, .bottom = image.height }, image.pixels.ptr, null, 0, .copy, false);
+    const pin_src = s.pin_source();
+    const disp = if (pin_src) |*p| p else &s.displays.displays[@intCast(s.active_display)];
+    const png = if (want_png and s.cfg.hdr_output and disp.hdr_rgba16f != null)
+        s.encode_hdr(disp) catch return false
+    else
+        null;
+    defer if (png) |bytes| s.allocator.free(bytes);
+    return sink(ctx, -1, .{ .right = image.width, .bottom = image.height }, image.pixels.ptr, if (png) |bytes| bytes.ptr else null, if (png) |bytes| bytes.len else 0, .copy, false);
 }
 
 // Initialize the shared core, CPU SIMD dispatch table, INI config, and overlay controller.
@@ -191,8 +202,12 @@ pub export fn snip_core_on_action(action: actions.Action) callconv(.c) void {
 }
 
 pub export fn snip_core_capture_to(full: bool, rect: ?*const types.Rect, callback: ?overlay.CaptureSink, ctx: ?*anyopaque) callconv(.c) bool {
+    return snip_core_capture_image(full, rect, callback, ctx, true);
+}
+
+pub export fn snip_core_capture_image(full: bool, rect: ?*const types.Rect, callback: ?overlay.CaptureSink, ctx: ?*anyopaque, want_png: bool) callconv(.c) bool {
     const state = &(core_state orelse return false);
-    return state.session.capture_to(full, rect, callback orelse return false, ctx);
+    return state.session.capture_to(full, rect, callback orelse return false, ctx, want_png);
 }
 
 // Forward a normalized pointer event to the active capture overlay.
@@ -364,17 +379,48 @@ pub export fn snip_core_pin_marks(display: i32, frame: types.Rect, pixels: [*]u3
     return s.pin_marks(pixels[0 .. @as(usize, @intCast(w)) * @as(usize, @intCast(h))]);
 }
 
-pub export fn snip_core_render_hdr_pin(display: i32, frame: types.Rect, source: [*]const u16, pixels: [*]u16) callconv(.c) bool {
+pub export fn snip_core_pq_to_scrgb(rgba: [*]u16, count: usize) callconv(.c) void {
+    @import("graphics/pq_input.zig").decode(rgba[0 .. count * 4]);
+}
+
+pub export fn snip_core_pin_white(display: i32) callconv(.c) u32 {
+    const state = &(core_state orelse return 0);
+    const s = &state.session;
+    if (!s.is_active() or !s.pin_hdr_candidate or display < 0 or display >= s.displays.count or display != s.active_display) return 0;
+    const disp = if (s.pin_edit) s.pin_source() orelse return 0 else s.displays.displays[@intCast(display)];
+    return if (disp.hdr_rgba16f != null) disp.hdr_white else 0;
+}
+
+pub export fn snip_core_render_hdr_pin(display: i32, frame: types.Rect, source: ?[*]const u16, pixels: [*]u16) callconv(.c) bool {
     const state = &(core_state orelse return false);
     const s = &state.session;
-    if (!s.is_active() or s.pin_edit or display < 0 or display >= s.displays.count or display != s.active_display or
+    if (!s.is_active() or display < 0 or display >= s.displays.count or display != s.active_display or
         !frame.equals(s.selection) or frame.is_empty()) return false;
-    var disp = s.displays.displays[@intCast(display)];
-    disp.hdr_rgba16f = source;
-    disp.hdr_stride_pixels = disp.pixel_width;
-    const layer = if (s.annotations.items.items.len == 0) null else s.compose(true, null) orelse return false;
-    defer if (layer) |img| s.allocator.free(img.pixels);
-    return hdr_png.render_pin(pixels, &disp, frame, s.rotation, if (layer) |img| img.pixels else null);
+    var disp = if (s.pin_edit) s.pin_source() orelse return false else s.displays.displays[@intCast(display)];
+    if (source) |src| {
+        disp.hdr_rgba16f = src;
+        disp.hdr_stride_pixels = disp.pixel_width;
+    }
+    const layer = s.hdr_marks(&disp) catch return false;
+    defer if (layer) |marks| s.allocator.free(marks);
+    if (@import("builtin").os.tag == .windows) {
+        if (s.pin_edit) return hdr_png.render_scrgb(pixels, &disp, .{ .right = disp.pixel_width, .bottom = disp.pixel_height }, .{}, layer);
+        return hdr_png.render_scrgb(pixels, &disp, frame, s.rotation, layer);
+    }
+    return hdr_png.render_pin(pixels, &disp, frame, s.rotation, layer);
+}
+
+pub export fn snip_core_output_hdr_pin(hdr: [*]const u16, bgra: [*]const u32, w: i32, h: i32, mode: i32) callconv(.c) bool {
+    const state = &(core_state orelse return false);
+    if (!state.cfg.hdr_output or (mode != 1 and mode != 2)) return false;
+    const send = state.platform.hdr_output orelse return false;
+    const alloc = state.session.allocator;
+    const png = hdr_png.encode_scrgb(alloc, hdr, w, h) catch {
+        _ = send(state.platform.context, null, 0, 4, null, 0, 0);
+        return false;
+    };
+    defer alloc.free(png);
+    return send(state.platform.context, png.ptr, png.len, mode, bgra, w, h);
 }
 
 // Share the same rotated corners and crop geometry with both compositors.

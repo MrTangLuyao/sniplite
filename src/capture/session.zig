@@ -85,6 +85,7 @@ pub const OverlaySession = struct {
     snap_manual: bool = false,
     snap_point: Point = .{},
     pin_edit: bool = false,
+    pin_hdr_candidate: bool = true,
     pin_offset: Point = .{},
     pin_before_drag: Point = .{},
     stitch_canvas: []u32 = &.{},
@@ -93,6 +94,7 @@ pub const OverlaySession = struct {
     capture_target: union(enum) { none, desktop, region: Rect } = .none,
     sink: ?CaptureSink = null,
     sink_ctx: ?*anyopaque = null,
+    sink_wants_png: bool = true,
     // A scrolling screenshot outlives its overlay. Keep the original
     // selection and waiter separate from unrelated editor sessions.
     scroll_reply: ?CaptureReply = null,
@@ -392,6 +394,7 @@ pub const OverlaySession = struct {
 
         self.phase = .choosing;
         self.pin_edit = false;
+        self.pin_hdr_candidate = true;
         self.pin_offset = .{};
         self.size_editor = null;
         self.badge_rect = .{};
@@ -514,7 +517,7 @@ pub const OverlaySession = struct {
 
     // A host may ask for the next confirmed selection or request physical
     // desktop pixels immediately. A direct read never presents the overlay.
-    pub fn capture_to(self: *OverlaySession, full: bool, requested: ?*const Rect, sink: CaptureSink, ctx: ?*anyopaque) bool {
+    pub fn capture_to(self: *OverlaySession, full: bool, requested: ?*const Rect, sink: CaptureSink, ctx: ?*anyopaque, want_png: bool) bool {
         if (self.is_active() or (full and requested != null)) return false;
         self.capture_target = if (requested) |r| .{ .region = r.* } else if (full) .desktop else .none;
         self.suppress_first_frame = self.capture_target != .none;
@@ -522,6 +525,7 @@ pub const OverlaySession = struct {
         self.capture_target = .none;
         self.suppress_first_frame = false;
         if (!opened) return false;
+        self.sink_wants_png = want_png;
         if (full or requested != null) {
             var desktop = Rect{};
             const screens = self.displays.displays[0..@intCast(self.displays.count)];
@@ -2870,10 +2874,11 @@ pub const OverlaySession = struct {
         } else {
             const idx = self.active_display;
             const disp = &self.displays.displays[@intCast(idx)];
-            const png = if (self.cfg.hdr_output and disp.hdr_rgba16f != null) self.encode_hdr(disp) catch return else null;
+            const png = if (self.sink_wants_png and self.cfg.hdr_output and disp.hdr_rgba16f != null) self.encode_hdr(disp) catch return else null;
             defer if (png) |data| self.allocator.free(data);
             const notify = self.sink.?;
             self.sink = null;
+            self.pin_hdr_candidate = img.hdr_candidate;
             const accepted = notify(self.sink_ctx, idx, self.selection, img.pixels.ptr, if (png) |data| data.ptr else null, if (png) |data| data.len else 0, .copy, false);
             if (!self.is_active() or session != self.stream.session) return;
             // A direct request has no editor in which the caller could retry.
@@ -2894,10 +2899,35 @@ pub const OverlaySession = struct {
         _ = self.output(if (self.cfg.quick_save_selection) .automatic else .dialog);
     }
 
-    fn encode_hdr(self: *OverlaySession, disp: *const types.Display) ![]u8 {
-        const layer = if (self.annotations.items.items.len == 0) null else self.compose(true, null) orelse return error.NoLayer;
-        defer if (layer) |img| self.allocator.free(img.pixels);
-        return hdr_png.encode(self.allocator, disp, self.selection, self.rotation, if (layer) |img| img.pixels else null);
+    // The edit window can be scaled or offset on another display. Both
+    // replacement and export use the pin's own resolution and white level.
+    pub fn pin_source(self: *const OverlaySession) ?types.Display {
+        const size = self.displays.pin_size;
+        if (!self.pin_edit or self.displays.pin_pixels == null or size.width <= 0 or size.height <= 0) return null;
+        return .{
+            .pixel_width = size.width,
+            .pixel_height = size.height,
+            .hdr_rgba16f = self.displays.pin_hdr orelse return null,
+            .hdr_stride_pixels = size.width,
+            .hdr_white = self.displays.pin_hdr_white,
+            .is_hdr = true,
+        };
+    }
+
+    pub fn hdr_marks(self: *OverlaySession, disp: *const types.Display) !?[]u32 {
+        if (self.annotations.items.items.len == 0) return null;
+        if (!self.pin_edit) return (self.compose(true, null) orelse return error.NoLayer).pixels;
+        const marks = try self.allocator.alloc(u32, @as(usize, @intCast(disp.pixel_width)) * @as(usize, @intCast(disp.pixel_height)));
+        errdefer self.allocator.free(marks);
+        if (!self.pin_marks(marks)) return error.NoLayer;
+        return marks;
+    }
+
+    pub fn encode_hdr(self: *OverlaySession, disp: *const types.Display) ![]u8 {
+        const layer = try self.hdr_marks(disp);
+        defer if (layer) |pixels| self.allocator.free(pixels);
+        if (self.pin_edit) return hdr_png.encode(self.allocator, disp, .{ .right = disp.pixel_width, .bottom = disp.pixel_height }, .{}, layer);
+        return hdr_png.encode(self.allocator, disp, self.selection, self.rotation, layer);
     }
 
     fn end_output(self: *OverlaySession, dest: Destination) void {
@@ -2925,8 +2955,9 @@ pub const OverlaySession = struct {
         const ctx = self.platform.context;
         const also_save = self.cfg.also_save_on_copy;
         const format = self.cfg.default_format;
-        const hdr = if (!self.pin_edit and self.cfg.hdr_output) self.platform.hdr_output else null;
-        const disp = &self.displays.displays[@intCast(self.active_display)];
+        const pin = self.pin_source();
+        const hdr = if (self.cfg.hdr_output and (!self.pin_edit or pin != null)) self.platform.hdr_output else null;
+        const disp = if (pin) |*p| p else &self.displays.displays[@intCast(self.active_display)];
         if (hdr != null and disp.is_hdr and disp.hdr_rgba16f == null) {
             _ = self.ensure_cpu_pixels() orelse return false;
         }
@@ -2939,8 +2970,8 @@ pub const OverlaySession = struct {
             defer self.allocator.free(png);
             const sdr = if (dest == .clipboard) self.build_output_image() orelse return false else null;
             defer if (sdr) |img| self.allocator.free(img.pixels);
-            const w = self.selection.width();
-            const h = self.selection.height();
+            const w = if (pin != null) disp.pixel_width else self.selection.width();
+            const h = if (pin != null) disp.pixel_height else self.selection.height();
             if (!send(ctx, png.ptr, png.len, @backingInt(dest), if (sdr) |img| img.pixels.ptr else null, w, h)) return false;
             if (sdr) |img| self.remember_capture(img);
             if (dest != .clipboard or !also_save) return true;
@@ -2996,6 +3027,7 @@ pub const OverlaySession = struct {
         } else null;
         defer if (png) |bytes| self.allocator.free(bytes);
         const ctx = self.platform.context;
+        self.pin_hdr_candidate = img.hdr_candidate;
         if (!create(ctx, disp_idx, sel, img.pixels.ptr, img.width, img.height, img.width)) return;
         if (!self.is_active() or session != self.stream.session) return;
         self.remember_capture(img);

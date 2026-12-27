@@ -185,7 +185,7 @@ struct HdrTransfer {
 bool shot_scrgb_to_bgra(HdrTransfer **table, uint32_t *dst, int stride, const void *src,
                         UINT pitch, int w, int h, UINT white)
 {
-    if (!dst || !src || w <= 0 || h <= 0 || stride < w || (pitch & 1u) || pitch / 8 < (UINT)w || !white)
+    if (!table || !dst || !src || w <= 0 || h <= 0 || stride < w || (pitch & 1u) || pitch / 8 < (UINT)w || !white)
         return false;
     if (!*table)
         *table = mem_alloc(sizeof **table);
@@ -213,6 +213,147 @@ bool shot_scrgb_to_bgra(HdrTransfer **table, uint32_t *dst, int stride, const vo
     return true;
 }
 
+/* Binary16 magnitudes are ordered as integers. Reduce two pixels at a time,
+ * ignoring alpha, row padding and non-finite samples. Ordinary SDR selections
+ * on an HDR desktop must not change when a video elsewhere has highlights. */
+static float crop_peak(const uint16_t *src, UINT pitch, int w, int h, UINT white)
+{
+    if (!src || !white || w <= 0 || h <= 0 || (pitch & 1) || pitch / 8 < (UINT)w)
+        return 0;
+    typedef int16_t lanes __attribute__((vector_size(16)));
+    lanes pos = {0}, neg = {0};
+    for (int y = 0; y < h; ++y) {
+        const uint16_t *row = src + (size_t)y * (pitch / 2);
+        for (int x = 0; x < w; x += 2) {
+            const uint16_t *p = row + x * 4;
+            lanes v = {0};
+            if (x + 1 == w) memcpy(&v, p, 8);
+            else memcpy(&v, p, sizeof v);
+            v &= (v & 0x7fff) < 0x7c00;
+            pos ^= (v > pos) & (v ^ pos);
+            v ^= INT16_MIN;
+            neg ^= (v > neg) & (v ^ neg);
+        }
+    }
+    int high = 0, low = 0;
+    for (int i = 0; i < 8; ++i) {
+        if (i % 4 == 3) continue;
+        high = MAXI(high, pos[i]);
+        low = MAXI(low, neg[i]);
+    }
+    float peak = positive_half(high), reference = white / 1000.f;
+    /* Allow two binary16 rounding steps at white and small matrix noise at black. */
+    if (peak <= reference * 1.002f && positive_half(low) <= reference * .001f)
+        return 0;
+    return MAXI(reference, MINI(125.f, peak));
+}
+
+bool shot_has_hdr(const uint16_t *src, UINT pitch, int w, int h, UINT white)
+{
+    /* A pin only needs one qualifying pixel. Stop at the first HDR band. */
+    if (!src || !white || w <= 0 || (pitch & 1) || pitch / 8 < (UINT)w)
+        return false;
+    for (int y = 0; y < h; y += 16) {
+        if (crop_peak(src + (size_t)y * (pitch / 2), pitch, w, MINI(16, h-y), white) > 0)
+            return true;
+    }
+    return false;
+}
+
+static inline float component(unsigned bits)
+{
+    unsigned magnitude = bits & 0x7fff;
+    if (magnitude >= 0x7c00)
+        return bits == 0x7c00 ? 125.f : 0.f;
+    float value = positive_half(magnitude);
+    return bits & 0x8000 ? -value : value;
+}
+
+typedef struct {
+    uint32_t *dst;
+    const uint16_t *src;
+    UINT pitch;
+    int w, h;
+    float peak, knee, shoulder, scale;
+    const uint8_t *codes;
+    volatile LONG next;
+} ToneMap;
+
+static void CALLBACK map_rows(PTP_CALLBACK_INSTANCE instance, void *arg, PTP_WORK work)
+{
+    (void)instance;
+    (void)work;
+    ToneMap *m = arg;
+    const uint8_t *codes = m->codes;
+    float knee = m->knee, peak = m->peak, shoulder = m->shoulder, scale = m->scale;
+    for (;;) {
+        int first = InterlockedExchangeAdd(&m->next, 16);
+        if (first >= m->h) return;
+        int end = MINI(first + 16, m->h);
+        uint32_t *dst = m->dst + (size_t)first * m->w;
+        for (int y = first; y < end; ++y) {
+            const uint16_t *p = m->src + (size_t)y * (m->pitch / 2);
+            for (int x = 0; x < m->w; ++x, p += 4) {
+                float r = component(p[0]), g = component(p[1]), b = component(p[2]);
+                float low = MINI(r, MINI(g, b));
+                if (low < 0) {
+                    /* Bring out-of-gamut colors toward neutral at constant luminance. */
+                    float luma = .2126f * r + .7152f * g + .0722f * b;
+                    float chroma = luma > 0 ? luma / (luma - low) : 0;
+                    r = (r - low) * chroma;
+                    g = (g - low) * chroma;
+                    b = (b - low) * chroma;
+                }
+                float top = MAXI(r, MAXI(g, b)), gain = scale;
+                if (top > knee) {
+                    float t = MINI(top, peak) - knee;
+                    gain *= (knee + t / (1 + t * shoulder)) / top;
+                }
+                *dst++ = 0xff000000u | ((uint32_t)codes[(unsigned)(r * gain + .5f)] << 16) |
+                         ((uint32_t)codes[(unsigned)(g * gain + .5f)] << 8) | codes[(unsigned)(b * gain + .5f)];
+            }
+        }
+    }
+}
+
+/* Map only the exported crop. The editor, picker and recorder can continue
+ * using the cheaper per-code preview. A rational shoulder joins the linear
+ * part with slope one at the knee, and takes the observed peak to SDR white.
+ * A common gain keeps RGB ratios rather than clipping channels independently. */
+bool shot_tonemap_crop(uint32_t *dst, const uint16_t *src, UINT pitch, int w, int h, UINT white)
+{
+    float peak = crop_peak(src, pitch, w, h, white);
+    if (!dst || !peak) return false;
+    float ref = white / 1000.f, knee = .6f * ref;
+    float shoulder = (peak - ref) / ((ref - knee) * (peak - knee));
+    enum { steps = 16384 };
+    uint8_t *codes = malloc(steps + 1);
+    if (!codes) return false;
+    unsigned sample = 0;
+    for (unsigned code = 0; code < 255; ++code) {
+        float boundary = srgb_boundary(code) * steps;
+        while (sample < boundary) codes[sample++] = (uint8_t)code;
+    }
+    memset(codes + sample, 255, steps + 1 - sample);
+    ToneMap m = {dst, src, pitch, w, h, peak, knee, shoulder, steps / ref, codes, 0};
+    /* Join all readers before the frozen surface can be unmapped. Small
+     * crops stay on this thread. The calling thread always takes a share. */
+    size_t helpers = (size_t)w * h / 524288;
+    PTP_WORK work = helpers ? CreateThreadpoolWork(map_rows, &m, NULL) : NULL;
+    if (work) {
+        DWORD cores = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+        for (size_t i = 0; i < helpers && i < 7 && i + 1 < cores; ++i)
+            SubmitThreadpoolWork(work);
+    }
+    map_rows(NULL, &m, NULL);
+    if (work) {
+        WaitForThreadpoolWorkCallbacks(work, TRUE);
+        CloseThreadpoolWork(work);
+    }
+    free(codes);
+    return true;
+}
+
 /* A driver can return a successful FP16 readback with every bit zero, even
  * alpha. Ordinary black with an opaque alpha is valid scRGB. */
 bool shot_hdr_blank(const void *src, UINT pitch, int w, int h)
@@ -227,18 +368,36 @@ bool shot_hdr_blank(const void *src, UINT pitch, int w, int h)
     return true;
 }
 
-/* Keep native FP16 samples independent of the temporary mapped graphics surface. */
-uint16_t *shot_copy_hdr(const void *src, UINT pitch, int w, int h)
+/* Keep the same frozen FP16 readback the preview came from. A successful
+ * transfer defers Unmap to release_staging(), like an SDR capture. There is
+ * no need to retain the duplication/session or copy a second full display. */
+bool shot_keep_hdr(win_display_slot_t *slot, snip_display_t *out, ID3D11DeviceContext *ctx,
+                   ID3D11Texture2D *stage, const D3D11_MAPPED_SUBRESOURCE *map, UINT white)
 {
-    if (!src || w <= 0 || h <= 0 || pitch / 8 < (UINT)w || (size_t)h > SIZE_MAX / 8 / (size_t)w)
-        return NULL;
-    size_t bytes = (size_t)w * 8;
-    uint16_t *copy = malloc(bytes * (size_t)h);
-    if (copy) {
-        for (int y = 0; y < h; y++)
-            memcpy((BYTE *)copy + (size_t)y * bytes, (const BYTE *)src + (size_t)y * pitch, bytes);
+    out->hdr_white = white;
+    if (!(map->RowPitch % 8) && GetModuleHandleExW(0, L"d3d11.dll", &slot->d3d)) {
+        ID3D11DeviceContext_AddRef(ctx);
+        ID3D11Texture2D_AddRef(stage);
+        slot->reader = ctx;
+        slot->staging = stage;
+        out->hdr_rgba16f = map->pData;
+        out->hdr_stride_pixels = map->RowPitch / 8;
+        return true;
     }
-    return copy;
+    /* A subpixel row pitch cannot be represented in the core ABI. */
+    int w = slot->pixel_width, h = slot->pixel_height;
+    size_t bytes = (size_t)w * 8;
+    if (bytes && (size_t)h <= SIZE_MAX / bytes) {
+        slot->hdr_pixels = malloc(bytes * (size_t)h);
+        if (slot->hdr_pixels) {
+            for (int y = 0; y < h; y++)
+                memcpy((BYTE *)slot->hdr_pixels + (size_t)y * bytes,
+                       (const BYTE *)map->pData + (size_t)y * map->RowPitch, bytes);
+            out->hdr_rgba16f = slot->hdr_pixels;
+            out->hdr_stride_pixels = w;
+        }
+    }
+    return false;
 }
 
 bool shot_gdi_read(Img *img, int x, int y, DWORD operation)

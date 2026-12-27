@@ -165,7 +165,10 @@ enum { SNIP_CAPTURE_CANCEL, SNIP_CAPTURE_COPY, SNIP_CAPTURE_PIN, SNIP_CAPTURE_SA
 typedef bool (*snip_capture_sink_t)(void *context, int32_t display_index, snip_rect_t region,
                                      const uint32_t *bgra, const uint8_t *png, size_t png_len, uint32_t action, bool scrolling);
 bool snip_core_cli_export(snip_capture_sink_t sink, void *ctx);
+bool snip_core_cli_export_image(snip_capture_sink_t sink, void *ctx, bool want_png);
 bool snip_core_capture_to(bool full, const snip_rect_t *rect, snip_capture_sink_t sink, void *context);
+/* Pin-only, OCR and non-PNG file sinks do not need PNG compression. */
+bool snip_core_capture_image(bool full, const snip_rect_t *rect, snip_capture_sink_t sink, void *context, bool want_png);
 
 /* Return the current declarative preferences schema pointer. */
 const snip_pref_schema_t *snip_core_get_pref_schema(void);
@@ -278,6 +281,9 @@ int32_t snip_core_selection_frame(snip_rect_t *frame);
 bool snip_core_plain_selection(int32_t display, snip_rect_t frame);
 bool snip_core_pin_marks(int32_t display, snip_rect_t frame, uint32_t *pixels, int32_t width, int32_t height);
 bool snip_core_render_hdr_pin(int32_t display, snip_rect_t frame, const uint16_t *source, uint16_t *rgba16f);
+uint32_t snip_core_pin_white(int32_t display);
+void snip_core_pq_to_scrgb(uint16_t *rgba, size_t count);
+bool snip_core_output_hdr_pin(const uint16_t *hdr, const uint32_t *bgra, int32_t w, int32_t h, int32_t mode);
 bool snip_core_pin_transform(uint32_t *dst, const uint32_t *src, int32_t width, int32_t height, uint32_t op);
 float snip_core_pin_zoom(float current, int32_t steps, int32_t longest, float initial_fit);
 snip_rect_t snip_core_pin_frame(snip_rect_t view, int32_t width, int32_t height);

@@ -6,6 +6,14 @@ typedef struct Surface Surface;
 typedef struct Visual Visual;
 typedef struct Target Target;
 typedef struct Device Device;
+typedef struct Effect Effect;
+struct Effect {
+    const struct {
+        IUnknownVtbl base;
+        void *opacity_animation;
+        HRESULT(WINAPI *opacity)(Effect *, float);
+    } *vt;
+};
 struct Surface {
     const struct {
         IUnknownVtbl base;
@@ -18,7 +26,8 @@ struct Visual {
         IUnknownVtbl base;
         void *x_anim, *x, *y_anim, *y, *matrix_anim;
         HRESULT(WINAPI *transform)(Visual *, const float *);
-        void *parent, *effect;
+        void *parent;
+        HRESULT(WINAPI *effect)(Visual *, Effect *);
         HRESULT(WINAPI *interpolation)(Visual *, int);
         HRESULT(WINAPI *border)(Visual *, int);
         void *clip_object, *clip_rect;
@@ -41,6 +50,8 @@ struct Device {
         HRESULT(WINAPI *target)(Device *, HWND, BOOL, Target **);
         HRESULT(WINAPI *visual)(Device *, Visual **);
         HRESULT(WINAPI *surface)(Device *, UINT, UINT, DXGI_FORMAT, DXGI_ALPHA_MODE, Surface **);
+        void *other_surfaces[3], *transforms[6], *transforms3d[5];
+        HRESULT(WINAPI *effect_group)(Device *, Effect **);
     } *vt;
 };
 
@@ -104,15 +115,16 @@ bool win_scene_close(struct win_scene **ptr, bool reuse) {
 
 /* DWM may return a tile in the middle of its atlas. BeginDraw's offset is
  * the destination of the first updated pixel, not the origin of the layer. */
-static bool upload(struct win_scene *s, ID3D11DeviceContext *dc, int k, int w, int h, const uint32_t *pixels,
-                   const snip_rect_t *area) {
+static bool upload_pixels(struct win_scene *s, ID3D11DeviceContext *dc, int k, int w, int h,
+                          const void *pixels, const snip_rect_t *area, bool fp16, bool opaque) {
     struct plane *p = &s->planes[k];
     bool fresh = !p->image || p->width != w || p->height != h;
     if (fresh) {
         Device *dev = s->present->dev;
         scene_release(p->image);
         p->image = NULL;
-        if (FAILED(dev->vt->surface(dev, w, h, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED, &p->image)))
+        if (FAILED(dev->vt->surface(dev, w, h, fp16 ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM,
+                                    opaque ? DXGI_ALPHA_MODE_IGNORE : DXGI_ALPHA_MODE_PREMULTIPLIED, &p->image)))
             return false;
         p->width = w;
         p->height = h;
@@ -128,12 +140,18 @@ static bool upload(struct win_scene *s, ID3D11DeviceContext *dc, int k, int w, i
     POINT offset;
     if (FAILED(image->vt->begin(image, area ? &r : NULL, &texture, (void **)&dst, &offset))) return false;
     D3D11_BOX box = { offset.x, offset.y, 0, offset.x + r.right - r.left, offset.y + r.bottom - r.top, 1 };
+    unsigned bytes = fp16 ? 8 : 4;
     ID3D11DeviceContext_UpdateSubresource(dc, (ID3D11Resource *)dst, 0, &box,
-                                         pixels + (size_t)r.top * w + r.left, w * 4, 0);
+                                         (const BYTE *)pixels + ((size_t)r.top * w + r.left) * bytes, w * bytes, 0);
     scene_release(dst);
     if (FAILED(image->vt->end(image))) return false;
     Visual *v = s->layers[k];
     return !v || !fresh || SUCCEEDED(v->vt->content(v, image));
+}
+
+static bool upload(struct win_scene *s, ID3D11DeviceContext *dc, int k, int w, int h, const uint32_t *pixels,
+                   const snip_rect_t *area) {
+    return upload_pixels(s, dc, k, w, h, pixels, area, false, false);
 }
 
 static Surface *solid_pixel(struct win_present *p, ID3D11DeviceContext *dc, uint32_t color) {
@@ -227,12 +245,13 @@ failed:
 
 /* Only one surface can be open per device. Begin each draw immediately
  * before its own acquire, and end it before advancing to the next output. */
-struct win_scene *win_scene_prepare(struct win_present *p, struct win_scene *s, int w, int h) {
+struct win_scene *win_scene_prepare(struct win_present *p, struct win_scene *s, int w, int h, bool hdr) {
     if (!s) s = win_scene_preview(p, w, h, NULL, (snip_rect_t){0});
     if (!s) return NULL;
     struct plane *bg = &s->planes[0];
     Device *dev = p->dev;
-    if (SUCCEEDED(dev->vt->surface(dev, w, h, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_IGNORE, &bg->image)) &&
+    DXGI_FORMAT format = hdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM;
+    if (SUCCEEDED(dev->vt->surface(dev, w, h, format, DXGI_ALPHA_MODE_IGNORE, &bg->image)) &&
         SUCCEEDED(bg->image->vt->begin(bg->image, NULL, &texture, (void **)&s->pending, &s->offset)))
         return s;
     win_scene_close(&s, false);
@@ -265,15 +284,15 @@ static bool win_scene_attach(struct win_scene *s, HWND hwnd) {
     return true;
 }
 
-bool win_scene_present(win_display_slot_t *slot) {
+static bool scene_layers(win_display_slot_t *slot, int first) {
     struct win_scene *s = slot->scene;
     Device *dev = s->present->dev;
     Visual *root = s->layers[0];
     bool changed = false;
     if (!win_scene_attach(s, slot->overlay_hwnd)) return false;
     /* Keep hidden visuals in the same z order, but drop their backing store. */
-    Visual *prev = NULL;
-    for (int k = 1; k < SNIP_LAYER_COUNT; k++) {
+    Visual *prev = first > 1 ? s->layers[first - 1] : NULL;
+    for (int k = first; k < SNIP_LAYER_COUNT; k++) {
         win_layer_t *l = &slot->layers[k];
         Visual *v = s->layers[k];
         if (!l->visible) {
@@ -342,6 +361,10 @@ bool win_scene_present(win_display_slot_t *slot) {
     return true;
 }
 
+bool win_scene_present(win_display_slot_t *slot) {
+    return scene_layers(slot, 1);
+}
+
 bool win_scene_previewing(const struct win_scene *s) {
     return s && s->preview;
 }
@@ -352,4 +375,92 @@ bool win_scene_commit(struct win_scene *s) {
     if (FAILED(d->vt->commit(d))) return false;
     s->present->dirty = false;
     return true;
+}
+
+/* A pin has an unscaled, opaque image below its SDR border and badge.
+ * The FP16 surface is scRGB in desktop units (1.0 = 80 nits). A move or
+ * zoom needs only the visual transform, never a new full-image upload. */
+struct win_pin_scene {
+    HMODULE d3d;
+    struct win_scene *scene;
+    ID3D11DeviceContext *dc;
+    Effect *fade;
+    const void *uploaded;
+    bool hdr;
+};
+
+void win_pin_scene_close(struct win_pin_scene **pin) {
+    struct win_pin_scene *p = *pin;
+    if (!p) return;
+    *pin = NULL;
+    scene_release(p->fade);
+    win_scene_close(&p->scene, false);
+    scene_release(p->dc);
+    if (p->d3d) FreeLibrary(p->d3d);
+    free(p);
+}
+
+static bool pin_scene_open(struct win_pin_scene *p, HMONITOR monitor) {
+    p->d3d = LoadLibraryExW(L"d3d11.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!p->d3d) return false;
+    struct win_present *present = win_capture_pin_device(monitor, &p->dc, &p->hdr);
+    if (!present) {
+        /* GDI capture mode and paste from a file need no warmed adapter. */
+        PFN_D3D11_CREATE_DEVICE create = (void *)GetProcAddress(p->d3d, "D3D11CreateDevice");
+        ID3D11Device *device;
+        if (!create || FAILED(create(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                                     NULL, 0, D3D11_SDK_VERSION, &device, NULL, &p->dc))) return false;
+        present = win_present_open(device);
+        scene_release(device);
+        if (!present) return false;
+        MONITORINFOEXW info = {.cbSize = sizeof(info)};
+        p->hdr = GetMonitorInfoW(monitor, (MONITORINFO *)&info) && shot_active_hdr_white(info.szDevice, false);
+    }
+    struct win_scene *s = p->scene = win_scene_preview(present, 0, 0, NULL, (snip_rect_t){0});
+    win_present_release(present);
+    if (!s) return false;
+    Device *dev = s->present->dev;
+    Visual *root = s->layers[0];
+    if (FAILED(dev->vt->visual(dev, &s->layers[1]))) return false;
+    Visual *image = s->layers[1];
+    return SUCCEEDED(root->vt->add(root, image, TRUE, NULL)) && SUCCEEDED(image->vt->border(image, 1));
+}
+
+bool win_pin_scene_draw(struct win_pin_scene **pin, HWND hwnd, HMONITOR monitor, RECT image,
+                        const uint16_t *hdr, const uint32_t *bgra, int w, int h,
+                        int opacity, uint32_t border, uint32_t *badge, int bw, int bh) {
+    if (!*pin) {
+        *pin = calloc(1, sizeof(**pin));
+        if (!*pin || !pin_scene_open(*pin, monitor)) return false;
+    }
+    struct win_pin_scene *p = *pin;
+    struct win_scene *s = p->scene;
+    Visual *root = s->layers[0], *content = s->layers[1];
+    Device *dev = s->present->dev;
+    const void *src = p->hdr ? (const void *)hdr : (const void *)bgra;
+    if (p->uploaded != src) {
+        if (!upload_pixels(s, p->dc, 1, w, h, src, NULL, p->hdr, true)) return false;
+        p->uploaded = src;
+    }
+    int l = image.left, r = image.right, t = image.top, b = image.bottom;
+    float m[6] = {(float)(r-l) / w, 0, 0, (float)(b-t) / h, l, t};
+    if (FAILED(content->vt->interpolation(content, r-l < w ? 1 : 0)) ||
+        FAILED(content->vt->transform(content, m))) return false;
+    if (opacity != 100 && !p->fade) {
+        if (FAILED(dev->vt->effect_group(dev, &p->fade)) || FAILED(root->vt->effect(root, p->fade))) return false;
+    }
+    if (p->fade && FAILED(p->fade->vt->opacity(p->fade, opacity / 100.0f))) return false;
+
+    win_display_slot_t slot = {.reader = p->dc, .overlay_hwnd = hwnd, .scene = s};
+    snip_rect_t frame[] = {{l,t,r,t+1}, {l,b-1,r,b}, {l,t,l+1,b}, {r-1,t,r,b}};
+    for (int i = 0; i < 4; ++i) {
+        int k = SNIP_LAYER_FRAME_TOP + i;
+        slot.layers[k] = (win_layer_t){.visible = border != 0, .prev_visible = s->layers[k] != NULL,
+            .dirty = true, .is_solid = true, .opacity = 255, .solid_bgra = border, .frame = frame[i]};
+    }
+    slot.layers[SNIP_LAYER_SIZE_BADGE] = (win_layer_t){
+        .visible = badge != NULL, .prev_visible = s->layers[SNIP_LAYER_SIZE_BADGE] != NULL,
+        .dirty = true, .opacity = 255, .pixels = badge, .width = bw, .height = bh, .frame = {0, 0, bw, bh}};
+    s->present->dirty = true;
+    return scene_layers(&slot, 2) && win_scene_commit(s);
 }

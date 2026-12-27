@@ -313,8 +313,9 @@ bool shot_wgc_read(HdrWgc *c, Img *img, const RECT *area, UINT first_wait, bool 
     UINT w = img->w, h = img->h;
     if ((LONG)w != area->right - area->left || (LONG)h != area->bottom - area->top)
         return false;
-    /* The cache holds SDR only. A new HDR consumer needs the original texture. */
-    bool changed = !EqualRect(area, &c->area) || (img->hdr_out && !*img->hdr_out);
+    /* One-shot screenshots write straight to their DIB. Only long-lived
+     * recorder/picker sessions need an additional cache of clean SDR pixels. */
+    bool changed = !EqualRect(area, &c->area) || img->hdr_out;
     ULONGLONG now = GetTickCount64();
     if (now - c->checked >= 500) {
         UINT white = shot_active_hdr_white(c->name, c->confirmed_hdr);
@@ -358,8 +359,8 @@ bool shot_wgc_read(HdrWgc *c, Img *img, const RECT *area, UINT first_wait, bool 
         release(c->stage);
         c->stage = NULL;
         mem_free(c->clean);
-        c->clean = mem_alloc((size_t)w * h * 4);
-        if (!c->clean)
+        c->clean = img->hdr_out ? NULL : mem_alloc((size_t)w * h * 4);
+        if (!c->clean && !img->hdr_out)
             return false;
         D3D11_TEXTURE2D_DESC d = {.Width = w,
                                   .Height = h,
@@ -382,13 +383,32 @@ bool shot_wgc_read(HdrWgc *c, Img *img, const RECT *area, UINT first_wait, bool 
         D3D11_MAPPED_SUBRESOURCE map;
         if (FAILED(ID3D11DeviceContext_Map(c->ctx, (ID3D11Resource *)c->stage, 0, D3D11_MAP_READ, 0, &map)))
             return false;
+        uint32_t *preview = img->hdr_out ? img->px : c->clean;
         bool ok = map.RowPitch / 8 >= w && (repeat_on_resize || !shot_hdr_blank(map.pData, map.RowPitch, w, h)) &&
-                  shot_scrgb_to_bgra(&c->transfer, c->clean, w, map.pData, map.RowPitch, w, h, c->white);
-        if (ok && img->hdr_out && !*img->hdr_out)
-            *img->hdr_out = shot_copy_hdr(map.pData, map.RowPitch, w, h);
+                  shot_scrgb_to_bgra(&c->transfer, preview, w, map.pData, map.RowPitch, w, h, c->white);
+        if (ok && img->hdr_out && shot_keep_hdr(img->slot, img->hdr_out, c->ctx, c->stage, &map, c->white)) {
+            /* The fallback frame belongs to WGC's device, not necessarily
+             * the duplication adapter. Freeze it before returning the frame
+             * to the pool. Direct file/clipboard requests have no overlay. */
+            if (!snip_core_direct_capture() && EqualRect(area, &mi.rcMonitor)) {
+                struct win_present *present = win_present_open(c->dev);
+                if (present) {
+                    struct win_scene *scene = win_scene_prepare(present, NULL, w, h, true);
+                    win_present_release(present);
+                    if (scene && !win_scene_freeze(scene, c->ctx, c->texture, w, h))
+                        win_scene_close(&scene, false);
+                    img->slot->scene = scene;
+                    img->slot->hdr_scene = scene != NULL;
+                }
+            }
+            /* A mapped stage is no longer available for a future frame. */
+            release(c->stage);
+            c->stage = NULL;
+            return true;
+        }
         ID3D11DeviceContext_Unmap(c->ctx, (ID3D11Resource *)c->stage, 0);
-        if (!ok)
-            return false;
+        if (!ok || img->hdr_out)
+            return ok;
         c->area = *area;
     }
     memcpy(img->px, c->clean, (size_t)w * h * 4);

@@ -7,6 +7,68 @@ const expect = std.testing.expect;
 const equal = std.testing.expectEqual;
 const alt = types.MOD_ALT;
 
+test {
+    _ = @import("graphics/pq_input.zig");
+}
+
+test "a Windows pin is classified on the selected scRGB rows independently of export format" {
+    const Probe = struct {
+        fn map(dst: [*]u32, src: [*]const u16, pitch: u32, w: i32, h: i32, white: u32) callconv(.c) bool {
+            if (pitch != 40 or w != 2 or h != 1 or white != 2000 or src[0] != 0x4a40) return false;
+            dst[0..2].* = .{ 0xffffffff, 0xffe8e8e8 };
+            return true;
+        }
+    };
+    var cfg = config.Config{};
+    var s = Session.init(std.testing.allocator, &.{ .tonemap_crop = Probe.map }, &cfg);
+    s.displays.count = 1;
+    s.selection = .{ .left = 1, .right = 3, .top = 1, .bottom = 2 };
+    var fp16: [40]u16 = @splat(0);
+    fp16[24] = 0x4a40;
+    const bgra = [_]u32{ 0, 0, 0, 0, 0, 0xff808080, 0xffffffff, 0 };
+    s.displays.displays[0] = .{
+        .pixel_width = 3,
+        .pixel_height = 2,
+        .stride_pixels = 4,
+        .pixels_bgra = &bgra,
+        .is_hdr = true,
+        .hdr_white = 2000,
+        .hdr_stride_pixels = 5,
+        .hdr_rgba16f = &fp16,
+    };
+    var samples: [2]u32 = undefined;
+    try expect(s.compose(false, &samples).?.hdr_candidate);
+    try std.testing.expectEqualSlices(u32, &.{ 0xffffffff, 0xffe8e8e8 }, &samples);
+    _ = s.compose(true, &samples).?;
+    try std.testing.expectEqualSlices(u32, &.{ 0, 0 }, &samples);
+    fp16[24] = 0;
+    cfg.hdr_output = true;
+    try expect(!s.compose(false, &samples).?.hdr_candidate);
+    try std.testing.expectEqualSlices(u32, bgra[5..7], &samples);
+}
+
+test "save a zoomed HDR pin from the original pixels and dimensions" {
+    const Probe = struct {
+        fn send(_: ?*anyopaque, png: ?[*]const u8, len: usize, mode: i32, _: ?[*]const u32, w: i32, h: i32) callconv(.c) bool {
+            if (png == null or len < 49 or mode != 0 or w != 2 or h != 1) return false;
+            const b = png.?;
+            return std.mem.readInt(u32, b[16..20], .big) == 2 and std.mem.readInt(u32, b[20..24], .big) == 1 and
+                b[24] == 16 and std.mem.eql(u8, b[37..45], "cICP\x09\x10\x00\x01");
+        }
+    };
+    var cfg = config.Config{ .hdr_output = true };
+    var s = Session.init(std.testing.allocator, &.{ .hdr_output = Probe.send }, &cfg);
+    s.phase = .editing;
+    s.pin_edit = true;
+    s.selection = .{ .left = 32, .right = 232, .top = 16, .bottom = 116 };
+    s.displays.count = 1;
+    s.displays.pin_pixels = &.{ 0xff000000, 0xffffffff };
+    s.displays.pin_size = .{ .width = 2, .height = 1 };
+    s.displays.pin_hdr = &.{ 0, 0, 0, 0x3c00, 0x4a40, 0x4a40, 0x4a40, 0x3c00 };
+    s.displays.pin_hdr_white = 2000;
+    try expect(s.finish_quick_save());
+}
+
 test "a tall pin can always zoom back to its initial fit" {
     const zoom = @import("capture/pin.zig").zoom;
     const fit: f32 = 936.0 / 24000.0;

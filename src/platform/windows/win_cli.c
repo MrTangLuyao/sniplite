@@ -504,7 +504,7 @@ static int recognize(win_context_t *win, request_t *req, HWND caller) {
     } else if (req->flags & SNIP_ARG_SELECTION) {
         snip_core_cli_export(recognize_pixels,win);
     } else if (req->flags & (FULL|REGION)) {
-        snip_core_capture_to(req->flags & FULL,req->flags & REGION ? &req->rect : NULL,recognize_pixels,win);
+        snip_core_capture_image(req->flags & FULL, req->flags & REGION ? &req->rect : NULL, recognize_pixels, win, false);
     }
     if (text_job.queued) return PENDING;
     memset(&text_job,0,sizeof(text_job));
@@ -564,7 +564,7 @@ static int dispatch(win_context_t *win, request_t *req, HWND caller) {
         return snip_core_cli_draw(&req->draw) ? OK : FAILED_REQUEST;
     case SNIP_CMD_EXPORT:
         if (!*req->path || !local_image(req->path,false)) return BAD_ARGUMENT;
-        return snip_core_cli_export(export_image,req->path) ? OK : FAILED_REQUEST;
+        return snip_core_cli_export_image(export_image, req->path, !lstrcmpiW(wcsrchr(req->path, L'.'), L".png")) ? OK : FAILED_REQUEST;
     case SNIP_CMD_EDIT:
         return snip_core_cli_edit(req->page) ? OK : FAILED_REQUEST;
     case SNIP_CMD_LONG:
@@ -638,7 +638,9 @@ static int dispatch(win_context_t *win, request_t *req, HWND caller) {
         pending.request = *req;
         pending.caller = (req->flags & (FULL|REGION|WAIT)) ? caller : NULL;
         win->capture_path = pending.request.path;
-        if (!snip_core_capture_to((req->flags&FULL)!=0, req->flags&REGION ? &req->rect : NULL, captured,win)) {
+        const WCHAR *ext = wcsrchr(req->path, L'.');
+        bool png = (req->flags & (CLIP | FOLDER)) || (ext && !lstrcmpiW(ext, L".png"));
+        if (!snip_core_capture_image((req->flags&FULL)!=0, req->flags&REGION ? &req->rect : NULL, captured, win, png)) {
             win->capture_path = NULL;
             memset(&pending, 0, sizeof(pending));
             return FAILED_REQUEST;

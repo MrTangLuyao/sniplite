@@ -14,7 +14,14 @@ const Rotation = @import("rotation.zig").Rotation;
 const Rect = types.Rect;
 const Point = types.Point;
 
-pub const Image = struct { pixels: []u32, width: i32, height: i32 };
+pub const Image = struct {
+    pixels: []u32,
+    width: i32,
+    height: i32,
+    // Reuse the range check made by the SDR mapper when deciding whether
+    // the native pin needs a second, floating-point image.
+    hdr_candidate: bool = true,
+};
 
 pub const Scene = struct {
     allocator: std.mem.Allocator,
@@ -105,9 +112,11 @@ pub const Scene = struct {
         const background = src[start..][0 .. (h - 1) * stride + w];
 
         const pixels = self.buffer(count, target) orelse return null;
-        const image = Image{ .pixels = pixels, .width = output.width(), .height = output.height() };
+        var image = Image{ .pixels = pixels, .width = output.width(), .height = output.height() };
         const marked = self.annotations.items.items.len != 0;
-        if (rotated and !marked and !transparent) {
+        const tonemap = if (!transparent and disp.hdr_rgba16f != null and disp.hdr_white != 0 and
+            disp.hdr_stride_pixels >= disp.pixel_width) self.platform.tonemap_crop else null;
+        if (rotated and !marked and !transparent and tonemap == null) {
             // Sample the frozen desktop directly, even when its rows are padded.
             self.rotation.crop_rows(self.selection, area, background, stride, pixels);
             return image;
@@ -119,12 +128,22 @@ pub const Scene = struct {
             return null;
         };
         defer if (rotated) self.allocator.free(canvas);
+        // Use the source stride, not the editor's BGRA stride. Rotate only
+        // after mapping the selected background and drawing the SDR marks.
+        const mapped = if (tonemap) |map| blk: {
+            const pitch: usize = @intCast(disp.hdr_stride_pixels);
+            const offset = @as(usize, @intCast(area.top)) * pitch + @as(usize, @intCast(area.left));
+            break :blk map(canvas.ptr, disp.hdr_rgba16f.? + offset * 4, @intCast(pitch * 8), area.width(), area.height(), disp.hdr_white);
+        } else false;
+        image.hdr_candidate = tonemap == null or mapped;
         if (transparent) {
             @memset(canvas, 0);
-        } else if (w == stride) {
-            @memcpy(canvas, background);
-        } else {
-            for (0..h) |y| @memcpy(canvas[y * w ..][0..w], background[y * stride ..][0..w]);
+        } else if (!mapped) {
+            if (w == stride) {
+                @memcpy(canvas, background);
+            } else {
+                for (0..h) |y| @memcpy(canvas[y * w ..][0..w], background[y * stride ..][0..w]);
+            }
         }
 
         if (marked) {
