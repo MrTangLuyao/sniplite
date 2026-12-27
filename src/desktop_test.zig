@@ -325,6 +325,40 @@ test "rotated highlights affect only the selected rows across the seam" {
     }
 }
 
+test "quarter turns ignore the unsampled row and column of an odd by even crop" {
+    var f = Fixture{};
+    const platform = f.platform();
+    var cfg = Config{};
+    var s = Session.init(alloc, &platform, &cfg);
+    defer s.deinit();
+    try expect(s.begin_region(mixed));
+    defer s.cancel();
+
+    const white = [4]u16{ 0x4000, 0x4000, 0x4000, 0x3c00 };
+    const bright = [4]u16{ 0x4400, 0x4400, 0x4400, 0x3c00 };
+    @memset(&f.hdr, 0xffffffff);
+    for ([_]f32{ std.math.pi / 2.0, -std.math.pi / 2.0 }) |angle| {
+        s.rotation = @import("capture/rotation.zig").from_angle(angle, 0);
+        s.selection = .{ .left = 108, .top = 60, .right = 149, .bottom = 100 };
+        // The first sampled row is 60 on the desktop, 28 on the HDR tile.
+        @memset(&f.raw, white);
+        f.raw[27 * 132 + 3] = bright;
+        const img = s.build_output_image().?;
+        defer alloc.free(img.pixels);
+        try expect(std.mem.indexOfScalar(u32, img.pixels, red) != null);
+        try equal(@as(f32, 0), s.pin_white());
+        f.raw[28 * 132 + 3] = bright;
+        const lit = s.build_output_image().?;
+        defer alloc.free(lit.pixels);
+        try expect(std.mem.indexOfScalar(u32, lit.pixels, 0xfff00000) != null);
+        try equal(@as(f32, 2), s.pin_white());
+
+        // Column 127 is on the SDR tile, but sampling starts at 128.
+        s.selection = .{ .left = 127, .top = 60, .right = 168, .bottom = 100 };
+        try expect(s.source_range() == .hdr);
+    }
+}
+
 test "resizing across screens rebases undo and redo without moving the stroke" {
     var f = Fixture{};
     const platform = f.platform();
