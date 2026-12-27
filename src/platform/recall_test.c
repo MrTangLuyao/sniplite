@@ -76,7 +76,7 @@ int main(void) {
     unsigned count;
     assert(recall_page(0, 0, -1) < 0 && recall_page(0, 0, 1) < 0);
     assert(recall_push(shot, hdr, NULL));
-    unsigned source = recent[0].serial;
+    recall_id source = recent[0].serial;
     assert(recall_page(0, source, -1) < 0 && recall_page(0, source, 1) < 0);
     assert(recall_badge(source, &count) == 1 && count == 1);
     assert(recall_push(pin, bgra, caption));
@@ -170,5 +170,27 @@ int main(void) {
     }
     recall_command(REC_EXIT, NULL, 0, 0);
     assert(!writer.running && !writer.count && !recent_count && atomic_load(&released) == 101);
+
+    /* A separate restore consumes the displayed pin, not the browser's
+     * place. The source capture may have the same number as a closed pin. */
+    for (mode = 1; mode <= 2; ++mode) {
+        recall_command(REC_START, NULL, 0, 0);
+        assert(recall_push(shot, hdr, NULL));
+        source = recent[0].serial;
+        assert(recall_push(pin, bgra, caption) && recall_push(pin, bgra, caption));
+        assert(recall_page(0, source, -1) == 2);
+        recall_id page_id = recent[2].serial;
+        recall_drop(2);
+        assert(recall_page(page_id, source, -1) == 1);
+        assert(recall_page(page_id, source, 1) < 0);
+        assert(recall_badge(page_id, &count) == 2 && count == 2);
+        assert(recall_push(shot, hdr, NULL) && recall_push(pin, bgra, caption));
+        assert(recall_page(page_id, source, 1) == 3);
+        assert(recall_badge(page_id, &count) == 2 && count == 3);
+        recall_drop(0);
+        assert(recall_page(source, 0, 1) == 1);
+        assert(recall_badge(source, &count) == 1 && count == 2);
+        recall_command(REC_EXIT, NULL, 0, 0);
+    }
     return 0;
 }

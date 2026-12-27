@@ -258,7 +258,7 @@ bool macos_hdr_output(void *ctx, const uint8_t *png, size_t length, int32_t mode
 @property (nonatomic, copy) NSString *originalText;
 @property (nonatomic) NSRect expandedFrame;
 @property (nonatomic) CGFloat expandedZoom;
-@property (nonatomic) unsigned historySerial, sourceSerial;
+@property (nonatomic) recall_id historySerial, sourceSerial;
 @property (nonatomic, assign) CGFloat zoomFactor;
 @property (nonatomic, assign) float initialFit;
 @property (nonatomic, assign) CGImageRef pinImage;
@@ -1014,7 +1014,7 @@ void macos_pin_page(unsigned token) {
 
 /* Transfer ownership of the decoded page to the existing content layer.
  * Keep the ordinary pin's original reference for Escape, never a second panel. */
-- (void)displayPage:(CGImageRef)image text:(NSString *)text frame:(NSRect)frame serial:(unsigned)serial {
+- (void)displayPage:(CGImageRef)image text:(NSString *)text frame:(NSRect)frame serial:(recall_id)serial {
     CGImageRef old = self.pinImage;
     if (!self.historySerial && serial) {
         _homeImage = old;
@@ -1242,7 +1242,8 @@ static bool open_recent(macos_context_t *mac, unsigned index, bool restore) {
         if (index < recent_count && recent[index].serial == item.serial) recall_drop(index);
     } else {
         panel.historySerial = item.serial;
-        [panel showBadge:[NSString stringWithFormat:@"%u / %u", item.number, recall_total[r.view_w != 0]]];
+        unsigned count, pos = recall_badge(item.serial, &count);
+        [panel showBadge:[NSString stringWithFormat:@"%u / %u", pos, count]];
     }
     return true;
 }
@@ -1269,7 +1270,7 @@ bool macos_history(void *ctx, int cmd, const uint32_t *pixels, int w, int h) {
         bool hdr = remember_hdr((recall_info){.width = w, .height = h}, source);
         if (hdr && (cmd & REC_OWNED)) free((void *)pixels);
         bool ok = hdr || recall_command(cmd, pixels, w, h);
-        if (ok && pin) pin.sourceSerial = next_serial;
+        if (ok && pin) pin.sourceSerial = recent[recent_count - 1].serial;
         return ok;
     }
     if (cmd != REC_RESTORE && cmd != REC_LATEST) return recall_command(cmd, pixels, w, h);

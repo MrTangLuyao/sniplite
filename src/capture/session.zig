@@ -1073,8 +1073,11 @@ pub const OverlaySession = struct {
     }
 
     fn remember_capture(self: *OverlaySession, image: ?*capture_image.Image, cmd: types.HistoryCommand, last_use: bool) void {
-        if (self.pin_edit or self.sink != null) return;
-        if (self.is_active() and !self.selection.is_empty()) {
+        if (self.sink != null) return;
+        if (self.pin_edit) {
+            // A stitched page is a new capture, but its scaled preview is not a desktop region.
+            if (self.stitch_canvas.len == 0 or self.scroll_reply != null) return;
+        } else if (self.is_active() and !self.selection.is_empty()) {
             self.last_region = self.selection;
             self.last_screen = self.displays.displays[@intCast(self.active_display)].bounds;
         }

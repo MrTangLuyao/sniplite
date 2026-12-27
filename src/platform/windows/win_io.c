@@ -784,7 +784,7 @@ typedef struct {
     RECT bounds, view, expanded;
     WCHAR *original_text;
     float expanded_zoom;
-    unsigned history_serial, source_serial;
+    recall_id history_serial, source_serial;
     bool published;
     float zoom, start_zoom, initial_fit;
     int opacity, wheel[2], corner;
@@ -1478,7 +1478,7 @@ static bool toggle_thumbnail(win_pin_data_t *p) {
 static bool browse_history(win_pin_data_t *p, int direction);
 
 /* Only transfer the old bitmap after the new page is on screen. */
-static bool display_page(win_pin_data_t *p, pin_bitmap_t image, WCHAR *text, RECT bounds, unsigned serial) {
+static bool display_page(win_pin_data_t *p, pin_bitmap_t image, WCHAR *text, RECT bounds, recall_id serial) {
     pin_home_t old = {p->image, p->original_text, p->bounds, p->expanded, p->zoom, p->initial_fit, p->expanded_zoom};
     bool checked = p->layer_checked;
     p->image = image;
@@ -1883,7 +1883,8 @@ static bool open_recent(win_context_t *win, unsigned index, bool restore) {
     } else {
         p->history_serial = item.serial;
         WCHAR status[32];
-        wsprintfW(status, L"%u / %u", item.number, recall_total[r.view_w != 0]);
+        unsigned count, pos = recall_badge(item.serial, &count);
+        wsprintfW(status, L"%u / %u", pos, count);
         pin_status(p, status);
     }
     return true;
@@ -1922,7 +1923,8 @@ static bool show_history_index(win_pin_data_t *p, int i) {
         pt.x, pt.y, image.w, image.h, p->page_zoom);
     recall_rect r = view.frame;
     RECT bounds = {r.x, r.y, r.x + r.w, r.y + r.h};
-    wsprintfW(p->badge, L"%u / %u", item.number, recall_total[item.info.view_w != 0]);
+    unsigned count, pos = recall_badge(item.serial, &count);
+    wsprintfW(p->badge, L"%u / %u", pos, count);
     if (!snip_core_notices_enabled()) p->badge[0] = 0;
     if (!display_page(p, image, text, bounds, item.serial)) {
         drop_bitmap(image);
@@ -1953,7 +1955,7 @@ bool win_history(void *ctx, int cmd, const uint32_t *pixels, int w, int h) {
         bool hdr = remember_pin_hdr(info, p->image.hdr);
         if (!hdr && !recall_command(cmd, pixels, w, h)) return false;
         if (hdr && (cmd & REC_OWNED)) free((void *)pixels);
-        p->source_serial = next_serial;
+        p->source_serial = recent[recent_count - 1].serial;
         return true;
     }
     if ((cmd & ~REC_OWNED) == REC_ADD && recall_frame(w, h)) {

@@ -34,14 +34,19 @@ typedef struct {
     bool (*render)(void *, void *);
 } recall_data;
 
+/* Keep the group and its session number together. A window can still
+ * display a page after another window restores it or the cache evicts it. */
+typedef uint64_t recall_id;
+static const recall_id RECALL_CLOSED = UINT64_C(1) << 32;
+
 typedef struct {
     recall_info info;
     recall_data *data;
-    unsigned serial, number;
+    recall_id serial;
 } recall_item;
 
 static recall_item recent[RECALL_COUNT];
-static unsigned recent_count, next_serial;
+static unsigned recent_count;
 /* Capture and closed-pin pages have independent, session-long numbers. */
 static unsigned recall_total[2];
 static bool recall_ended;
@@ -60,7 +65,7 @@ static size_t recall_size(recall_info a) {
     return bytes <= RECALL_DISK_LIMIT ? bytes : 0;
 }
 
-static int recall_find(bool pin, unsigned serial, int direction) {
+static int recall_find(bool pin, recall_id serial, int direction) {
     for (int i = direction < 0 ? (int)recent_count - 1 : 0;
          i >= 0 && i < (int)recent_count; i += direction) {
         if ((recent[i].info.view_w != 0) != pin) continue;
@@ -77,12 +82,8 @@ static unsigned recall_count(bool pins) {
 
 /* Skip the screenshot that created the pin on entry. Paging does not
  * consume a closed pin or create another history entry. */
-static int recall_page(unsigned serial, unsigned source, int direction) {
-    if (serial) {
-        for (unsigned i = 0; i < recent_count; ++i)
-            if (recent[i].serial == serial) return recall_find(recent[i].info.view_w != 0, serial, direction);
-        return recall_find(false, serial, direction);
-    }
+static int recall_page(recall_id serial, recall_id source, int direction) {
+    if (serial) return recall_find((serial & RECALL_CLOSED) != 0, serial, direction);
     int i = recall_find(false, 0, direction);
     if (i >= 0 && recent[i].serial == source) i = recall_find(false, source, direction);
     return i >= 0 ? i : recall_find(true, 0, direction);
@@ -118,14 +119,9 @@ static recall_view recall_layout(recall_anchor *anchor, recall_rect old, recall_
     return (recall_view){{x, y, w, h}, zoom};
 }
 
-static unsigned recall_badge(unsigned serial, unsigned *count) {
-    for (unsigned i = 0; i < recent_count; ++i) {
-        if (recent[i].serial != serial) continue;
-        *count = recall_total[recent[i].info.view_w != 0];
-        return recent[i].number;
-    }
-    *count = 0;
-    return 0;
+static unsigned recall_badge(recall_id serial, unsigned *count) {
+    *count = serial ? recall_total[(serial & RECALL_CLOSED) != 0] : 0;
+    return (unsigned)serial;
 }
 
 /* Delete the former persistent history even if the feature is disabled. */
@@ -359,7 +355,9 @@ static bool recall_source(recall_info info, void *pixels, void (*release)(void *
     *data = (recall_data){pixels, NULL, recall_size(info), release, render};
     recall_trim(data->size, recall_cost(info));
     if (recent_count == RECALL_COUNT) recall_drop(0);
-    recent[recent_count++] = (recall_item){info, data, ++next_serial, ++recall_total[info.view_w != 0]};
+    bool pin = info.view_w != 0;
+    recall_id serial = (pin ? RECALL_CLOSED : 0) | ++recall_total[pin];
+    recent[recent_count++] = (recall_item){info, data, serial};
     if (snip_core_history_mode() == 2) recall_enqueue(data);
     return true;
 }

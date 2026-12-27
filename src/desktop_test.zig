@@ -623,3 +623,70 @@ test "only a successfully created pin marks its screenshot as the source" {
     s.on_key(&event);
     try expect(!s.is_active() and f.seen == 1 and f.index == @backingInt(t.HistoryCommand.add_pin));
 }
+
+test "edited scrolls remember the marked full page without replacing the last desktop region" {
+    const Host = struct {
+        fn copy(_: ?*anyopaque, pixels: [*]const u32, w: i32, h: i32, _: i32) callconv(.c) bool {
+            return w == 64 and h == 192 and pixels[0] == blue and pixels[96 * 64 + 32] == red;
+        }
+        fn save(ctx: ?*anyopaque, _: [*:0]const u8, _: t.ImageFormat, px: [*]const u32, w: i32, h: i32, stride: i32) callconv(.c) bool {
+            return copy(ctx, px, w, h, stride);
+        }
+        fn dialog(ctx: ?*anyopaque, _: [*:0]const u8, px: [*]const u32, w: i32, h: i32, stride: i32) callconv(.c) bool {
+            return Fixture.get(ctx).png and copy(ctx, px, w, h, stride);
+        }
+        fn pin(ctx: ?*anyopaque, _: i32, _: Rect, px: [*]const u32, w: i32, h: i32, stride: i32) callconv(.c) bool {
+            return copy(ctx, px, w, h, stride);
+        }
+        fn history(ctx: ?*anyopaque, cmd: i32, px: ?[*]const u32, w: i32, h: i32) callconv(.c) bool {
+            const f = Fixture.get(ctx);
+            f.seen += 1;
+            f.index = if (copy(ctx, px.?, w, h, w)) cmd else -1;
+            return true;
+        }
+    };
+    var f = Fixture{};
+    var platform = f.platform();
+    platform.clipboard_write_image = Host.copy;
+    platform.image_save_dialog = Host.dialog;
+    platform.image_save_file = Host.save;
+    platform.pin_create = Host.pin;
+    platform.history = Host.history;
+    var cfg = Config{ .quick_save_selection = false, .also_save_on_copy = true };
+    var s = Session.init(alloc, &platform, &cfg);
+    defer s.deinit();
+    s.last_region = mixed;
+    const Output = enum { copy, dialog, quick, pin, replace };
+    for ([_]Output{ .copy, .dialog, .quick, .pin, .replace }) |output| {
+        try expect(s.begin_pin_edit(.{ .left = 16, .top = 8, .right = 48, .bottom = 104 }));
+        s.displays.pin_size = .{ .width = 64, .height = 192 };
+        s.displays.pin_pixels = &f.hdr;
+        if (output != .replace) {
+            var stitch = try @import("capture/stitcher.zig").Stitcher.init(alloc, 64, 192);
+            defer stitch.deinit();
+            try expect(stitch.feed_frame(&f.hdr, 64));
+            s.displays.pin_pixels = stitch.result_pixels().ptr;
+            s.stitch_canvas = stitch.take_canvas();
+        }
+        try s.annotations.push(alloc, .{ .tool = .rect, .color_rgb = 0xff0000, .fill_style = .solid, .start = .{ .x = 24, .y = 24 }, .end = .{ .x = 40, .y = 80 } });
+        f.seen = 0;
+        switch (output) {
+            .copy => s.trigger_toolbar_button(.action_ok),
+            .dialog => {
+                s.finish_save();
+                try expect(s.is_active() and f.seen == 0);
+                f.png = true;
+                s.finish_save();
+            },
+            .quick => try expect(s.finish_quick_save()),
+            .pin, .replace => s.trigger_toolbar_button(.action_pin),
+        }
+        try expect(!s.is_active() and s.last_region.equals(mixed) and s.last_screen.is_empty());
+        if (output == .replace) {
+            try equal(0, f.seen);
+        } else {
+            const cmd: t.HistoryCommand = if (output == .pin) .add_pin else .add;
+            try expect(f.seen == 1 and f.index == @backingInt(cmd));
+        }
+    }
+}

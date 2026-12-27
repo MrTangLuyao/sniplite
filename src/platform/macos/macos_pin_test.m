@@ -63,12 +63,24 @@ int main(void) {
         }
         press(pin, kVK_Escape);
         assert(pin.windowNumber == number && pin.pinImage == image);
+        assert(macos_history(&mac, REC_CLEAR, NULL, 0, 0));
+        assert(create_pin_from_cgimage(&mac, image, NSMakeRect(460, 60, 160, 80), 2, nil, @"older"));
+        [latest_panel(&mac) closePin];
         [other closePin];
+        press(pin, kVK_UpArrow);
+        assert([pin.originalText isEqualToString:@"other"]);
         assert(macos_history(&mac, REC_RESTORE, NULL, 0, 0));
         SnipPinPanel *restored = latest_panel(&mac);
         assert(restored != pin && [restored.originalText isEqualToString:@"other"]);
         assert(pin.windowNumber == number && [(__bridge NSArray *)mac.pin_windows count] == 2);
-        assert(!recall_count(true));
+        press(pin, kVK_DownArrow);
+        assert([pin.zoomBadge.stringValue isEqualToString:@"2 / 2"]);
+        press(pin, kVK_UpArrow);
+        assert([pin.originalText isEqualToString:@"older"] && [pin.zoomBadge.stringValue isEqualToString:@"1 / 2"]);
+        assert(recall_count(true) == 1 && [(__bridge NSArray *)mac.pin_windows count] == 2);
+        press(pin, kVK_Escape);
+        assert(pin.windowNumber == number && pin.pinImage == image && !pin.historySerial);
+        assert(restored.visible && [restored.originalText isEqualToString:@"other"]);
         [restored closePin];
         assert(macos_history(&mac, REC_CLEAR, NULL, 0, 0));
         assert(macos_history(&mac, REC_ADD, pixels, 320, 160));
