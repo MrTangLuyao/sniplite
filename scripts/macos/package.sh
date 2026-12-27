@@ -146,5 +146,5 @@ echo "Packaged $DEST (signed with: ${SIGN_ID:-ad hoc})"
 if [[ "$EDITION" == installer ]]; then
     bash scripts/macos/package_dmg.sh "$DEST" "$ARCH"
 else
-    ditto -c -k --keepParent "$DEST" "$OUT/sniplite_${VERSION}_${EDITION}_${ARCH}.zip"
+    ditto -c -k --keepParent "$DEST" "$OUT/sniplite_macOS-${VERSION}_${EDITION}_${ARCH}.zip"
 fi
