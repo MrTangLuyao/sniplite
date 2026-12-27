@@ -220,7 +220,7 @@ typedef struct {
     int32_t pressed, missing_audio;
     uint64_t file_bytes;
     int32_t other_fps, saved_countdown;
-    bool format_changed;
+    bool format_changed, hdr, hdr_available, hdr_requested;
     int32_t quality, kbps;
     struct {
         uint64_t origin, paused_at, deadline;
@@ -235,7 +235,7 @@ enum {
 enum {
     SNIP_REC_FORMAT = 1, SNIP_REC_FPS, SNIP_REC_AUDIO, SNIP_REC_CURSOR,
     SNIP_REC_CLICK, SNIP_REC_TIMER, SNIP_REC_START, SNIP_REC_CANCEL,
-    SNIP_REC_MUTE, SNIP_REC_PAUSE, SNIP_REC_DISCARD, SNIP_REC_STOP
+    SNIP_REC_MUTE, SNIP_REC_PAUSE, SNIP_REC_DISCARD, SNIP_REC_STOP, SNIP_REC_HDR
 };
 enum {
     SNIP_GUIDE_HIDDEN, SNIP_GUIDE_EDITABLE, SNIP_GUIDE_WAITING, SNIP_GUIDE_RECORDING, SNIP_GUIDE_PAUSED
@@ -246,6 +246,8 @@ snip_rect_t snip_core_record_drag(const snip_record_bar_t *bar, snip_rect_t init
                                   snip_rect_t screen, int32_t edges, int32_t dx, int32_t dy);
 snip_size_t snip_core_record_dimensions(int32_t width, int32_t height, bool gif);
 void snip_core_record_init(snip_record_bar_t *bar, bool as_gif);
+/* Set after choosing the format and whenever the target display changes. */
+void snip_core_record_set_hdr_support(snip_record_bar_t *bar, bool supported);
 /* Control IDs are inputs. These are the only native effects to execute. */
 enum {
     SNIP_FX_IGNORE, SNIP_FX_REDRAW, SNIP_FX_LAYOUT, SNIP_FX_CURSOR,
@@ -433,7 +435,7 @@ bool snip_core_prefs_render(uint32_t *out_bgra, int32_t width, int32_t height, f
 snip_cursor_t snip_core_prefs_cursor(int32_t x, int32_t y);
 bool snip_core_prefs_hover(int32_t x, int32_t y);
 bool snip_core_prefs_recording_key(void);
-void snip_core_prefs_set_click_support(bool supported);
+void snip_core_prefs_set_record_support(bool clicks, bool hdr);
 uint32_t snip_core_prefs_mouse(snip_pointer_kind_t kind, int32_t x, int32_t y, float wheel_y, double now_ms);
 bool snip_core_prefs_key(uint32_t key, uint32_t modifiers);
 /* Return the pixel rect reserved for the native macOS permissions pane. */

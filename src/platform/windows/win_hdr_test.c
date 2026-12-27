@@ -1,10 +1,40 @@
 #undef NDEBUG
 #include "win_media.h"
+#include "win_record_hdr.h"
+#include "win_record_verify.h"
 #include <assert.h>
 #include <stdio.h>
 
+static void recording(void)
+{
+    /* One scRGB block at 0, 80, 160 and 320 nits. Check both axes and
+     * the neutral chroma pair, including the six padding bits of P010. */
+    RecHdr *lut = mem_alloc(sizeof *lut);
+    assert(lut);
+    rec_hdr_init(lut);
+    uint16_t pixels[][4] = {{0}, {0x3c00, 0x3c00, 0x3c00}, {0x4000, 0x4000, 0x4000}, {0x4400, 0x4400, 0x4400}};
+    uint16_t out[6], rotated[6];
+    rec_p010(lut, pixels[0], 4, 8, out, out + 4, 2, 2, 2, 1, false);
+    rec_p010(lut, pixels[2], -8, 4, rotated, rotated + 4, 2, 2, 2, 1, false);
+    assert(out[0] == (64 << 6) && out[4] == (512 << 6) && out[5] == out[4]);
+    assert(out[1] < out[2] && out[2] < out[3] && out[3] < (940 << 6));
+    assert(rotated[0] == out[2] && rotated[1] == out[0] && rotated[2] == out[3] && rotated[3] == out[1]);
+    for (int i = 0; i < 6; ++i) assert(!(out[i] & 63));
+    mem_free(lut);
+
+    /* A synthetic Main10 SPS. An outer PQ tag must not override HLG. */
+    BYTE sps[] = {0x42, 1, 1, 2, 0, 0, 3, 0, 0, 3, 0, 0, 3, 0, 0, 3, 0, 0, 3, 0,
+                  0xa0, 2, 0x80, 0x80, 0x2d, 0x1f, 0xb6, 0x5f, 0xfc, 0x22, 0x6a, 0x12, 0x20, 0x13, 0};
+    bool pq = false;
+    assert(rec_sps_colour(sps, sizeof sps, &pq) && pq);
+    assert(!rec_sps_colour(sps, sizeof sps - 3, &pq));
+    sps[32] = 0x24;
+    assert(!rec_sps_colour(sps, sizeof sps, &pq));
+}
+
 int main(void)
 {
+    recording();
     HdrTransfer *lut = NULL;
     /* A 160-nit white with FP16 rounding noise, a gray and negative zero.
      * The alpha channel and the row padding deliberately contain highlights. */

@@ -201,7 +201,10 @@ fn add_edition(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bu
         for ([_][]const u8{ "main", "config", "permissions", "capture", "compositor", "text", "image", "io", "bar" }) |name|
             link.addFileArg(b.path(b.fmt("src/platform/macos/macos_{s}.m", .{name})));
         if (features.update) link.addFileArg(b.path("src/platform/macos/macos_update.m"));
-        if (features.record) link.addFileArg(b.path("src/platform/macos/macos_record.m"));
+        if (features.record) {
+            link.addArgs(&.{ "-framework", "VideoToolbox" });
+            link.addFileArg(b.path("src/platform/macos/macos_record.m"));
+        }
         if (features.ocr) link.addFileArg(b.path("src/platform/macos/macos_ocr.m"));
         link.addArtifactArg2(core_lib, .{});
         for ([_][]const u8{

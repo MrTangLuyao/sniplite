@@ -69,6 +69,7 @@ const Key = enum(u8) {
     last_dir,
     block_apps,
     rec_format,
+    rec_hdr,
     rec_fps,
     rec_quality,
     rec_kbps,
@@ -112,6 +113,7 @@ const flags = [_]struct { Key, Text }{
     .{ .ocr_accurate, "ocr_accurate" },               .{ .ocr_enabled, "ocr_enabled" },                  .{ .hotkey_priority, "hotkey_priority" },
     .{ .ocr_preserve_table, "ocr_preserve_table" },   .{ .mcp_enabled, "mcp_enabled" },                  .{ .cache_history_on_disk, "cache_history_on_disk" },
     .{ .keep_history, "keep_history" },               .{ .block_fullscreen, "yield_hotkey_fullscreen" }, .{ .quick_save_selection, "quick_save_selection" },
+    .{ .rec_hdr, "rec_hdr" },
 };
 const hk = std.meta.fieldNames(Key).len;
 const bind = hk + hotkeys.len;
@@ -220,7 +222,7 @@ fn available(id: usize) bool {
     if (id >= hk) return config.global_available(id - hk);
     const key: Key = @fromBackingInt(@intCast(id));
     return switch (key) {
-        .rec_dir, .rec_previous, .rec_format, .rec_fps, .rec_quality, .rec_kbps, .rec_countdown, .rec_border, .rec_cursor, .rec_audio, .rec_click_fx, .rec_toolbar, .rec_include_toolbar => features.record,
+        .rec_dir, .rec_previous, .rec_format, .rec_hdr, .rec_fps, .rec_quality, .rec_kbps, .rec_countdown, .rec_border, .rec_cursor, .rec_audio, .rec_click_fx, .rec_toolbar, .rec_include_toolbar => features.record,
         .ocr_engine, .umi_ocr_address, .ocr_accurate, .ocr_language, .ocr_enabled, .ocr_preserve_table => features.ocr,
         .mcp_enabled => features.mcp,
         .auto_update => features.update,

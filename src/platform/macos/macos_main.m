@@ -809,8 +809,13 @@ static NSString *menu_label(NSString *title, uint32_t slot) {
     (void)notification;
     macos_refresh_appearance();
     macos_ocr_refresh();
-    if (@available(macOS 15.0, *)) snip_core_prefs_set_click_support(true);
-    else snip_core_prefs_set_click_support(false);
+    if (@available(macOS 15.0, *)) {
+#if defined(__arm64__)
+        snip_core_prefs_set_record_support(true, true);
+#else
+        snip_core_prefs_set_record_support(true, false);
+#endif
+    } else snip_core_prefs_set_record_support(false, false);
     NSString *pictures = [NSSearchPathForDirectoriesInDomains(NSPicturesDirectory, NSUserDomainMask, YES) firstObject];
     if (pictures) snip_core_set_pictures(pictures.UTF8String);
     /* The long-capture bar owns Return, Esc and Save even in a one-off session. */

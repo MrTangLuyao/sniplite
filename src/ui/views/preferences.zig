@@ -156,6 +156,7 @@ const WidgetId = enum(u16) {
     rec_click_fx = 411,
     rec_toolbar = 412,
     rec_include_toolbar = 413,
+    rec_hdr = 414,
     // Color Picker
     pick_hex = 500,
     pick_rgb = 501,
@@ -276,6 +277,7 @@ pub const PrefsUi = struct {
     update_progress: Download = .{},
     include_permissions_page: bool = (builtin.os.tag == .macos),
     click_effects_available: bool = true,
+    rec_hdr_available: bool = builtin.os.tag == .windows,
     last_width: i32 = 740,
     last_height: i32 = 520,
     last_scale: f32 = 1.0,
@@ -386,7 +388,6 @@ pub const PrefsUi = struct {
         const output_opts = [_][]const u8{ "SDR", "HDR (PNG)" };
         const image_opts = [_][]const u8{ "PNG", "JPG" };
         const name_opts = [_][]const u8{ "sniplite_yyyy-MM-dd_HH-mm-ss", "sniplite_yyyyMMdd_HHmmss", "Screenshot_yyyy-MM-dd_HH-mm-ss", "Screenshot_yyyyMMdd_HHmmss", "yyyy-MM-dd_HH-mm-ss", "yyyyMMdd_HHmmss", "yyyyMMddHHmmss" };
-        const fmt_opts = [_][]const u8{ "MP4 (H.264)", "GIF", "WMV (WMV9)" };
         const fps_opts: [config.RECORD_FPS.len][]const u8 = comptime blk: {
             var opts: [config.RECORD_FPS.len][]const u8 = undefined;
             for (config.RECORD_FPS, 0..) |rate, i| opts[i] = std.fmt.comptimePrint("{d} FPS", .{rate});
@@ -473,7 +474,16 @@ pub const PrefsUi = struct {
 
                 if (!cfg.rec_follow_save_dir) self.add_path(x0, &y, pane_w, row_h, gap, scale, .choose_rec_dir, cfg.output_dir(true), locale);
                 y += dip(scale, 8);
+                const hdr = self.rec_hdr_available and cfg.rec_hdr;
+                const fmt_opts: []const []const u8 = if (hdr) &.{ "MP4 (HEVC)", "GIF", "WMV (WMV9)" } else &.{ "MP4 (H.264)", "GIF", "WMV (WMV9)" };
                 self.add_combo(x0, &y, split, field_w, row_h, gap, .rec_format, locale.tr(.recording_format), fmt_opts[0..config.RecFormat.count], @intCast(@backingInt(cfg.rec_format)));
+                self.add_combo(x0, &y, split, field_w, row_h, gap, .rec_hdr, locale.tr(.hdr_video_format), &.{ "SDR", "HDR" }, @intFromBool(hdr and cfg.rec_format == .mp4));
+                self.widgets[self.widget_count - 1].enabled = self.rec_hdr_available and cfg.rec_format == .mp4;
+                if (!self.rec_hdr_available) {
+                    self.add_text(x0, &y, pane_w, scale, locale.tr(.hdr_record_unsupported));
+                } else if (cfg.rec_format != .mp4) {
+                    self.add_text(x0, &y, pane_w, scale, locale.tr(.hdr_record_mp4));
+                }
                 self.add_combo(x0, &y, split, field_w, row_h, gap, .rec_fps, locale.tr(.frame_rate), fps_opts[0..cfg.rec_format.rates().len], cfg.frame_rate_index());
                 if (cfg.rec_format != .gif) {
                     self.add_combo(x0, &y, split, field_w, row_h, gap, .rec_quality, locale.tr(.quality), self.options(locale, &.{ .ui_auto_other, .compact, .high, .custom_bitrate }), @intCast(@backingInt(cfg.rec_quality)));
@@ -498,7 +508,14 @@ pub const PrefsUi = struct {
                 }
                 self.add_choice(.checkbox, x0, &y, pane_w, row_h, gap, .rec_border, locale.tr(.show_recording_area_border), cfg.rec_border);
                 self.add_choice(.checkbox, x0, &y, pane_w, row_h, gap, .rec_cursor, locale.tr(.capture_mouse_cursor), cfg.rec_cursor);
-                if (cfg.rec_cursor and self.click_effects_available) self.add_choice(.checkbox, x0, &y, pane_w, row_h, gap, .rec_click_fx, locale.tr(.highlight_mouse_clicks), cfg.rec_click_fx);
+                if (cfg.rec_cursor and self.click_effects_available) {
+                    if (cfg.rec_format.click_effects(hdr)) {
+                        self.add_choice(.checkbox, x0, &y, pane_w, row_h, gap, .rec_click_fx, locale.tr(.highlight_mouse_clicks), cfg.rec_click_fx);
+                    } else {
+                        self.add_check_help(platform, x0, &y, pane_w, row_h, gap, scale, .rec_click_fx, locale.tr(.highlight_mouse_clicks), false, locale.tr(.hdr_click_hint));
+                        self.widgets[self.widget_count - 2].enabled = false;
+                    }
+                }
                 self.add_choice(.checkbox, x0, &y, pane_w, row_h, gap, .rec_toolbar, locale.tr(.show_recording_toolbar), cfg.rec_toolbar);
                 self.add_check_help(platform, x0, &y, pane_w, row_h, gap, scale, .rec_include_toolbar, locale.tr(.include_recording_toolbar), cfg.rec_include_toolbar, locale.tr(.include_recording_toolbar_hint));
                 self.widgets[self.widget_count - 2].enabled = cfg.rec_toolbar;
@@ -1241,7 +1258,6 @@ pub const PrefsUi = struct {
     }
 
     fn apply_combo_choice(self: *PrefsUi, cfg: *config.Config, id: WidgetId, idx: usize) void {
-        _ = self;
         switch (id) {
             .lang_combo => cfg.language = i18n.language(idx),
             .theme_combo => cfg.theme = @fromBackingInt(@intCast(@as(i32, @intCast(@min(idx, 2))))),
@@ -1252,6 +1268,9 @@ pub const PrefsUi = struct {
             .exit_ask => cfg.exit_ask = @fromBackingInt(@intCast(@as(i32, @intCast(@min(idx, 3))))),
             .detect_mode => cfg.detect_mode = @fromBackingInt(@intCast(@as(i32, @intCast(@min(idx, 2))))),
             .rec_format => cfg.rec_format = config.RecFormat.from_index(idx) orelse return,
+            .rec_hdr => if (self.rec_hdr_available and cfg.rec_format == .mp4) {
+                cfg.rec_hdr = idx == 1;
+            },
             .ocr_model => cfg.ocr_accurate = idx != 0,
             .ocr_engine => cfg.ocr_engine = @intCast(@min(idx, 6)),
             .ocr_language => cfg.ocr_language = @intCast(@min(idx, 8)),
@@ -1466,13 +1485,14 @@ pub const PrefsUi = struct {
                     draw_text_aligned(target, platform, &font_body, w.label, face, if (w.enabled) pal.ink else pal.disabled_ink, true);
                 },
                 .combo => {
+                    const ink = if (w.enabled) pal.ink else pal.muted;
                     // Left label
                     draw_text_aligned(target, platform, &font_body, w.label, .{
                         .left = x0,
                         .top = w.rect.top,
                         .right = w.rect.left - dip(scale, 8),
                         .bottom = w.rect.bottom,
-                    }, pal.ink, false);
+                    }, ink, false);
                     // Right flat rounded dropdown face matching combo_face() in preferences_style.inc
                     const bg = pal.field_bg(w.enabled and (is_hover or self.open_combo_id == w.id));
                     _ = field.paint(target, w.rect, bg);
@@ -1484,13 +1504,13 @@ pub const PrefsUi = struct {
                         .top = w.rect.top,
                         .right = w.rect.right - dip(scale, 24),
                         .bottom = w.rect.bottom,
-                    }, if (w.enabled) pal.ink else pal.muted, false);
+                    }, ink, false);
                     // Crisp chevron arrow
                     const cx: f32 = @floatFromInt(w.rect.right - dip(scale, 14));
                     const cy: f32 = @floatFromInt(@divTrunc(w.rect.top + w.rect.bottom, 2));
                     const d = @max(3.5 * scale, 3.0);
                     const chev = [_]f32{ cx - d, cy - d * 0.5, cx, cy + d * 0.5, cx + d, cy - d * 0.5 };
-                    draw.draw_polyline(target, &chev, @max(1.2 * scale, 1.1), pal.ink, 255, false);
+                    draw.draw_polyline(target, &chev, @max(1.2 * scale, 1.1), ink, 255, false);
                 },
                 .hotkey => {
                     draw_text_aligned(target, platform, &font_body, w.label, .{

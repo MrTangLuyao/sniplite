@@ -205,6 +205,15 @@ static bool find_hdr_output(HMONITOR monitor, ID3D11Device **device) {
     return found;
 }
 
+/* Active HDR on this screen, including systems where advanced colour
+ * alone cannot distinguish HDR from a wide-gamut SDR desktop. */
+bool win_monitor_hdr(HMONITOR monitor) {
+    MONITORINFOEXW mi = {.cbSize = sizeof mi};
+    if (!GetMonitorInfoW(monitor, (MONITORINFO *)&mi)) return false;
+    int mode = shot_output_mode(NULL, mi.szDevice);
+    return mode == SHOT_COLOR_HDR || (mode == SHOT_COLOR_GDI && find_hdr_output(monitor, NULL));
+}
+
 /* Discover the HDR rectangles once per topology change. All clips share
  * one texture, including when the desktop spans more than one adapter. */
 typedef struct {
@@ -836,13 +845,7 @@ static HRESULT capture_fast(enum_monitor_ctx_t *batch, win_display_slot_t *slot,
         break;
     }
     if (hr == S_OK || hr == E_ABORT) return hr;
-    if (preserve && !known) {
-        MONITORINFOEXW mi = {.cbSize = sizeof mi};
-        if (GetMonitorInfoW(slot->monitor, (MONITORINFO *)&mi)) {
-            int mode = shot_output_mode(NULL, mi.szDevice);
-            *hdr = mode == SHOT_COLOR_HDR || (mode == SHOT_COLOR_GDI && find_hdr_output(slot->monitor, NULL));
-        }
-    }
+    if (preserve && !known) *hdr = win_monitor_hdr(slot->monitor);
     if (*hdr) {
         HdrWgc *wgc = shot_wgc_open(slot->monitor, *hdr);
         if (wgc) {

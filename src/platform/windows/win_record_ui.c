@@ -577,6 +577,14 @@ static bool record_temp(void) {
     return len < MAX_PATH && create_record_temp(folder, (int)len, GENERIC_WRITE);
 }
 
+static void record_hdr_support(RECT area) {
+    HMONITOR screen = MonitorFromRect(&area, MONITOR_DEFAULTTONULL);
+    MONITORINFO info = {.cbSize = sizeof info};
+    bool single = screen && GetMonitorInfoW(screen, &info) && area.left >= info.rcMonitor.left &&
+                  area.right <= info.rcMonitor.right && area.top >= info.rcMonitor.top && area.bottom <= info.rcMonitor.bottom;
+    snip_core_record_set_hdr_support(&g_rec.bar, single && win_monitor_hdr(screen));
+}
+
 static bool record_prepare(bool countdown) {
     RecParams *p = &g_rec.params;
     const snip_record_bar_t *b = &g_rec.bar;
@@ -585,6 +593,7 @@ static bool record_prepare(bool countdown) {
     p->options = (RecOptions){b->fps, snip_core_record_bitrate(b)};
     p->audio = b->audio;
     p->click_fx = b->clicks;
+    p->hdr = p->format == REC_FORMAT_MP4 && b->hdr;
     p->cursor = &g_rec.cursor;
     p->mute = &g_rec.mute;
     g_rec.cursor = b->cursor;
@@ -760,6 +769,7 @@ void win_record_shutdown(void) {
 static void rec_action(int id) {
     snip_record_bar_t *b = &g_rec.bar;
     if (g_rec.dialog) return;
+    if (id == SNIP_REC_START && ready()) record_hdr_support(g_rec.region);
     int effect = snip_core_record_action(b, id, GetTickCount64());
     switch (effect) {
         case SNIP_FX_IGNORE: return;
@@ -852,6 +862,17 @@ static LRESULT CALLBACK rec_bar_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             SetCursor(LoadCursorW(NULL, id ? IDC_ARROW : IDC_SIZEALL));
             return TRUE;
         }
+        case WM_DISPLAYCHANGE:
+        case WM_SETTINGCHANGE:
+            if (ready() && g_rec.bar_hwnd && !IsRectEmpty(&g_rec.region)) {
+                bool available = b->hdr_available;
+                record_hdr_support(g_rec.region);
+                if (available != b->hdr_available) {
+                    rec_layout();
+                    rec_tip();
+                }
+            }
+            return 0;
         case REC_WM_DONE:
             if (!g_rec.dialog && g_rec.worker && InterlockedCompareExchange(&g_rec.complete, 0, 0))
                 record_save(false);
@@ -868,7 +889,8 @@ static LRESULT CALLBACK rec_bar_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             if (msg == REC_WM_STARTED) {
                 if (!snip_core_record_started(b, (ULONGLONG)lp)) return 0;
                 if (g_rec.guide_hwnd) rec_frame();
-                snip_core_record_audio(b, (int)wp, 0);
+                b->hdr = HIWORD(wp) != 0;
+                snip_core_record_audio(b, LOWORD(wp), 0);
             } else if (!snip_core_record_audio(b, (int)lp, (int)wp)) return 0;
             rec_pointer(hwnd, SNIP_POINTER_MOVE, 0);
             rec_layout();
@@ -944,6 +966,7 @@ static void present_record(win_context_t *win, RECT area, float scale, bool as_g
         if (!as_gif && g_rec.bar.format == REC_FORMAT_GIF) g_rec.bar.fps = g_rec.bar.other_fps;
         g_rec.bar.format = as_gif ? REC_FORMAT_GIF : REC_FORMAT_MP4;
     }
+    record_hdr_support(area);
 
     static bool registered;
     if (!registered) {

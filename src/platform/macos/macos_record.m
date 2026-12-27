@@ -9,6 +9,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
+#import <VideoToolbox/VTCompressionProperties.h>
 #import <Carbon/Carbon.h>
 
 /* The ready bar takes local keys only. A live recording must leave keyboard
@@ -47,10 +48,11 @@ typedef struct {
     NSString *_folder, *_stem, *_exactPath;
     BOOL _automated;
     NSURL *_file;
-    BOOL _streamPending, _discard, _quitting, _noticesPaused;
+    BOOL _streamPending, _retrySDR, _discard, _quitting, _noticesPaused;
 
     /* Writer state and media timing are owned by the serial sample queue. */
     dispatch_queue_t _queue;
+    SCStream *_inputStream;
     AVCaptureSession *_mic;
     AudioMix *_mix;
     CMAudioFormatDescriptionRef _mixFormat;
@@ -92,10 +94,35 @@ static CMTime host_time(void) {
     return CMClockGetTime(CMClockGetHostTimeClock());
 }
 
-/* H.264 consumes 4:2:0 directly. GIF needs packed pixels and ScreenCaptureKit
- * draws click rings only in BGRA, even when the cursor is toggled mid-take. */
-static OSType recording_format(bool gif, bool clicks) {
-    return gif || clicks ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+/* Use the same range and matrix for the live stream and a still frame
+ * requested after moving the recording area or resuming a paused stream. */
+static SCStreamConfiguration *recording_config(BOOL hdr, BOOL packed) {
+    if (@available(macOS 26.0, *)) {
+        if (hdr) return [SCStreamConfiguration streamConfigurationWithPreset:SCStreamConfigurationPresetCaptureHDRRecordingPreservedSDRHDR10];
+    }
+    SCStreamConfiguration *cfg = [SCStreamConfiguration new];
+    if (hdr) {
+        if (@available(macOS 15.0, *)) {
+            cfg.captureDynamicRange = SCCaptureDynamicRangeHDRCanonicalDisplay;
+            cfg.pixelFormat = kCVPixelFormatType_444YpCbCr10BiPlanarFullRange;
+            cfg.colorSpaceName = kCGColorSpaceITUR_2100_PQ;
+            cfg.colorMatrix = kCVImageBufferYCbCrMatrix_ITU_R_2020;
+        }
+    } else if (packed) {
+        // Both GIF and ScreenCaptureKit's click rings require BGRA.
+        cfg.pixelFormat = kCVPixelFormatType_32BGRA;
+    } else {
+        cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+        cfg.colorMatrix = kCGDisplayStreamYCbCrMatrix_ITU_R_709_2;
+    }
+    return cfg;
+}
+
+static BOOL hdr_frame_matches(CVPixelBufferRef frame) {
+    NSDictionary *tags = CFBridgingRelease(CVBufferCopyAttachments(frame, kCVAttachmentMode_ShouldPropagate));
+    return [tags[(id)kCVImageBufferColorPrimariesKey] isEqual:(id)kCVImageBufferColorPrimaries_ITU_R_2020] &&
+           [tags[(id)kCVImageBufferTransferFunctionKey] isEqual:(id)kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ] &&
+           [tags[(id)kCVImageBufferYCbCrMatrixKey] isEqual:(id)kCVImageBufferYCbCrMatrix_ITU_R_2020];
 }
 
 /* Four thin guides leave the interior untouched. A separate nonactivating
@@ -344,7 +371,7 @@ static NSPanel *auxiliary_panel(NSInteger level) {
     _updating = YES;
     _config.sourceRect = [self sourceRect:r];
     _config.showsCursor = _bar.cursor;
-    if (@available(macOS 15.0, *)) _config.showMouseClicks = _bar.clicks && _bar.cursor;
+    if (@available(macOS 15.0, *)) _config.showMouseClicks = !_bar.hdr && _bar.clicks && _bar.cursor;
     if (move) dispatch_async(_queue, ^{ self->_after = kCMTimePositiveInfinity; });
     [_stream updateConfiguration:_config completionHandler:^(NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -513,6 +540,8 @@ static NSPanel *auxiliary_panel(NSInteger level) {
     _stem = macos_capture_stem();
     _notifyOnSave = snip_core_notices_enabled();
     snip_core_record_init(&_bar, gif);
+    // Current EDR headroom can be 1 until the first HDR window appears.
+    snip_core_record_set_hdr_support(&_bar, screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1);
     _bar.width = region.right - region.left;
     _bar.height = region.bottom - region.top;
     _selection = NSMakeRect(NSMinX(screen.frame) + region.left / _scale,
@@ -590,6 +619,7 @@ static NSPanel *auxiliary_panel(NSInteger level) {
 
 - (void)closeInput {
     _closed = YES;
+    _inputStream = nil;
     [_mic stopRunning];
     _mic = nil;
 }
@@ -707,13 +737,27 @@ static NSPanel *auxiliary_panel(NSInteger level) {
     _writer = [AVAssetWriter assetWriterWithURL:_file fileType:AVFileTypeMPEG4 error:nil];
     if (!_writer) return NO;
     uint32_t bitrate = snip_core_record_bitrate(&_bar);
-    NSDictionary *settings = @{
-        AVVideoCodecKey: AVVideoCodecTypeH264, AVVideoWidthKey: @(_bar.width), AVVideoHeightKey: @(_bar.height),
-        AVVideoCompressionPropertiesKey: @{
-            AVVideoAverageBitRateKey: @((int)bitrate), AVVideoExpectedSourceFrameRateKey: @(_bar.fps),
-            AVVideoMaxKeyFrameIntervalKey: @(_bar.fps * 2)
-        }
-    };
+    NSMutableDictionary *compression = [@{
+        AVVideoAverageBitRateKey: @((int)bitrate), AVVideoExpectedSourceFrameRateKey: @(_bar.fps),
+        AVVideoMaxKeyFrameIntervalKey: @(_bar.fps * 2)
+    } mutableCopy];
+    NSMutableDictionary *settings = [@{
+        AVVideoCodecKey: _bar.hdr ? AVVideoCodecTypeHEVC : AVVideoCodecTypeH264,
+        AVVideoWidthKey: @(_bar.width), AVVideoHeightKey: @(_bar.height),
+        AVVideoCompressionPropertiesKey: compression
+    } mutableCopy];
+    if (_bar.hdr) {
+        compression[AVVideoProfileLevelKey] = (id)kVTProfileLevel_HEVC_Main10_AutoLevel;
+        // Preserve desktop white and highlights when the player tone maps HDR.
+        if (@available(macOS 26.0, *))
+            compression[(id)kVTCompressionPropertyKey_HDRMetadataInsertionMode] = (id)kVTHDRMetadataInsertionMode_RequestSDRRangePreservation;
+        settings[AVVideoColorPropertiesKey] = @{
+            AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020,
+            AVVideoTransferFunctionKey: AVVideoTransferFunction_SMPTE_ST_2084_PQ,
+            AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020
+        };
+        if (![_writer canApplyOutputSettings:settings forMediaType:AVMediaTypeVideo]) return NO;
+    }
     _video = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:settings];
     _video.expectsMediaDataInRealTime = YES;
     if (![_writer canAddInput:_video]) return NO;
@@ -880,7 +924,7 @@ static NSPanel *auxiliary_panel(NSInteger level) {
 }
 
 - (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample ofType:(SCStreamOutputType)type {
-    (void)stream;
+    if (stream != _inputStream) return;
     if (type == SCStreamOutputTypeAudio) return [self writeAudio:sample mic:NO];
     if (_closed || _paused || _failed || !CMSampleBufferDataIsReady(sample)) return;
     CMTime pts = CMSampleBufferGetPresentationTimeStamp(sample);
@@ -898,7 +942,15 @@ static NSPanel *auxiliary_panel(NSInteger level) {
     if (!frame || CVPixelBufferGetWidth(frame) != (size_t)_bar.width ||
         CVPixelBufferGetHeight(frame) != (size_t)_bar.height) return;
     OSType format = CVPixelBufferGetPixelFormatType(frame);
-    if (format != kCVPixelFormatType_32BGRA && (_gif || format != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)) return;
+    if (_bar.hdr) {
+        if ((format != kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange && format != kCVPixelFormatType_444YpCbCr10BiPlanarFullRange) ||
+            ((!CMTIME_IS_VALID(_origin) || CMTIME_IS_VALID(_after)) && !hdr_frame_matches(frame))) {
+            _failed = !CMTIME_IS_VALID(_last);
+            _after = kCMTimePositiveInfinity;
+            dispatch_async(dispatch_get_main_queue(), ^{ [self captureFailed]; });
+            return;
+        }
+    } else if (format != kCVPixelFormatType_32BGRA && (_gif || format != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)) return;
     if (!CMTIME_IS_VALID(_origin)) {
         _origin = pts;
         _cut = kCMTimeZero;
@@ -924,12 +976,13 @@ static NSPanel *auxiliary_panel(NSInteger level) {
         _pending = !_video.readyForMoreMediaData;
         if (_tail) CVPixelBufferRelease(_tail);
         _tail = _pending || _audio ? CVPixelBufferRetain(frame) : NULL;
-        if (!_pending && ![_adaptor appendPixelBuffer:frame withPresentationTime:time]) _failed = YES;
+        if (_pending ? _writer.status == AVAssetWriterStatusFailed :
+            ![_adaptor appendPixelBuffer:frame withPresentationTime:time]) _failed = YES;
     }
     _last = time;
     if (first && !_failed) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (self != g_recording || self->_bar.phase != SNIP_REC_PREPARING) return;
+            if (self != g_recording || !self->_stream || self->_bar.phase != SNIP_REC_PREPARING) return;
             self->_firstFrameMs = (uint64_t)(CACurrentMediaTime() * 1000);
             if (!self->_streamPending) [self showRecording];
         });
@@ -946,7 +999,7 @@ static NSPanel *auxiliary_panel(NSInteger level) {
             }
         });
     }
-    if (_failed) dispatch_async(dispatch_get_main_queue(), ^{ [self finish:NO]; });
+    if (_failed) dispatch_async(dispatch_get_main_queue(), ^{ [self captureFailed]; });
 }
 
 /* An idle desktop may deliver the only changed frame before the new crop is
@@ -961,11 +1014,10 @@ static NSPanel *auxiliary_panel(NSInteger level) {
     dispatch_async(_queue, ^{ self->_after = from; });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 8), _queue, ^{
         if (self->_closed || self->_paused || self->_failed || CMTimeCompare(self->_after, from)) return;
-        SCStreamConfiguration *cfg = [[SCStreamConfiguration alloc] init];
+        SCStreamConfiguration *cfg = recording_config(self->_bar.hdr, format == kCVPixelFormatType_32BGRA);
         cfg.sourceRect = rect;
         cfg.width = self->_bar.width;
         cfg.height = self->_bar.height;
-        cfg.pixelFormat = format;
         cfg.showsCursor = cursor;
         [SCScreenshotManager captureSampleBufferWithFilter:self->_filter configuration:cfg
             completionHandler:^(CMSampleBufferRef sample, NSError *error) {
@@ -985,10 +1037,9 @@ static NSPanel *auxiliary_panel(NSInteger level) {
 }
 
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
-    (void)stream;
     (void)error;
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (self->_bar.phase != SNIP_REC_FINALIZING && self == g_recording) [self finish:NO];
+        if (stream == self->_stream) [self captureFailed];
     });
 }
 
@@ -1061,29 +1112,12 @@ static NSPanel *auxiliary_panel(NSInteger level) {
         if (own) [exclude addObject:window];
     }
     if (!panExcluded) _pan.backgroundColor = NSColor.clearColor;
-    SCContentFilter *filter = _filter = [[SCContentFilter alloc] initWithDisplay:target excludingWindows:exclude];
+    _filter = [[SCContentFilter alloc] initWithDisplay:target excludingWindows:exclude];
     _gif = _bar.format == REC_FORMAT_GIF;
     double ratio = fmin(1.0, 4096.0 / MAX(_bar.width, _bar.height));
     int mask = _gif ? ~0 : ~1;
     _bar.width = MAX(2, (int)(_bar.width * ratio) & mask);
     _bar.height = MAX(2, (int)(_bar.height * ratio) & mask);
-    _config = [[SCStreamConfiguration alloc] init];
-    _config.sourceRect = [self sourceRect:_region];
-    _config.width = _bar.width;
-    _config.height = _bar.height;
-    _config.minimumFrameInterval = CMTimeMake(1, _bar.fps);
-    _config.queueDepth = 4;
-    _config.pixelFormat = recording_format(_gif, _bar.clicks);
-    if (_config.pixelFormat != kCVPixelFormatType_32BGRA)
-        _config.colorMatrix = kCGDisplayStreamYCbCrMatrix_ITU_R_709_2;
-    _config.showsCursor = _bar.cursor;
-    if (@available(macOS 15.0, *)) _config.showMouseClicks = _bar.clicks && _bar.cursor;
-    if (_bar.audio & 1) {
-        _config.capturesAudio = YES;
-        _config.sampleRate = AudioRate;
-        _config.channelCount = 2;
-        _config.excludesCurrentProcessAudio = YES;
-    }
     /* A single-file development build has no purpose string. Accessing the
      * microphone without it would cause macOS to terminate the process. */
     if ((_bar.audio & 2) && [NSBundle.mainBundle objectForInfoDictionaryKey:@"NSMicrophoneUsageDescription"]) {
@@ -1091,29 +1125,51 @@ static NSPanel *auxiliary_panel(NSInteger level) {
             dispatch_async(self->_queue, ^{
                 if (self->_closed) return;
                 BOOL active = granted && [self openMicrophone];
-                dispatch_async(dispatch_get_main_queue(), ^{ [self beginCapture:filter microphone:active]; });
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (!active) [self missingAudio:2];
+                    [self beginCapture];
+                });
             });
         }];
-    } else [self beginCapture:filter microphone:NO];
+    } else {
+        [self missingAudio:2];
+        [self beginCapture];
+    }
 }
 
-- (void)beginCapture:(SCContentFilter *)filter microphone:(BOOL)active {
+- (void)beginCapture {
     if (self != g_recording || _bar.phase == SNIP_REC_FINALIZING) return;
-    if (!active) [self missingAudio:2];
-    _stream = [[SCStream alloc] initWithFilter:filter configuration:_config delegate:self];
+    _config = recording_config(_bar.hdr, _gif || _bar.clicks);
+    _config.sourceRect = [self sourceRect:_region];
+    _config.width = _bar.width;
+    _config.height = _bar.height;
+    _config.minimumFrameInterval = CMTimeMake(1, _bar.fps);
+    _config.queueDepth = 4;
+    _config.showsCursor = _bar.cursor;
+    if (@available(macOS 15.0, *)) _config.showMouseClicks = !_bar.hdr && _bar.clicks && _bar.cursor;
+    if (_bar.audio & 1) {
+        _config.capturesAudio = YES;
+        _config.sampleRate = AudioRate;
+        _config.channelCount = 2;
+        _config.excludesCurrentProcessAudio = YES;
+    }
+    _stream = [[SCStream alloc] initWithFilter:_filter configuration:_config delegate:self];
     if ((_bar.audio & 1) && ![_stream addStreamOutput:self type:SCStreamOutputTypeAudio sampleHandlerQueue:_queue error:nil]) {
         [self missingAudio:1];
         _config.capturesAudio = NO;
-        _stream = [[SCStream alloc] initWithFilter:filter configuration:_config delegate:self];
+        _stream = [[SCStream alloc] initWithFilter:_filter configuration:_config delegate:self];
     }
     if (![_stream addStreamOutput:self type:SCStreamOutputTypeScreen sampleHandlerQueue:_queue error:nil] ||
         ![self prepareWriter]) {
+        if (_bar.hdr) return [self restartSDR];
         snip_core_record_finish(&_bar);
         dispatch_async(_queue, ^{ [self closeInput]; });
         [self saveRecording:NO];
         return;
     }
     _streamPending = YES;
+    SCStream *input = _stream;
+    dispatch_async(_queue, ^{ self->_inputStream = input; });
     [_stream startCaptureWithCompletionHandler:^(NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{ [self captureStarted:error]; });
     }];
@@ -1123,8 +1179,59 @@ static NSPanel *auxiliary_panel(NSInteger level) {
     if (self != g_recording) return;
     _streamPending = NO;
     if (_bar.phase == SNIP_REC_FINALIZING) return [self stopStream];
-    if (error) return [self finish:NO];
-    if (_firstFrameMs) [self showRecording];
+    if (error && _bar.hdr) return [self restartSDR];
+    if (error || _retrySDR) return [self captureFailed];
+    if (_firstFrameMs) return [self showRecording];
+    if (_bar.hdr) {
+        // A driver may accept the configuration but deliver no usable frames.
+        __weak SnipRecordView *owner = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            SnipRecordView *view = owner;
+            if (view && view->_bar.hdr && view->_bar.phase == SNIP_REC_PREPARING) [view captureFailed];
+        });
+    }
+}
+
+// Retry only before recording is live. Never replace a partial movie.
+- (void)captureFailed {
+    if (self != g_recording || !_stream || _bar.phase == SNIP_REC_FINALIZING) return;
+    if (!_bar.hdr || _bar.phase != SNIP_REC_PREPARING) return [self finish:NO];
+    _retrySDR = YES;
+    if (_streamPending) return;
+    _streamPending = YES;
+    [_stream stopCaptureWithCompletionHandler:^(NSError *error) {
+        (void)error;
+        dispatch_async(dispatch_get_main_queue(), ^{ [self restartSDR]; });
+    }];
+}
+
+- (void)restartSDR {
+    _stream = nil;
+    _streamPending = _retrySDR = NO;
+    _firstFrameMs = 0;
+    dispatch_async(_queue, ^{
+        self->_inputStream = nil;
+        if (self->_writer.status == AVAssetWriterStatusWriting) [self->_writer cancelWriting];
+        self->_writer = nil;
+        self->_adaptor = nil;
+        self->_video = self->_audio = nil;
+        if (self->_file) [NSFileManager.defaultManager removeItemAtURL:self->_file error:nil];
+        if (self->_tail) CVPixelBufferRelease(self->_tail);
+        self->_tail = NULL;
+        free(self->_mix);
+        self->_mix = NULL;
+        if (self->_mixFormat) CFRelease(self->_mixFormat);
+        self->_mixFormat = NULL;
+        self->_pending = self->_failed = NO;
+        self->_origin = self->_after = kCMTimeInvalid;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self != g_recording) return;
+            if (self->_bar.phase == SNIP_REC_FINALIZING) return [self cleanup];
+            self->_bar.hdr = false;
+            self.needsDisplay = YES;
+            [self beginCapture];
+        });
+    });
 }
 
 // Stream startup and the first usable sample can arrive in either order.
@@ -1264,7 +1371,12 @@ static NSPanel *auxiliary_panel(NSInteger level) {
 }
 
 - (void)displayChanged {
-    if (macos_media_screen_changed(_screen, _screenFrame, _scale)) [self finish:NO];
+    if (macos_media_screen_changed(_screen, _screenFrame, _scale)) return [self finish:NO];
+    if (_bar.phase == SNIP_REC_IDLE) {
+        snip_core_record_set_hdr_support(&_bar, _screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1);
+        [self updatePopup];
+        self.needsDisplay = YES;
+    }
 }
 
 - (BOOL)requestQuit {
@@ -1307,6 +1419,7 @@ static NSPanel *auxiliary_panel(NSInteger level) {
     _bar.countdown = 0;
     if (!gif && _bar.format == REC_FORMAT_GIF) _bar.fps = _bar.other_fps;
     _bar.format = gif ? REC_FORMAT_GIF : REC_FORMAT_MP4;
+    snip_core_record_set_hdr_support(&_bar, _bar.hdr_available);
     if (path.length) {
         _exactPath = path;
         _folder = path.stringByDeletingLastPathComponent;

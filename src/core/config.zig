@@ -144,6 +144,7 @@ pub const Config = struct {
     // Record
     rec_follow_save_dir: bool = true,
     rec_format: RecFormat = .mp4,
+    rec_hdr: bool = false,
     rec_fps_index: usize = 4,
     rec_quality: RecQuality = .auto,
     rec_kbps: i32 = 8000,
@@ -295,6 +296,7 @@ pub const Config = struct {
                 self.rec_follow_save_dir = def.rec_follow_save_dir;
                 _ = self.set_dir(true, "");
                 self.rec_format = def.rec_format;
+                self.rec_hdr = def.rec_hdr;
                 self.rec_fps_index = def.rec_fps_index;
                 self.rec_quality = def.rec_quality;
                 self.rec_kbps = def.rec_kbps;

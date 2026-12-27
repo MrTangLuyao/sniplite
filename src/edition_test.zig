@@ -64,6 +64,7 @@ test "unavailable components have no settings, editor bindings or global hotkeys
     var bytes: [8192]u8 = undefined;
     const output = try ini.format(&cfg, &bytes);
     try expect((std.mem.indexOf(u8, output, "record_hotkey=") != null) == features.record);
+    try expect((std.mem.indexOf(u8, output, "rec_hdr=") != null) == features.record);
     try expect((std.mem.indexOf(u8, output, "ocr_enabled=") != null) == features.ocr);
     try expect((std.mem.indexOf(u8, output, "auto_update=") != null) == features.update);
     try expect(config.page_available(3) == features.record);

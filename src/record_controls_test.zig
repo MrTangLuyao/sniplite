@@ -2,10 +2,131 @@ const std = @import("std");
 const config = @import("core/config.zig");
 const ini = @import("core/ini.zig");
 const Prefs = @import("ui/views/preferences.zig").PrefsUi;
+const session = @import("record/session.zig");
+const toolbar = @import("ui/views/record_bar.zig");
+const Stream = @import("core/events.zig").Stream;
 const expect = std.testing.expect;
 const equal = std.testing.expectEqualStrings;
 const record = @backingInt(config.HotkeySlot.record);
 const pick = @backingInt(config.HotkeySlot.color_pick);
+
+test "HDR toolbar uses the painted hit region and changes only this recording" {
+    const id = @backingInt(session.Control.hdr);
+    var cfg = config.Config{ .rec_click_fx = true };
+    var stream = Stream{};
+    for ([_]f32{ 1, 1.25, 1.5, 2 }) |scale| {
+        var bar: session.Bar = undefined;
+        session.init(&bar, &cfg, false, true);
+        const width = toolbar.layout(&bar, scale, -1, -1, null, &.{}, &cfg, true, null);
+        const y = @divTrunc(toolbar.total_height(&bar, scale), 2);
+        const hit = for (0..@intCast(width)) |x| {
+            const hit = toolbar.layout(&bar, scale, @intCast(x), y, null, &.{}, &cfg, true, null);
+            if (hit == id) break hit;
+        } else return error.MissingHdrButton;
+        _ = session.pointer(&bar, .down, hit, true);
+        try expect(session.pointer(&bar, .up, hit, true).action == 0);
+        try expect(session.dispatch(&bar, hit, 0, true, &stream) == .ignore and !bar.hdr);
+        session.set_hdr_support(&bar, true);
+        _ = session.pointer(&bar, .down, hit, true);
+        const click = session.pointer(&bar, .up, hit, true);
+        try expect(click.action == id and session.dispatch(&bar, click.action, 0, true, &stream) == .redraw);
+        try expect(bar.hover == 0 and bar.pressed == 0);
+        try expect(bar.hdr and session.disabled(&bar, .click) == (@import("builtin").os.tag == .macos));
+        try expect(toolbar.layout(&bar, scale, -1, -1, null, &.{}, &cfg, true, null) == width);
+        try expect(!session.remember(&cfg, &bar, true) and !cfg.rec_hdr and cfg.rec_click_fx);
+        _ = session.pointer(&bar, .down, hit, true);
+        session.set_hdr_support(&bar, false);
+        try expect(bar.hover == 0 and bar.pressed == 0);
+        try expect(!bar.hdr and !session.disabled(&bar, .click));
+        session.set_hdr_support(&bar, true);
+        try expect(bar.hdr);
+    }
+}
+
+test "HDR toolbar respects format changes and locks at countdown" {
+    var cfg = config.Config{ .rec_hdr = true, .rec_countdown = 3 };
+    var bar: session.Bar = undefined;
+    var stream = Stream{};
+    const hdr = @backingInt(session.Control.hdr);
+    session.init(&bar, &cfg, false, true);
+    session.set_hdr_support(&bar, true);
+    try expect(bar.hdr);
+    for (0..config.RecFormat.count) |_| {
+        try expect(session.dispatch(&bar, @backingInt(session.Control.format), 0, true, &stream) == .layout);
+        try expect(bar.hdr == (bar.format == .mp4));
+        if (bar.format == .mp4) continue;
+        try expect(!session.visible(&bar, .hdr, true));
+        try expect(session.dispatch(&bar, hdr, 0, true, &stream) == .ignore);
+    }
+    try expect(session.dispatch(&bar, hdr, 0, true, &stream) == .redraw and !bar.hdr);
+    try expect(session.dispatch(&bar, @backingInt(session.Control.start), 0, true, &stream) == .countdown);
+    for ([_]session.Phase{ .countdown, .preparing, .recording, .paused, .recovering, .finalizing }) |phase| {
+        bar.phase = phase;
+        bar.live = phase != .countdown and phase != .preparing;
+        try expect(session.dispatch(&bar, hdr, 0, true, &stream) == .ignore and !bar.hdr);
+    }
+    _ = session.remember(&cfg, &bar, true);
+    try expect(cfg.rec_hdr);
+}
+
+test "video HDR is opt-in, saved separately from screenshot HDR and reset by the recording page" {
+    var cfg = config.Config{ .hdr_output = true };
+    var ui = Prefs{ .active_page = 3, .rec_hdr_available = true };
+    ui.layout(&cfg, &.{}, 900, 1200, 1);
+    for (ui.widgets[0..ui.widget_count]) |widget| {
+        if (widget.id != .rec_hdr) continue;
+        try expect(widget.enabled and !cfg.rec_hdr);
+        try equal("SDR", widget.value_text);
+        var changed = false;
+        const x = widget.rect.left + 10;
+        _ = ui.on_mouse(&cfg, .down, x, widget.rect.top + 10, 0, 0, &changed);
+        _ = ui.on_mouse(&cfg, .down, x, widget.rect.bottom + 45, 0, 0, &changed);
+        try expect(changed and cfg.rec_hdr);
+        break;
+    } else return error.MissingRecordingFormat;
+    cfg.restore_page_defaults(1);
+    try expect(!cfg.hdr_output and cfg.rec_hdr);
+    var bytes: [8192]u8 = undefined;
+    var saved = config.Config{};
+    ini.parse(&saved, try ini.format(&cfg, &bytes));
+    try expect(saved.rec_hdr and !saved.hdr_output);
+    saved.hdr_output = true;
+    saved.restore_page_defaults(3);
+    try expect(saved.hdr_output and !saved.rec_hdr);
+}
+
+test "recording format and host support gate HDR without losing the user's choices" {
+    var cfg = config.Config{ .rec_hdr = true, .rec_click_fx = true };
+    var ui = Prefs{ .active_page = 3 };
+    for ([_]bool{ true, false }) |available| {
+        ui.rec_hdr_available = available;
+        for (0..config.RecFormat.count) |index| {
+            cfg.rec_format = config.RecFormat.from_index(index).?;
+            const hdr = available and cfg.rec_format == .mp4;
+            const clicks = !hdr or @import("builtin").os.tag != .macos;
+            ui.layout(&cfg, &.{}, 900, 1200, 1);
+            var found: usize = 0;
+            for (ui.widgets[0..ui.widget_count]) |w| {
+                switch (w.id) {
+                    .rec_format => try equal(if (available) "MP4 (HEVC)" else "MP4 (H.264)", w.choices[0]),
+                    .rec_hdr => {
+                        try expect(w.enabled == hdr);
+                        try equal(if (hdr) "HDR" else "SDR", w.value_text);
+                        if (!w.enabled) {
+                            var changed = false;
+                            _ = ui.on_mouse(&cfg, .down, w.rect.left + 10, w.rect.top + 10, 0, 0, &changed);
+                            try expect(!changed and ui.open_combo_id == .none);
+                        }
+                    },
+                    .rec_click_fx => try expect(w.enabled == clicks and w.checked == clicks),
+                    else => continue,
+                }
+                found += 1;
+            }
+            try expect(found == 3 and cfg.rec_hdr and cfg.rec_click_fx);
+        }
+    }
+}
 
 test "legacy empty record binding wins conflicts and repairs the INI on save" {
     for ([_][]const u8{ "", "record_hotkey=None\n", "record_hotkey=off\n", "record_hotkey=\n", "record_hotkey=invalid\n" }) |line| {

@@ -207,6 +207,11 @@ recording_folder	Recording save location	录屏保存位置	錄影儲存位置	�
 follow_screenshot_save_folder	Use the screenshot folder	跟随截图保存位置	跟隨截圖儲存位置	スクリーンショットと同じ場所	스크린샷 폴더 사용	Utiliser le dossier des captures	Screenshot-Ordner verwenden	Usar la carpeta de capturas
 use_custom_folder	Use a separate folder	使用单独的文件夹	使用獨立的資料夾	別のフォルダーを使用	별도 폴더 사용	Utiliser un dossier distinct	Eigenen Ordner verwenden	Usar una carpeta distinta
 recording_format	Recording format	录制格式	錄影格式	録画形式	녹화 형식	Format vidéo	Videoformat	Formato de vídeo
+rec_hdr_hint	SDR / HDR for this recording only	切换 SDR / HDR，仅本次录制生效	切換 SDR / HDR，僅套用至本次錄影	今回の録画のみ SDR / HDR を切り替え	이번 녹화에서만 SDR / HDR 전환	SDR / HDR pour cet enregistrement uniquement	SDR / HDR nur für diese Aufnahme	SDR / HDR solo para esta grabación
+hdr_video_format	HDR video format	HDR 视频保存格式	HDR 影片儲存格式	HDR 動画の保存形式	HDR 동영상 저장 형식	Format vidéo HDR	HDR-Videoformat	Formato de vídeo HDR
+hdr_record_unsupported	HDR recording is unavailable on this device.	此设备不支持 HDR 录屏。	此裝置不支援 HDR 錄影。	このデバイスでは HDR 録画を利用できません。	이 기기에서는 HDR 녹화를 사용할 수 없습니다.	L’enregistrement HDR n’est pas disponible sur cet appareil.	HDR-Aufnahmen sind auf diesem Gerät nicht verfügbar.	Este dispositivo no admite la grabación HDR.
+hdr_record_mp4	Select MP4 to record HDR video.	选择 MP4 格式后可录制 HDR 视频。	選擇 MP4 格式即可錄製 HDR 影片。	HDR 動画を録画するには MP4 を選択してください。	HDR 동영상을 녹화하려면 MP4를 선택하세요.	Sélectionnez MP4 pour enregistrer une vidéo HDR.	Wählen Sie MP4, um HDR-Videos aufzunehmen.	Selecciona MP4 para grabar vídeo HDR.
+hdr_click_hint	Click highlighting is unavailable during HDR recording.	HDR 录屏时不支持点击高亮。	HDR 錄影時無法突顯點擊。	HDR 録画中はクリックを強調できません。	HDR 녹화 중에는 클릭을 강조할 수 없습니다.	Les clics ne peuvent pas être surlignés en HDR.	Bei HDR-Aufnahmen lassen sich Klicks nicht hervorheben.	No se pueden resaltar los clics al grabar en HDR.
 quality	Video quality	画质	畫質	画質	화질	Qualité vidéo	Videoqualität	Calidad de vídeo
 bitrate_kbps	Target bitrate (kbps)	目标码率 (kbps)	目標位元率 (kbps)	目標ビットレート (kbps)	목표 비트 전송률 (kbps)	Débit cible (kbps)	Zielbitrate (kbps)	Tasa objetivo (kbps)
 audio	Audio	音频	音訊	音声	오디오	Audio	Audio	Audio

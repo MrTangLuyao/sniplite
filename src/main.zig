@@ -1096,9 +1096,10 @@ pub export fn snip_core_prefs_hover(x: i32, y: i32) callconv(.c) bool {
     return id != ui.hovered_id or help != ui.hovered_help_idx or row != ui.hovered_combo_row or scroll != ui.scroll_y;
 }
 
-pub export fn snip_core_prefs_set_click_support(supported: bool) callconv(.c) void {
+pub export fn snip_core_prefs_set_record_support(clicks: bool, hdr: bool) callconv(.c) void {
     const state = &(core_state orelse return);
-    state.prefs.click_effects_available = supported;
+    state.prefs.click_effects_available = clicks;
+    state.prefs.rec_hdr_available = hdr;
 }
 
 pub export fn snip_core_prefs_recording_key() callconv(.c) bool {
@@ -1518,6 +1519,11 @@ const record_exports = struct {
     pub export fn snip_core_record_init(bar: *record.Bar, as_gif: bool) callconv(.c) void {
         const state = &(core_state orelse return);
         record.init(bar, &state.cfg, as_gif, state.prefs.click_effects_available);
+    }
+
+    pub export fn snip_core_record_set_hdr_support(bar: *record.Bar, supported: bool) callconv(.c) void {
+        const state = &(core_state orelse return);
+        record.set_hdr_support(bar, supported and state.prefs.rec_hdr_available);
     }
 
     pub export fn snip_core_record_size(bar: *const record.Bar, scale: f32) callconv(.c) types.Size {
