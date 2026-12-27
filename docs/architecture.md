@@ -24,7 +24,11 @@ Pins retain linear highlights independently of the export preference. Color samp
 
 Screenshots and closed pins share up to 24 entries. History stores BGRA or linear RGBA16F with its reference white and any original text. By default each entry uses a temporary file, with a shared 1 GiB disk limit. Only the requested image is read back. macOS unlinks files on creation. Windows uses exclusive delete-on-close handles and removes stale slots at startup. Neither host reloads previous sessions. Startup also removes the previous INI history file and its staging file, even when history is disabled.
 
-Set `cache_history_on_disk=0` in the `[sniplite]` section of `sniplite.ini` for memory-only history. The default is `1`. If a temporary file cannot be written, that entry also uses the bounded memory store. The shared pixel budget is equivalent to 64 MiB of SDR or 128 MiB of HDR. Changing storage modes keeps the newest entries that fit. Clearing or disabling history releases both stores immediately.
+The UI publishes each entry before a single background writer saves its pixels. While a write is pending, paging reads the in-memory source. The writer releases that source only after the complete file is readable. A failed write keeps the source available. Clearing history, disabling it or exiting cancels queued writes and waits for at most one active write.
+
+Set `cache_history_on_disk=0` in the `[sniplite]` section of `sniplite.ini` for memory-only history. The default is `1`. The shared memory budget is equivalent to 64 MiB of SDR or 128 MiB of HDR. Pending writes count toward this budget. Disk mode can stage a single larger image up to the disk limit. Changing storage modes keeps the newest entries that fit.
+
+Screenshots and closed pins have separate session counters. The badge shows the original entry number and the latest number assigned in that group. Adding a fourth screenshot changes the third screenshot's badge from 3/3 to 3/4. Restoring, clearing or evicting entries never reuses their numbers until the application restarts.
 
 With the pointer over a pin, Alt or Option plus Up and Down browses history. The native hosts register these two shortcuts only during hover. Paging updates the existing pin in place. Its original image stays available for Escape without a pixel copy. The first page skips its source capture. If no other capture is available, closed pins can be browsed without consuming a restore. The two hosts share page selection and sizing.
 

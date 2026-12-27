@@ -554,6 +554,46 @@ test "Alt Up opens history and Alt Down browses forward without changing plain a
     try equal(0, direction(40, t.MOD_CTRL | t.MOD_ALT));
 }
 
+test "history takes finished C pixels but borrows until pin auto-save completes" {
+    const Host = struct {
+        fn pin(_: ?*anyopaque, _: i32, _: Rect, _: [*]const u32, _: i32, _: i32, _: i32) callconv(.c) bool {
+            return true;
+        }
+        fn save(ctx: ?*anyopaque, _: [*:0]const u8, _: t.ImageFormat, pixels: [*]const u32, _: i32, _: i32, _: i32) callconv(.c) bool {
+            if (pixels[0] == red) Fixture.get(ctx).seen += 1;
+            return true;
+        }
+        fn history(ctx: ?*anyopaque, cmd: i32, pixels: ?[*]const u32, _: i32, _: i32) callconv(.c) bool {
+            const f = Fixture.get(ctx);
+            f.index = cmd;
+            const ptr = pixels orelse return false;
+            if (ptr[0] != red) return false;
+            if (cmd & t.history_owned != 0) std.c.free(@constCast(ptr));
+            return true;
+        }
+    };
+    var f = Fixture{};
+    var platform = f.platform();
+    platform.pin_create = Host.pin;
+    platform.history = Host.history;
+    platform.image_save_file = Host.save;
+    var cfg = Config{ .also_save_on_copy = false };
+    var s = Session.init(std.heap.c_allocator, &platform, &cfg);
+    defer s.deinit();
+    const area = Rect{ .left = -96, .right = -8, .top = 10, .bottom = 90 };
+    try expect(s.begin_region(area));
+    try expect(s.finish_quick_save() and f.index == t.history_owned and f.seen == 1);
+    for ([_]bool{ false, true }) |save| {
+        cfg.also_save_on_copy = save;
+        try expect(s.begin_region(area));
+        const key = s.pin_shortcut();
+        s.on_key(&.{ .virtual_key = key.key, .modifiers = key.modifiers, .is_down = true });
+        const flags = if (save) @as(i32, 0) else t.history_owned;
+        try equal(@backingInt(t.HistoryCommand.add_pin) | flags, f.index);
+        try expect(!s.is_active() and f.seen == (if (save) @as(usize, 2) else 1));
+    }
+}
+
 test "only a successfully created pin marks its screenshot as the source" {
     const Host = struct {
         fn pin(ctx: ?*anyopaque, _: i32, _: Rect, _: [*]const u32, _: i32, _: i32, _: i32) callconv(.c) bool {

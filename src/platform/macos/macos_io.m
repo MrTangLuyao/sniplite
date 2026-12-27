@@ -325,20 +325,31 @@ static CGContextRef history_bitmap(void *pixels, int w, int h) {
     return dc;
 }
 
+/* Only the immutable crop crosses threads. No window, backing layer or
+ * capture session is needed when the writer converts it to linear pixels. */
+static bool render_history_hdr(void *source, void *pixels) {
+    CGImageRef image = source;
+    int w = (int)CGImageGetWidth(image), h = (int)CGImageGetHeight(image);
+    CGContextRef dc = history_bitmap(pixels, w, h);
+    if (!dc) return false;
+    CGContextSetBlendMode(dc, kCGBlendModeCopy);
+    macos_draw_srgb(dc, CGRectMake(0, 0, w, h), image);
+    CGContextRelease(dc);
+    return true;
+}
+
+static void release_history_image(void *source) { CGImageRelease(source); }
+
 static bool remember_hdr(recall_info info, CGImageRef image) {
-    if (!macos_has_hdr_pixels(image) || info.text_units) return false;
+    if (!macos_has_hdr_pixels(image) || info.text_units ||
+        CGImageGetWidth(image) != (size_t)info.width || CGImageGetHeight(image) != (size_t)info.height) return false;
     if (@available(macOS 15.0, *)) {
         if (CGImageGetContentHeadroom(image) <= 1) return false;
     }
     info.white = 1;
-    void *pixels = recall_alloc(info);
-    if (!pixels) return false;
-    CGContextRef dc = history_bitmap(pixels, info.width, info.height);
-    if (!dc) { free(pixels); return false; }
-    CGContextSetBlendMode(dc, kCGBlendModeCopy);
-    macos_draw_srgb(dc, CGRectMake(0, 0, info.width, info.height), image);
-    CGContextRelease(dc);
-    return recall_store(info, pixels, NULL, pixels);
+    if (recall_source(info, CGImageRetain(image), release_history_image, render_history_hdr)) return true;
+    CGImageRelease(image);
+    return false;
 }
 
 static CGImageRef history_image(const recall_item *item, void *text) {
@@ -980,9 +991,11 @@ void macos_pin_page(unsigned token) {
         recall_info info = {w,h,(int)round(NSMinX(b)),(int)round(NSMinY(b)),(int)round(NSWidth(b)),(int)round(NSHeight(b)),(uint32_t)caption.length,0};
         if (!remember_hdr(info, image) && recall_accept(info)) {
             uint32_t *px = pin_pixels(image, w, h, (snip_rect_t){0,0,w,h});
-            NSData *text = [caption dataUsingEncoding:NSUTF16LittleEndianStringEncoding];
-            recall_push(info, px, text.bytes);
-            free(px);
+            if (info.text_units) {
+                NSData *text = [caption dataUsingEncoding:NSUTF16LittleEndianStringEncoding];
+                recall_push(info, px, text.bytes);
+                free(px);
+            } else recall_commit(info, px);
         }
     }
     [self.badgeTimer invalidate];
@@ -1229,7 +1242,7 @@ static bool open_recent(macos_context_t *mac, unsigned index, bool restore) {
         if (index < recent_count && recent[index].serial == item.serial) recall_drop(index);
     } else {
         panel.historySerial = item.serial;
-        [panel showBadge:[NSString stringWithFormat:@"%u / %u", recall_position(index), recall_count(r.view_w != 0)]];
+        [panel showBadge:[NSString stringWithFormat:@"%u / %u", item.number, recall_total[r.view_w != 0]]];
     }
     return true;
 }
@@ -1247,13 +1260,15 @@ static CGImageRef current_crop(macos_context_t *mac, int w, int h) {
 }
 
 bool macos_history(void *ctx, int cmd, const uint32_t *pixels, int w, int h) {
-    if (cmd == REC_ADD || cmd == REC_ADD_PIN) {
+    int op = cmd & ~REC_OWNED;
+    if (op == REC_ADD || op == REC_ADD_PIN) {
         if (!pixels) return recall_frame(w, h);
-        SnipPinPanel *pin = cmd == REC_ADD_PIN ? latest_panel(ctx) : nil;
+        SnipPinPanel *pin = op == REC_ADD_PIN ? latest_panel(ctx) : nil;
         CGImageRef source = pin ? pin.pinImage : current_crop(ctx, w, h);
         if (pin && (CGImageGetWidth(source) != (size_t)w || CGImageGetHeight(source) != (size_t)h)) return false;
-        bool ok = remember_hdr((recall_info){.width = w, .height = h}, source) ||
-                  recall_command(cmd, pixels, w, h);
+        bool hdr = remember_hdr((recall_info){.width = w, .height = h}, source);
+        if (hdr && (cmd & REC_OWNED)) free((void *)pixels);
+        bool ok = hdr || recall_command(cmd, pixels, w, h);
         if (ok && pin) pin.sourceSerial = next_serial;
         return ok;
     }

@@ -1,4 +1,4 @@
-/* Shared history, owned by the UI thread. Record final pixels only. */
+/* Only the UI thread changes history order or numbering. */
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
@@ -11,12 +11,15 @@
 #include <io.h>
 #else
 #include <unistd.h>
+#include <pthread.h>
+#include <dispatch/dispatch.h>
 #endif
 
 /* Keep only metadata and an open temporary file per disk entry. Never
  * serialize an index or reopen files left by another process. */
 enum { RECALL_COUNT = 24, RECALL_LIMIT = 64 * 1024 * 1024, RECALL_DISK_LIMIT = 1024 * 1024 * 1024 };
 enum { REC_ADD, REC_EXIT, REC_CLEAR, REC_SETTINGS, REC_RESTORE, REC_LATEST, REC_HAS_IMAGE, REC_START, REC_ADD_PIN };
+enum { REC_OWNED = 256 };
 typedef struct {
     int32_t width, height;
     int32_t x, y, view_w, view_h;
@@ -24,14 +27,23 @@ typedef struct {
     float white; /* Zero for BGRA, otherwise the reference white of linear RGBA16F. */
 } recall_info;
 typedef struct {
-    recall_info info;
-    uint32_t *pixels;
+    void *pixels;
     FILE *file;
-    unsigned serial;
+    size_t size;
+    void (*release)(void *);
+    bool (*render)(void *, void *);
+} recall_data;
+
+typedef struct {
+    recall_info info;
+    recall_data *data;
+    unsigned serial, number;
 } recall_item;
 
 static recall_item recent[RECALL_COUNT];
 static unsigned recent_count, next_serial;
+/* Capture and closed-pin pages have independent, session-long numbers. */
+static unsigned recall_total[2];
 static bool recall_ended;
 
 static size_t recall_bytes(recall_info a) {
@@ -46,13 +58,6 @@ static size_t recall_size(recall_info a) {
     if (a.white != 0 && (a.text_units || !(a.white >= 0.01f && a.white <= 125))) return 0;
     size_t bytes = recall_bytes(a) + a.text_units * 2;
     return bytes <= RECALL_DISK_LIMIT ? bytes : 0;
-}
-
-static void recall_drop(unsigned i) {
-    if (recent[i].file) fclose(recent[i].file);
-    free(recent[i].pixels);
-    --recent_count;
-    memmove(recent + i, recent + i + 1, (recent_count - i) * sizeof(*recent));
 }
 
 static int recall_find(bool pin, unsigned serial, int direction) {
@@ -113,17 +118,11 @@ static recall_view recall_layout(recall_anchor *anchor, recall_rect old, recall_
     return (recall_view){{x, y, w, h}, zoom};
 }
 
-static unsigned recall_position(unsigned index) {
-    unsigned pos = 0;
-    for (unsigned i = index; i < recent_count; i++) pos += (recent[i].info.view_w != 0) == (recent[index].info.view_w != 0);
-    return pos;
-}
-
 static unsigned recall_badge(unsigned serial, unsigned *count) {
     for (unsigned i = 0; i < recent_count; ++i) {
         if (recent[i].serial != serial) continue;
-        *count = recall_count(recent[i].info.view_w != 0);
-        return recall_position(i);
+        *count = recall_total[recent[i].info.view_w != 0];
+        return recent[i].number;
     }
     *count = 0;
     return 0;
@@ -178,27 +177,144 @@ static FILE *recall_temp(bool cleanup) {
 }
 #endif
 
-/* Use buffered filesystem writes, without encoding the image or forcing a
- * physical flush. The caller can release the original pixels immediately. */
-static FILE *recall_write(recall_info info, const void *pixels, const void *text) {
+/* A single pool callback drains the queue. The worker never sees the UI
+ * array, a pin, or a display buffer. An evicted job can finish safely even
+ * when the vacated history slot has already been reused. */
+static struct {
+    recall_data *pending[RECALL_COUNT], *active;
+    unsigned count;
+    bool running;
+} writer;
+
+static void recall_drain(void *unused);
+#ifdef _WIN32
+static SRWLOCK recall_lock = SRWLOCK_INIT;
+static CONDITION_VARIABLE recall_idle = CONDITION_VARIABLE_INIT;
+static void lock_history(void) { AcquireSRWLockExclusive(&recall_lock); }
+static void unlock_history(void) { ReleaseSRWLockExclusive(&recall_lock); }
+static void wait_history(void) { SleepConditionVariableSRW(&recall_idle, &recall_lock, INFINITE, 0); }
+static void wake_history(void) { WakeAllConditionVariable(&recall_idle); }
+static void CALLBACK recall_work(PTP_CALLBACK_INSTANCE instance, void *ctx) {
+    (void)instance;
+    recall_drain(ctx);
+}
+static bool recall_schedule(void) { return TrySubmitThreadpoolCallback(recall_work, NULL, NULL); }
+#else
+static pthread_mutex_t recall_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t recall_idle = PTHREAD_COND_INITIALIZER;
+static void lock_history(void) { pthread_mutex_lock(&recall_lock); }
+static void unlock_history(void) { pthread_mutex_unlock(&recall_lock); }
+static void wait_history(void) { pthread_cond_wait(&recall_idle, &recall_lock); }
+static void wake_history(void) { pthread_cond_broadcast(&recall_idle); }
+static bool recall_schedule(void) {
+    dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), NULL, recall_drain);
+    return true;
+}
+#endif
+
+/* No file operation or deallocation runs with the queue locked. */
+static FILE *recall_write(const recall_data *data) {
     FILE *f = recall_temp(false);
     if (!f) return NULL;
-    if (fwrite(pixels, recall_bytes(info), 1, f) == 1 &&
-        (!info.text_units || fwrite(text, info.text_units * 2, 1, f) == 1) && !fflush(f)) return f;
+    void *pixels = data->render ? malloc(data->size) : data->pixels;
+    bool ok = pixels && (!data->render || data->render(data->pixels, pixels)) &&
+              fwrite(pixels, data->size, 1, f) == 1 && !fflush(f);
+    if (data->render) free(pixels);
+    if (ok) return f;
     fclose(f);
     return NULL;
 }
 
-/* Fill the final bitmap directly. Browsing, counting and deleting other
- * entries never reads their pixels. */
+static void recall_dequeue(unsigned i) {
+    --writer.count;
+    memmove(writer.pending + i, writer.pending + i + 1, (writer.count - i) * sizeof(*writer.pending));
+}
+
+static void recall_drain(void *unused) {
+    (void)unused;
+    lock_history();
+    while (writer.count) {
+        recall_data *data = writer.active = writer.pending[0];
+        recall_dequeue(0);
+        unlock_history();
+
+        FILE *file = recall_write(data);
+        lock_history();
+        bool discarded = !writer.active;
+        writer.active = NULL;
+        void *pixels = data->pixels;
+        void (*release)(void *) = discarded || file ? data->release : NULL;
+        if (!discarded && file)
+            *data = (recall_data){.file = file, .size = data->size, .release = free};
+        unlock_history();
+        if (release) release(pixels);
+        if (discarded) {
+            if (file) fclose(file);
+            free(data);
+        }
+        lock_history();
+    }
+    writer.running = false;
+    wake_history();
+    unlock_history();
+}
+
+static void recall_enqueue(recall_data *data) {
+    lock_history();
+    if (!writer.running) writer.running = recall_schedule();
+    if (writer.running) writer.pending[writer.count++] = data;
+    unlock_history();
+}
+
+/* A storage change or shutdown cancels queued writes. At most one write
+ * needs to finish. Taking a screenshot and paging never call this. */
+static void recall_sync(bool cancel) {
+    lock_history();
+    if (cancel) writer.count = 0;
+    while (writer.running) wait_history();
+    unlock_history();
+}
+
+static void recall_drop(unsigned i) {
+    recall_data *data = recent[i].data;
+    --recent_count;
+    memmove(recent + i, recent + i + 1, (recent_count - i) * sizeof(*recent));
+    lock_history();
+    if (writer.active == data) {
+        writer.active = NULL;
+        unlock_history();
+        return;
+    }
+    for (unsigned j = 0; j < writer.count; ++j) {
+        if (writer.pending[j] == data) {
+            recall_dequeue(j);
+            break;
+        }
+    }
+    unlock_history();
+    if (data->file) fclose(data->file);
+    if (data->pixels) data->release(data->pixels);
+    free(data);
+}
+
+/* Pending and failed writes remain readable from RAM. Once published,
+ * the file belongs exclusively to the UI thread until the entry is dropped. */
 static bool recall_read(const recall_item *item, void *pixels, void *text) {
     size_t bytes = recall_bytes(item->info), n = item->info.text_units * 2;
     if (!pixels || (n && !text)) return false;
-    FILE *f = item->file;
-    if (f) return !fseek(f, 0, SEEK_SET) && fread(pixels, bytes, 1, f) == 1 && (!n || fread(text, n, 1, f) == 1);
-    memcpy(pixels, item->pixels, bytes);
-    if (n) memcpy(text, (const char *)item->pixels + bytes, n);
-    return true;
+    lock_history();
+    FILE *f = item->data->file;
+    if (item->data->render) {
+        bool ok = item->data->render(item->data->pixels, pixels);
+        unlock_history();
+        return ok;
+    }
+    if (!f) {
+        memcpy(pixels, item->data->pixels, bytes);
+        if (n) memcpy(text, (const char *)item->data->pixels + bytes, n);
+    }
+    unlock_history();
+    return !f || (!fseek(f, 0, SEEK_SET) && fread(pixels, bytes, 1, f) == 1 && (!n || fread(text, n, 1, f) == 1));
 }
 
 /* Linear HDR pixels use twice as many bytes in the original RAM budget. */
@@ -211,86 +327,86 @@ static bool recall_accept(recall_info info) {
     return !recall_ended && mode && recall_size(info) && (mode == 2 || recall_cost(info) <= RECALL_LIMIT);
 }
 
-/* Preserve the newest entries within each budget. Reuse an evicted
- * allocation for repeated same-size captures in memory mode. */
-static void *recall_trim(bool disk, size_t used, size_t reuse) {
-    size_t limit = disk ? RECALL_DISK_LIMIT : RECALL_LIMIT;
-    void *buffer = NULL;
+/* Charge pending entries against both limits. Under sustained disk pressure
+ * evict old RAM pages instead of blocking capture on the writer. */
+static void recall_trim(size_t bytes, size_t ram) {
     for (unsigned i = recent_count; i-- > 0;) {
-        recall_item *r = &recent[i];
-        if ((r->file != NULL) != disk) continue;
-        used += disk ? recall_size(r->info) : recall_cost(r->info);
-        if (used <= limit && !(reuse && !i && recent_count == RECALL_COUNT)) continue;
-        if (!buffer && reuse == recall_size(r->info)) {
-            buffer = r->pixels;
-            r->pixels = NULL;
+        recall_data *data = recent[i].data;
+        lock_history();
+        bool resident = !data->file;
+        unlock_history();
+        size_t cost = resident ? recall_cost(recent[i].info) : 0;
+        size_t size = recall_size(recent[i].info);
+        if (bytes + size > RECALL_DISK_LIMIT || (resident && ram + cost > RECALL_LIMIT)) {
+            recall_drop(i);
+        } else {
+            bytes += size;
+            ram += cost;
         }
-        recall_drop(i);
     }
-    return buffer;
-}
-
-static void *recall_ram(recall_info info) {
-    if (recall_cost(info) > RECALL_LIMIT) return NULL;
-    size_t size = recall_size(info);
-    void *buffer = recall_trim(false, recall_cost(info), size);
-    return buffer ? buffer : malloc(size);
 }
 
 static void *recall_alloc(recall_info info) {
-    if (!recall_accept(info)) return NULL;
-    return snip_core_history_mode() == 2 ? malloc(recall_size(info)) : recall_ram(info);
+    return recall_accept(info) ? malloc(recall_size(info)) : NULL;
 }
 
-/* A rendered HDR frame transfers ownership. Ordinary screenshots need no
- * second image allocation in disk mode. Fall back only within the RAM cap. */
-static bool recall_store(recall_info info, const void *pixels, const void *text, void *owned) {
-    FILE *file = snip_core_history_mode() == 2 ? recall_write(info, pixels, text) : NULL;
-    if (file) {
-        free(owned);
-        owned = NULL;
-        recall_trim(true, recall_size(info), 0);
-    } else if (!owned) {
-        owned = recall_ram(info);
-        if (!owned) return false;
-        memcpy(owned, pixels, recall_bytes(info));
-        if (info.text_units) memcpy((char *)owned + recall_bytes(info), text, info.text_units * 2);
-    } else {
-        if (recall_cost(info) > RECALL_LIMIT) { free(owned); return false; }
-        recall_trim(false, recall_cost(info), 0);
-    }
+/* Take ownership only on success. A finished output can move straight from
+ * the renderer to history without a second allocation or full-frame copy. */
+static bool recall_source(recall_info info, void *pixels, void (*release)(void *), bool (*render)(void *, void *)) {
+    if (!pixels || !recall_accept(info) || (render && info.text_units)) return false;
+    recall_data *data = malloc(sizeof(*data));
+    if (!data) return false;
+    *data = (recall_data){pixels, NULL, recall_size(info), release, render};
+    recall_trim(data->size, recall_cost(info));
     if (recent_count == RECALL_COUNT) recall_drop(0);
-    recent[recent_count++] = (recall_item){ info, owned, file, ++next_serial };
+    recent[recent_count++] = (recall_item){info, data, ++next_serial, ++recall_total[info.view_w != 0]};
+    if (snip_core_history_mode() == 2) recall_enqueue(data);
     return true;
 }
 
+static bool recall_take(recall_info info, void *pixels) {
+    return recall_source(info, pixels, free, NULL);
+}
+
+static bool recall_commit(recall_info info, void *pixels) {
+    if (recall_take(info, pixels)) return true;
+    free(pixels);
+    return false;
+}
+
 static bool recall_push(recall_info info, const void *pixels, const void *text) {
-    if (!pixels || (info.text_units && !text) || !recall_accept(info)) return false;
-    return recall_store(info, pixels, text, NULL);
+    if (!pixels || (info.text_units && !text)) return false;
+    void *owned = recall_alloc(info);
+    if (!owned) return false;
+    size_t bytes = recall_bytes(info);
+    memcpy(owned, pixels, bytes);
+    if (info.text_units) memcpy((char *)owned + bytes, text, info.text_units * 2);
+    return recall_commit(info, owned);
 }
 
 static void recall_move(bool disk) {
+    recall_sync(true);
     size_t left = RECALL_LIMIT;
     for (unsigned i = recent_count; i-- > 0;) {
         recall_item *r = &recent[i];
-        size_t bytes = recall_bytes(r->info);
+        recall_data *data = r->data;
         if (disk) {
-            if (r->file) continue;
-            r->file = recall_write(r->info, r->pixels, (char *)r->pixels + bytes);
-            if (r->file) { free(r->pixels); r->pixels = NULL; }
-        } else {
-            size_t cost = recall_cost(r->info);
-            if (cost > left) { recall_drop(i); continue; }
-            if (r->file) {
-                r->pixels = malloc(recall_size(r->info));
-                if (!r->pixels || !recall_read(r, r->pixels, (char *)r->pixels + bytes)) { recall_drop(i); continue; }
-                fclose(r->file);
-                r->file = NULL;
-            }
-            left -= cost;
+            if (!data->file) recall_enqueue(data);
+            continue;
         }
+        size_t cost = recall_cost(r->info);
+        if (cost > left) { recall_drop(i); continue; }
+        if (data->file) {
+            data->pixels = malloc(data->size);
+            if (!data->pixels || !recall_read(r, data->pixels, (char *)data->pixels + recall_bytes(r->info))) {
+                recall_drop(i);
+                continue;
+            }
+            fclose(data->file);
+            data->file = NULL;
+        }
+        left -= cost;
     }
-    if (disk) recall_trim(true, 0, 0);
 }
 
 /* A direct HDR save has already mapped the linear frame for encoding.
@@ -310,11 +426,14 @@ static bool recall_frame(int w, int h) {
         free(linear);
         return false;
     }
-    return recall_store(info, linear, NULL, linear);
+    return recall_commit(info, linear);
 }
 
 static bool recall_command(int cmd, const uint32_t *pixels, int w, int h) {
-    if (cmd == REC_ADD || cmd == REC_ADD_PIN) return recall_push((recall_info){.width = w, .height = h}, pixels, NULL);
+    if ((cmd & ~REC_OWNED) == REC_ADD || (cmd & ~REC_OWNED) == REC_ADD_PIN) {
+        recall_info info = {.width = w, .height = h};
+        return cmd & REC_OWNED ? recall_take(info, (void *)pixels) : recall_push(info, pixels, NULL);
+    }
     if (cmd == REC_HAS_IMAGE) return recall_find(false, 0, -1) >= 0;
     if (cmd == REC_START || cmd == REC_SETTINGS) {
         recall_erase_legacy();
@@ -323,8 +442,10 @@ static bool recall_command(int cmd, const uint32_t *pixels, int w, int h) {
             return true;
         }
     }
+    recall_sync(true);
     while (recent_count) recall_drop(recent_count - 1);
     if (cmd == REC_START) {
+        recall_total[0] = recall_total[1] = 0;
         recall_temp(true);
         recall_ended = false;
     } else if (cmd == REC_EXIT) recall_ended = true;

@@ -11,6 +11,8 @@ pub const MAX_SNAP_RECTS = 64;
 pub const PALETTE_SIZE = 8;
 
 pub const HistoryCommand = enum(i32) { add, shutdown, clear, settings, restore, latest, available, startup, add_pin };
+// On success the host owns the supplied C allocation and releases it with free.
+pub const history_owned: i32 = 256;
 
 // Integer 2D point in physical display pixels.
 pub const Point = extern struct {

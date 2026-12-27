@@ -213,6 +213,7 @@ typedef struct {
     bool (*capture_read)(void *context, int32_t display, snip_rect_t rect, uint32_t *pixels);
     /* Host operations use native clipboard formats and display coordinates. */
     void (*pin_clipboard)(void *context, bool notify_failure);
+    /* With bit 256 set, success transfers the malloc allocation to the host. */
     bool (*history)(void *context, int cmd, const uint32_t *pixels, int w, int h);
     void (*pin_close_all)(void *context);
     void (*quick_save)(bool window_only);

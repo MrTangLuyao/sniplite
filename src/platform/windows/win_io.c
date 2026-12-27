@@ -730,8 +730,38 @@ typedef struct {
     float white;
 } pin_bitmap_t;
 
+/* A pin and its pending history write can share immutable linear pixels.
+ * Rotations and edits always create another bitmap. */
+typedef struct {
+    LONG refs;
+    _Alignas(16) uint16_t pixels[];
+} pin_hdr_t;
+
+static uint16_t *pin_hdr_alloc(size_t count) {
+    if (count > (SIZE_MAX - sizeof(pin_hdr_t)) / 8) return NULL;
+    pin_hdr_t *frame = malloc(sizeof(*frame) + count * 8);
+    if (!frame) return NULL;
+    frame->refs = 1;
+    return frame->pixels;
+}
+
+static void pin_hdr_release(void *pixels) {
+    if (!pixels) return;
+    pin_hdr_t *frame = CONTAINING_RECORD(pixels, pin_hdr_t, pixels);
+    if (!InterlockedDecrement(&frame->refs)) free(frame);
+}
+
+static bool remember_pin_hdr(recall_info info, uint16_t *pixels) {
+    if (!pixels || !info.white || info.text_units) return false;
+    pin_hdr_t *frame = CONTAINING_RECORD(pixels, pin_hdr_t, pixels);
+    InterlockedIncrement(&frame->refs);
+    if (recall_source(info, pixels, pin_hdr_release, NULL)) return true;
+    pin_hdr_release(pixels);
+    return false;
+}
+
 static void drop_bitmap(pin_bitmap_t image) {
-    free(image.hdr);
+    pin_hdr_release(image.hdr);
     DeleteObject(image.dib);
 }
 
@@ -1134,7 +1164,7 @@ static void transform_pin(win_pin_data_t *p, unsigned op) {
         return;
     }
     if (p->image.hdr) {
-        next.hdr = malloc((size_t)w * h * 8);
+        next.hdr = pin_hdr_alloc((size_t)w * h);
         if (!next.hdr) { drop_bitmap(next); return; }
         next.white = p->image.white;
         for (int y = 0; y < h; ++y) {
@@ -1705,7 +1735,7 @@ static LRESULT CALLBACK pin_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 WCHAR *text = home ? p->home.text : p->original_text;
                 recall_info info = {image.w, image.h, b.left, b.top, b.right-b.left, b.bottom-b.top,
                                     text ? (uint32_t)wcslen(text) : 0, image.white};
-                if (!image.hdr || !info.white || !recall_push(info, image.hdr, NULL)) {
+                if (!remember_pin_hdr(info, image.hdr)) {
                     info.white = 0;
                     recall_push(info, image.pixels, text);
                 }
@@ -1804,7 +1834,7 @@ static bool read_recent(recall_item item, pin_bitmap_t *out, WCHAR **caption) {
     WCHAR *text = r.text_units ? calloc(r.text_units + 1, sizeof(WCHAR)) : NULL;
     void *pixels = image.pixels;
     if (r.white) {
-        image.hdr = malloc(count * 8);
+        image.hdr = pin_hdr_alloc(count);
         image.white = r.white;
         pixels = image.hdr;
     }
@@ -1853,7 +1883,7 @@ static bool open_recent(win_context_t *win, unsigned index, bool restore) {
     } else {
         p->history_serial = item.serial;
         WCHAR status[32];
-        wsprintfW(status, L"%u / %u", recall_position(index), recall_count(r.view_w != 0));
+        wsprintfW(status, L"%u / %u", item.number, recall_total[r.view_w != 0]);
         pin_status(p, status);
     }
     return true;
@@ -1892,7 +1922,7 @@ static bool show_history_index(win_pin_data_t *p, int i) {
         pt.x, pt.y, image.w, image.h, p->page_zoom);
     recall_rect r = view.frame;
     RECT bounds = {r.x, r.y, r.x + r.w, r.y + r.h};
-    wsprintfW(p->badge, L"%u / %u", recall_position(i), recall_count(item.info.view_w != 0));
+    wsprintfW(p->badge, L"%u / %u", item.number, recall_total[item.info.view_w != 0]);
     if (!snip_core_notices_enabled()) p->badge[0] = 0;
     if (!display_page(p, image, text, bounds, item.serial)) {
         drop_bitmap(image);
@@ -1914,18 +1944,22 @@ unsigned win_history_count(bool pins) {
 }
 
 bool win_history(void *ctx, int cmd, const uint32_t *pixels, int w, int h) {
-    if (cmd == REC_ADD_PIN) {
+    if ((cmd & ~REC_OWNED) == REC_ADD_PIN) {
         /* The pin already owns the final linear image, including marks. */
         win_context_t *win = ctx;
         win_pin_data_t *p = win->pin_count ? pin_data(win->pin_windows[win->pin_count - 1]) : NULL;
         if (!p || p->image.w != w || p->image.h != h) return false;
         recall_info info = {.width = w, .height = h, .white = p->image.white};
-        bool hdr = p->image.hdr && info.white && recall_push(info, p->image.hdr, NULL);
+        bool hdr = remember_pin_hdr(info, p->image.hdr);
         if (!hdr && !recall_command(cmd, pixels, w, h)) return false;
+        if (hdr && (cmd & REC_OWNED)) free((void *)pixels);
         p->source_serial = next_serial;
         return true;
     }
-    if (cmd == REC_ADD && recall_frame(w, h)) return true;
+    if ((cmd & ~REC_OWNED) == REC_ADD && recall_frame(w, h)) {
+        if (cmd & REC_OWNED) free((void *)pixels);
+        return true;
+    }
     if (cmd != REC_RESTORE && cmd != REC_LATEST) return recall_command(cmd, pixels, w, h);
     int i = recall_find(cmd == REC_RESTORE, 0, -1);
     return i >= 0 && open_recent(ctx, (unsigned)i, cmd == REC_RESTORE);
@@ -1964,7 +1998,7 @@ bool win_pin_create(void *ctx, int32_t display_index, snip_rect_t frame, const u
     else if ((source || display_index < 0) && w == frame.right - frame.left && h == frame.bottom - frame.top)
         image.white = snip_core_hdr_selection(display_index, frame);
     if (image.white > 0) {
-        image.hdr = malloc((size_t)w * h * 8);
+        image.hdr = pin_hdr_alloc((size_t)w * h);
         if (!image.hdr || !snip_core_render_hdr_pin(display_index, frame, source, image.hdr)) {
             drop_bitmap(image);
             return false;
@@ -2124,7 +2158,7 @@ static bool decode_pq_pin(pin_bitmap_t *out, IWICImagingFactory *factory, IWICBi
         }
         src = (IWICBitmapSource *)converter;
     }
-    uint16_t *pixels = malloc((size_t)w * h * 8);
+    uint16_t *pixels = pin_hdr_alloc((size_t)w * h);
     bool ok = pixels && SUCCEEDED(IWICBitmapSource_CopyPixels(src, NULL, w * 6, w * h * 6, (BYTE *)pixels));
     if (converter) IWICFormatConverter_Release(converter);
     if (ok) {
@@ -2132,7 +2166,7 @@ static bool decode_pq_pin(pin_bitmap_t *out, IWICImagingFactory *factory, IWICBi
         out->hdr = pixels;
         out->white = 203.0f / 80.0f;
         snip_core_pq_to_scrgb(pixels, out->pixels, w, h, out->white);
-    } else free(pixels);
+    } else pin_hdr_release(pixels);
     return ok;
 }
 
