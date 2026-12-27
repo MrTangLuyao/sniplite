@@ -188,7 +188,7 @@ static bool copy_image(CGImageRef img, NSPasteboard *pb, bool hdr) {
 }
 
 bool macos_copy_cgimage(CGImageRef img, NSPasteboard *pb) {
-    return img && copy_image(img, pb, snip_core_settings().hdr_output);
+    return img && copy_image(img, pb, snip_core_settings().hdr_output && macos_has_hdr_pixels(img));
 }
 
 bool macos_clipboard_write_image(void *ctx, const uint32_t *px, int32_t w, int32_t h, int32_t stride) {
@@ -221,8 +221,8 @@ static size_t image_write(void *info, const void *bytes, size_t size) {
 bool macos_encode_fd(macos_context_t *mac, int fd, const uint32_t *px, int w, int h, snip_image_format_t format,
                      const uint8_t *png, size_t length) {
     if (png && format == SNIP_FORMAT_PNG) return length && image_write(&fd, png, length) == length;
-    bool hdr = format == SNIP_FORMAT_PNG && snip_core_settings().hdr_output;
     CGImageRef source = macos_selection_image(mac, w, h);
+    bool hdr = format == SNIP_FORMAT_PNG && snip_core_settings().hdr_output && macos_has_hdr_pixels(source);
     CGImageRef img = source ? export_image(source, hdr) : for_encoding(px, w, h, w);
     if (source) CGImageRelease(source);
     if (!img) return false;
@@ -237,7 +237,7 @@ bool macos_encode_fd(macos_context_t *mac, int fd, const uint32_t *px, int w, in
 
 bool macos_save_cgimage(CGImageRef img, NSURL *url, snip_image_format_t format) {
     if (!img || !url) return false;
-    CGImageRef out = export_image(img, format == SNIP_FORMAT_PNG && snip_core_settings().hdr_output);
+    CGImageRef out = export_image(img, format == SNIP_FORMAT_PNG && snip_core_settings().hdr_output && macos_has_hdr_pixels(img));
     if (!out) return false;
     bool ok = encode(out, CGImageDestinationCreateWithURL((__bridge CFURLRef)url,
         (__bridge CFStringRef)image_type(format).identifier, 1, NULL));

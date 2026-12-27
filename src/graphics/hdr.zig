@@ -55,7 +55,7 @@ pub fn sdr_codes(white: f32) [256]u16 {
     return table;
 }
 
-const Content = enum { ordinary, wide, highlights };
+pub const Content = enum { ordinary, wide, highlights };
 
 inline fn classify(code: u16, high: u16, negative: u16) Content {
     if (code > high and code < 0x7c00) return .highlights;
@@ -100,6 +100,10 @@ fn content(disp: *const types.Display, box: types.Rect, stop_on_wide: bool) Cont
     return found;
 }
 
+pub fn range(disp: *const types.Display, box: types.Rect) Content {
+    return if (valid_region(disp, box)) content(disp, box, false) else .ordinary;
+}
+
 pub fn extended(disp: *const types.Display, box: types.Rect, include_wide: bool) bool {
     if (!valid_region(disp, box)) return false;
     const kind = content(disp, box, include_wide);
@@ -121,7 +125,7 @@ fn compress_gamut(px: [*]const u16) Rgb {
 }
 
 const Mapping = struct {
-    src: [*]const u16,
+    src: ?[*]const u16,
     pitch: usize,
     dst: [*]u32,
     stride: usize,
@@ -140,10 +144,23 @@ const Mapping = struct {
         const U = @Vector(4, u32);
         const F = @Vector(4, f32);
         for (start..end) |y| {
-            const row = self.src[y * self.pitch * 4 ..];
+            const row = if (self.src) |src| src[y * self.pitch * 4 ..] else null;
             const dst = self.dst[y * self.stride ..];
             for (0..self.width) |x| {
-                const px = row[x * 4 ..];
+                // Mixed SDR tiles already have BGRA pixels. Expand just
+                // the bright samples, without a full linear desktop copy.
+                var sample: [4]u16 = undefined;
+                const px = if (row) |p| p[x * 4 ..] else blk: {
+                    const code = dst[x];
+                    if (code & 0xff <= 224 and (code >> 8) & 0xff <= 224 and (code >> 16) & 0xff <= 224) continue;
+                    const lut = comptime table: {
+                        @setEvalBranchQuota(5000);
+                        break :table sdr_codes(1);
+                    };
+                    inline for (0..3) |c| sample[c] = lut[(code >> (16 - 8 * c)) & 255];
+                    sample[3] = 0x3c00;
+                    break :blk sample[0..].ptr;
+                };
                 const max_code = @max(px[0], px[1], px[2]);
                 if (!self.fill and max_code <= threshold) continue;
                 var rgb: F = undefined;
@@ -231,18 +248,24 @@ const Mapping = struct {
 };
 
 pub fn map_sdr(disp: *const types.Display, box: types.Rect, dst: [*]u32, stride: usize, comptime fill: bool) void {
-    if (!valid_region(disp, box) or stride < box.width()) return;
-    const kind = content(disp, box, false);
-    if (!fill and kind == .ordinary) return;
-    const pitch: usize = @intCast(disp.hdr_stride_pixels);
+    map_tile(disp, box, dst, stride, fill, range(disp, box));
+}
+
+// A desktop crop uses one highlight curve, including both sides of a seam.
+pub fn map_tile(disp: *const types.Display, box: types.Rect, dst: [*]u32, stride: usize, comptime fill: bool, kind: Content) void {
+    if ((!fill and kind == .ordinary) or box.is_empty() or stride < box.width()) return;
+    const linear = disp.hdr_rgba16f != null;
+    if (linear and !valid_region(disp, box)) return;
+    if (!linear and (fill or kind != .highlights)) return;
+    const pitch: usize = if (linear) @intCast(disp.hdr_stride_pixels) else 0;
     var job = Mapping{
-        .src = disp.hdr_rgba16f.? + (@as(usize, @intCast(box.top)) * pitch + @as(usize, @intCast(box.left))) * 4,
+        .src = if (disp.hdr_rgba16f) |src| src + (@as(usize, @intCast(box.top)) * pitch + @as(usize, @intCast(box.left))) * 4 else null,
         .pitch = pitch,
         .dst = dst,
         .stride = stride,
         .width = @intCast(box.width()),
         .height = @intCast(box.height()),
-        .white = disp.hdr_white,
+        .white = if (linear) disp.hdr_white else 1,
         .shoulder = kind == .highlights,
         .fill = fill,
     };

@@ -1582,8 +1582,11 @@ static LRESULT CALLBACK pin_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             if (p->published && !p->history_serial && snip_core_history_mode()) {
                 RECT b = p->bounds;
                 recall_info info = {p->image.w, p->image.h, b.left, b.top, b.right-b.left, b.bottom-b.top,
-                                    p->original_text ? (uint32_t)wcslen(p->original_text) : 0};
-                recall_push(info, p->image.pixels, p->original_text);
+                                    p->original_text ? (uint32_t)wcslen(p->original_text) : 0, p->image.white};
+                if (!p->image.hdr || !info.white || !recall_push(info, p->image.hdr, NULL)) {
+                    info.white = 0;
+                    recall_push(info, p->image.pixels, p->original_text);
+                }
             }
             p->hwnd = NULL;
             if (!p->saving) free_pin(p);
@@ -1676,8 +1679,16 @@ static bool open_recent(win_context_t *win, unsigned index) {
     pin_bitmap_t image;
     if (!pin_bitmap(&image, r.width, r.height)) return false;
     size_t count = (size_t)r.width * r.height;
-    memcpy(image.pixels, item.pixels, count * 4);
-    win_opaque(image.pixels, count);
+    if (r.white) {
+        image.hdr = malloc(count * 8);
+        if (!image.hdr) { drop_bitmap(image); return false; }
+        memcpy(image.hdr, item.pixels, count * 8);
+        image.white = r.white;
+        snip_core_scrgb_to_sdr(image.hdr, image.pixels, r.width, r.height, r.white);
+    } else {
+        memcpy(image.pixels, item.pixels, count * 4);
+        win_opaque(image.pixels, count);
+    }
     WCHAR *text = NULL;
     if (r.text_units) {
         text = calloc(r.text_units + 1, sizeof(WCHAR));
@@ -1715,7 +1726,27 @@ unsigned win_history_count(bool pins) {
     return recall_count(pins);
 }
 
+/* A frozen desktop can be released as soon as the final linear crop is stored. */
+static bool remember_hdr(win_context_t *win, int w, int h) {
+    snip_rect_t frame = {0};
+    int index = snip_core_selection_frame(&frame);
+    if (frame.right - frame.left != w || frame.bottom - frame.top != h) return false;
+    const uint16_t *src = index >= 0 && index < win->captured_count ? win->slots[index].hdr_pixels : NULL;
+    if (!src && !snip_core_spanning()) return false;
+    recall_info info = {.width = w, .height = h, .white = snip_core_hdr_selection(index, frame)};
+    if (!info.white) return false;
+    uint16_t *linear = recall_alloc(info);
+    if (!linear) return false;
+    if (!snip_core_render_hdr_pin(index, frame, src, linear)) {
+        free(linear);
+        return false;
+    }
+    recall_insert(info, (uint32_t *)linear);
+    return true;
+}
+
 bool win_history(void *ctx, int cmd, const uint32_t *pixels, int w, int h) {
+    if (cmd == REC_ADD && remember_hdr(ctx, w, h)) return true;
     if (cmd != REC_RESTORE && cmd != REC_LATEST) return recall_command(cmd, pixels, w, h);
     recall_load();
     int i = recall_find(cmd == REC_RESTORE, 0, -1);

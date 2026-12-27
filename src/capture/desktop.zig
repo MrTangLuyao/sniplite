@@ -47,7 +47,7 @@ pub fn valid(box: Rect) bool {
     return w > 0 and h > 0 and w <= 128 * 1024 * 1024 and h <= 128 * 1024 * 1024 and w * h <= 128 * 1024 * 1024;
 }
 
-pub fn copy_sdr(d: *const Display, r: Rect, dst: [*]u32, stride: usize, tone: bool) void {
+pub fn copy_sdr(d: *const Display, r: Rect, dst: [*]u32, stride: usize, kind: hdr.Content) void {
     const pitch: usize = @intCast(d.stride_pixels);
     const first = @as(usize, @intCast(r.top)) * pitch + @as(usize, @intCast(r.left));
     const src = d.pixels_bgra.? + first;
@@ -58,7 +58,7 @@ pub fn copy_sdr(d: *const Display, r: Rect, dst: [*]u32, stride: usize, tone: bo
     } else {
         for (0..h) |y| @memcpy(dst[y * stride ..][0..w], src[y * pitch ..][0..w]);
     }
-    if (tone and d.hdr_rgba16f != null) hdr.map_sdr(d, r, dst, stride, false);
+    if (kind != .ordinary) hdr.map_tile(d, r, dst, stride, false, kind);
 }
 
 pub const View = struct {
@@ -142,6 +142,25 @@ pub const View = struct {
         if (!valid(area)) return false;
         const w: usize = @intCast(area.width());
         if (dst.len != w * @as(usize, @intCast(area.height()))) return false;
+        // Decide once for the entire selection. Only tiles with wide colors
+        // need gamut compression if no tile contains highlights.
+        var kinds: [t.MAX_DISPLAYS]hdr.Content = @splat(.ordinary);
+        if (tone) {
+            for (self.list.displays[0..@intCast(self.list.count)], 0..) |*panel, index| {
+                if (!panel.is_hdr and panel.hdr_rgba16f == null) continue;
+                const i: i32 = @intCast(index);
+                const b = self.screen(i);
+                const part = b.intersect(area);
+                if (part.is_empty()) continue;
+                const r = move(part, -b.left, -b.top);
+                const d = self.map(i, r, false) orelse return false;
+                kinds[index] = hdr.range(d, r);
+                if (kinds[index] == .highlights) {
+                    @memset(&kinds, .highlights);
+                    break;
+                }
+            }
+        }
         if (!self.covered(area)) @memset(dst, 0xff000000);
         var any = false;
         for (0..@intCast(self.list.count)) |index| {
@@ -153,7 +172,7 @@ pub const View = struct {
             const d = self.map(i, r, false) orelse return false;
             const x: usize = @intCast(part.left - area.left);
             const y: usize = @intCast(part.top - area.top);
-            copy_sdr(d, r, dst.ptr + y * w + x, w, tone);
+            copy_sdr(d, r, dst.ptr + y * w + x, w, kinds[index]);
             any = true;
         }
         return any;

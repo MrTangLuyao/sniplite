@@ -29,6 +29,7 @@ void macos_apply_preferences(void);
 @class SnipPinPanel;
 static NSPoint notice_anchor(void);
 static SnipPinPanel *editingPin;
+static CGImageRef finish_bitmap(CGContextRef dc, CGImageRef source);
 static NSColor *notice_gray(int value);
 static void notice_at(NSPoint at, NSString *message, NSString *detail, notice_style style);
 
@@ -304,6 +305,42 @@ static void track_pin(macos_display_slot_t *slot) {
             return event;
         }];
     update(nil);
+}
+
+/* History owns one representation per entry. Draw directly into its
+ * storage so closing a large pin needs no second floating-point copy. */
+static CGContextRef history_bitmap(void *pixels, int w, int h) {
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB);
+    CGContextRef dc = CGBitmapContextCreate(pixels, w, h, 16, (size_t)w * 8, cs,
+        kCGBitmapByteOrder16Little | kCGImageAlphaPremultipliedLast | kCGBitmapFloatComponents);
+    CGColorSpaceRelease(cs);
+    return dc;
+}
+
+static bool remember_hdr(recall_info info, CGImageRef image) {
+    if (!macos_has_hdr_pixels(image) || info.text_units) return false;
+    if (@available(macOS 15.0, *)) {
+        if (CGImageGetContentHeadroom(image) <= 1) return false;
+    }
+    info.white = 1;
+    void *pixels = recall_alloc(info);
+    if (!pixels) return false;
+    CGContextRef dc = history_bitmap(pixels, info.width, info.height);
+    if (!dc) { free(pixels); return false; }
+    CGContextSetBlendMode(dc, kCGBlendModeCopy);
+    macos_draw_srgb(dc, CGRectMake(0, 0, info.width, info.height), image);
+    CGContextRelease(dc);
+    recall_insert(info, pixels);
+    return true;
+}
+
+static CGImageRef history_image(recall_item item) {
+    int w = item.info.width, h = item.info.height;
+    if (!item.info.white) return macos_create_cgimage_from_bgra(item.pixels, w, h, w);
+    CGContextRef dc = history_bitmap(NULL, w, h);
+    if (!dc) return NULL;
+    memcpy(CGBitmapContextGetData(dc), item.pixels, (size_t)w * h * 8);
+    return finish_bitmap(dc, NULL);
 }
 
 /* Materialize BGRA only for commands that operate on the original pixels. */
@@ -862,8 +899,8 @@ static bool open_recent(macos_context_t *mac, unsigned index);
     if (!self.historySerial && snip_core_history_mode() && !recall_ended) {
         NSRect b = self.frame;
         int w = (int)CGImageGetWidth(self.pinImage), h = (int)CGImageGetHeight(self.pinImage);
-        recall_info info = {w,h,(int)round(NSMinX(b)),(int)round(NSMinY(b)),(int)round(NSWidth(b)),(int)round(NSHeight(b)),(uint32_t)self.originalText.length};
-        if (recall_size(info)) {
+        recall_info info = {w,h,(int)round(NSMinX(b)),(int)round(NSMinY(b)),(int)round(NSWidth(b)),(int)round(NSHeight(b)),(uint32_t)self.originalText.length,0};
+        if (recall_size(info) && !remember_hdr(info, self.pinImage)) {
             uint32_t *px = pin_pixels(self.pinImage, w, h, (snip_rect_t){0,0,w,h});
             NSData *text = [self.originalText dataUsingEncoding:NSUTF16LittleEndianStringEncoding];
             recall_push(info, px, text.bytes);
@@ -995,7 +1032,7 @@ static bool open_recent(macos_context_t *mac, unsigned index) {
     NSScreen *screen = NSScreen.mainScreen;
     if (!screen) return false;
     CGFloat scale = screen.backingScaleFactor;
-    CGImageRef img = macos_create_cgimage_from_bgra(item.pixels, r.width, r.height, r.width);
+    CGImageRef img = history_image(item);
     if (!img) return false;
     NSString *source = r.text_units ? [[NSString alloc] initWithCharacters:(const unichar *)(item.pixels + (size_t)r.width * r.height) length:r.text_units] : nil;
     NSRect frame = NSMakeRect(r.x, r.y, r.width / scale, r.height / scale);
@@ -1020,7 +1057,16 @@ unsigned macos_history_count(bool pins) {
     return recall_count(pins);
 }
 
+static CGImageRef current_crop(macos_context_t *mac, int w, int h) {
+    CGImageRef img = mac->output_image;
+    if (!img || mac->output_serial != snip_core_output_serial() ||
+        CGImageGetWidth(img) != (size_t)w || CGImageGetHeight(img) != (size_t)h) return NULL;
+    return img;
+}
+
 bool macos_history(void *ctx, int cmd, const uint32_t *pixels, int w, int h) {
+    if (cmd == REC_ADD && pixels &&
+        remember_hdr((recall_info){.width = w, .height = h}, current_crop(ctx, w, h))) return true;
     if (cmd != REC_RESTORE && cmd != REC_LATEST) return recall_command(cmd, pixels, w, h);
     recall_load();
     int i = recall_find(cmd == REC_RESTORE, 0, -1);
@@ -1091,7 +1137,7 @@ static CGImageRef finish_bitmap(CGContextRef dc, CGImageRef source) {
     return img;
 }
 
-bool macos_draw_marks(CGContextRef dc, int index, snip_rect_t frame, int w, int h) {
+static bool macos_draw_marks(CGContextRef dc, int index, snip_rect_t frame, int w, int h) {
     uint32_t *marks = malloc((size_t)w * h * 4);
     if (!marks || !snip_core_pin_marks(index, frame, marks, w, h)) {
         free(marks);
@@ -1107,12 +1153,24 @@ bool macos_draw_marks(CGContextRef dc, int index, snip_rect_t frame, int w, int 
 
 /* A subimage retains its whole display. Keep only the selected rows in
  * the pin and keep the display profile for wide-gamut SDR captures. */
-static CGImageRef native_pin(macos_context_t *mac, int index, snip_rect_t frame, int w, int h) {
-    if (index < 0 || index >= mac->display_count) return NULL;
+CGImageRef macos_native_crop(macos_context_t *mac, int index, snip_rect_t frame, int w, int h) {
+    if (index < 0) {
+        if (!snip_core_spanning() || snip_core_hdr_selection(index, frame) <= 0) return NULL;
+        CGContextRef dc = pin_bitmap(NULL, w, h);
+        if (!dc) return NULL;
+        if (!snip_core_render_hdr_pin(index, frame, NULL, CGBitmapContextGetData(dc))) {
+            CGContextRelease(dc);
+            return NULL;
+        }
+        return finish_bitmap(dc, NULL);
+    }
+    if (index >= mac->display_count) return NULL;
     macos_display_slot_t *slot = &mac->slots[index];
     CGImageRef source = editingPin ? editingPin.pinImage : slot->captured_image;
-    if (!source || frame.left < 0 || frame.top < 0 || frame.right > slot->pixel_width || frame.bottom > slot->pixel_height)
-        return NULL;
+    snip_point_t corners[4];
+    BOOL rotated = !editingPin && snip_core_rotation(index, corners);
+    if (!source || (!rotated && (frame.left < 0 || frame.top < 0 ||
+        frame.right > slot->pixel_width || frame.bottom > slot->pixel_height))) return NULL;
     if (!editingPin && (w != frame.right - frame.left || h != frame.bottom - frame.top)) return NULL;
     BOOL plain = snip_core_plain_selection(index, frame);
     if (plain && (editingPin || (w == slot->pixel_width && h == slot->pixel_height))) return CGImageRetain(source);
@@ -1124,8 +1182,7 @@ static CGImageRef native_pin(macos_context_t *mac, int index, snip_rect_t frame,
     CGContextRef dc = pin_bitmap(source, w, h);
     if (!dc) return NULL;
     CGRect bounds = CGRectMake(0, 0, w, h);
-    snip_point_t corners[4];
-    if (!plain && !editingPin && snip_core_rotation(index, corners)) {
+    if (rotated) {
         const uint16_t *pixels = macos_hdr_pixels(slot);
         if (!pixels || !snip_core_render_hdr_pin(index, frame, pixels, CGBitmapContextGetData(dc))) {
             CGContextRelease(dc);
@@ -1148,28 +1205,15 @@ static CGImageRef native_pin(macos_context_t *mac, int index, snip_rect_t frame,
 CGImageRef macos_selection_image(macos_context_t *mac, int w, int h) {
     snip_rect_t frame;
     int index = snip_core_selection_frame(&frame);
-    if (!mac || index < 0 || (!editingPin && !snip_core_settings().hdr_output)) return NULL;
-    return native_pin(mac, index, frame, w, h);
+    if (!mac || index < 0 || !editingPin) return NULL;
+    return macos_native_crop(mac, index, frame, w, h);
 }
 
 bool macos_pin_image(macos_context_t *mac, int display_index, snip_rect_t frame, const uint32_t *px,
                      int w, int h, int stride, bool fit) {
     assert(mac != NULL);
-    CGImageRef img = NULL;
-    if (display_index < 0 && !editingPin && snip_core_spanning()) {
-        fit = true;
-        if (w == frame.right - frame.left && h == frame.bottom - frame.top &&
-            snip_core_hdr_selection(display_index, frame) > 0) {
-            CGContextRef dc = pin_bitmap(NULL, w, h);
-            if (!dc) return false;
-            if (!snip_core_render_hdr_pin(display_index, frame, NULL, CGBitmapContextGetData(dc))) {
-                CGContextRelease(dc);
-                return false;
-            }
-            img = finish_bitmap(dc, NULL);
-            if (!img) return false;
-        }
-    } else if (!fit || editingPin) img = native_pin(mac, display_index, frame, w, h);
+    CGImageRef img = CGImageRetain(current_crop(mac, w, h));
+    if (!img && (!fit || editingPin)) img = macos_native_crop(mac, display_index, frame, w, h);
     if (!img) img = macos_create_cgimage_from_bgra(px, w, h, stride);
     if (!img) return false;
 

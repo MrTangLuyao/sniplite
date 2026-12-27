@@ -1,6 +1,7 @@
 /* Shared history, owned by the UI thread. Record final pixels only. */
 #pragma once
 #include <stdint.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -11,6 +12,7 @@ typedef struct {
     int32_t width, height;
     int32_t x, y, view_w, view_h;
     uint32_t text_units;
+    float white; /* Zero for BGRA, otherwise the reference white of linear RGBA16F. */
 } recall_info;
 typedef struct {
     recall_info info;
@@ -28,7 +30,8 @@ static size_t recall_size(recall_info a) {
         a.x < -1000000 || a.x > 1000000 || a.y < -1000000 || a.y > 1000000 ||
         a.view_w < 0 || a.view_h < 0 || a.view_w > 524288 || a.view_h > 524288 ||
         (a.view_w == 0) != (a.view_h == 0) || a.text_units > 20000) return 0;
-    uint64_t bytes = (uint64_t)a.width * a.height * 4 + a.text_units * 2;
+    if (a.white != 0 && (!(a.white >= 0.01f && a.white <= 125) || a.text_units)) return 0;
+    uint64_t bytes = (uint64_t)a.width * a.height * (a.white ? 8 : 4) + a.text_units * 2;
     return bytes > RECALL_LIMIT ? 0 : (size_t)bytes;
 }
 
@@ -111,10 +114,12 @@ static void recall_load(void) {
     FILE *f = recall_open(false);
     if (!f) return;
     uint32_t header[2];
-    bool ok = fread(header, sizeof(header), 1, f) == 1 && header[0] == 0x31484c53 && header[1] <= RECALL_COUNT;
+    bool ok = fread(header, sizeof(header), 1, f) == 1 &&
+              (header[0] == 0x31484c53 || header[0] == 0x32484c53) && header[1] <= RECALL_COUNT;
+    size_t record = ok && header[0] == 0x31484c53 ? offsetof(recall_info, white) : sizeof(recall_info);
     for (unsigned i = 0; ok && i < header[1]; i++) {
-        recall_info info;
-        if (fread(&info, sizeof(info), 1, f) != 1) { ok = false; break; }
+        recall_info info = {0};
+        if (fread(&info, record, 1, f) != 1) { ok = false; break; }
         size_t bytes = recall_size(info);
         if (!bytes || recent_bytes + bytes > RECALL_LIMIT) { ok = false; break; }
         uint32_t *pixels = malloc(bytes);
@@ -131,7 +136,7 @@ static void recall_save(void) {
     if (!recent_count) { recall_erase(); return; }
     FILE *f = recall_open(true);
     if (!f) return;
-    uint32_t header[2] = {0x31484c53, recent_count};
+    uint32_t header[2] = {0x32484c53, recent_count};
     bool ok = fwrite(header, sizeof(header), 1, f) == 1;
     for (unsigned i = 0; ok && i < recent_count; i++) {
         recall_item *r = recent + i;
@@ -141,10 +146,9 @@ static void recall_save(void) {
     recall_publish(fclose(f) == 0 && ok);
 }
 
-static bool recall_push(recall_info info, const uint32_t *pixels, const void *text) {
-    if (recall_ended || !snip_core_history_mode() || !pixels) return false;
+static void *recall_alloc(recall_info info) {
     size_t size = recall_size(info);
-    if (!size || (info.text_units && !text)) return false;
+    if (!size || recall_ended || !snip_core_history_mode()) return NULL;
     recall_load();
     // Consecutive full-screen captures often evict a buffer of exactly this size.
     uint32_t *copy;
@@ -153,12 +157,16 @@ static bool recall_push(recall_info info, const uint32_t *pixels, const void *te
         copy = recent[0].pixels;
         recent[0].pixels = NULL;
         recall_drop(0);
-    } else {
-        copy = malloc(size);
-        if (!copy) return false;
-    }
+    } else copy = malloc(size);
+    return copy;
+}
+
+static bool recall_push(recall_info info, const void *pixels, const void *text) {
+    if (!pixels || (info.text_units && !text)) return false;
+    uint32_t *copy = recall_alloc(info);
+    if (!copy) return false;
     size_t n = (size_t)info.width * info.height;
-    memcpy(copy, pixels, n * 4);
+    memcpy(copy, pixels, n * (info.white ? 8 : 4));
     if (info.text_units) memcpy(copy + n, text, info.text_units * 2);
     recall_insert(info, copy);
     return true;

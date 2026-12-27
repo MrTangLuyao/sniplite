@@ -278,12 +278,14 @@ int32_t snip_core_record_bar(const snip_record_bar_t *bar, float scale,
 
 /* Floating pin transforms use separate source and destination BGRA buffers. */
 enum { SNIP_PIN_CW = 1, SNIP_PIN_CCW, SNIP_PIN_FLIP_X, SNIP_PIN_FLIP_Y };
+uint64_t snip_core_output_serial(void);
 int32_t snip_core_selection_frame(snip_rect_t *frame);
 bool snip_core_plain_selection(int32_t display, snip_rect_t frame);
 bool snip_core_pin_marks(int32_t display, snip_rect_t frame, uint32_t *pixels, int32_t width, int32_t height);
 bool snip_core_render_hdr_pin(int32_t display, snip_rect_t frame, const uint16_t *source, uint16_t *rgba16f);
 bool snip_core_spanning(void);
 float snip_core_hdr_selection(int32_t display, snip_rect_t frame);
+void snip_core_scrgb_to_sdr(const uint16_t *pixels, uint32_t *bgra, int32_t w, int32_t h, float white);
 void snip_core_pq_to_scrgb(uint16_t *pixels, uint32_t *bgra, int32_t w, int32_t h, float white);
 bool snip_core_hdr_pin_output(const uint16_t *pixels, const uint32_t *bgra, int32_t w, int32_t h, bool copy);
 bool snip_core_pin_transform(uint32_t *dst, const uint32_t *src, int32_t width, int32_t height, uint32_t op);

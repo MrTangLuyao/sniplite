@@ -100,6 +100,11 @@ pub export fn snip_core_cli_draw(d: *const cli.Draw) callconv(.c) bool {
     return @import("automation/draw.zig").append(&state.session, d);
 }
 
+pub export fn snip_core_output_serial() callconv(.c) u64 {
+    const state = &(core_state orelse return 0);
+    return state.session.output_serial;
+}
+
 // The file sink can also use the native selection. OCR only needs BGRA.
 pub export fn snip_core_selection_frame(frame: *types.Rect) callconv(.c) i32 {
     const state = &(core_state orelse return -1);
@@ -120,7 +125,7 @@ pub export fn snip_core_cli_export_image(sink: overlay.CaptureSink, ctx: ?*anyop
     const image = s.build_output_image() orelse return false;
     defer s.allocator.free(image.pixels);
     const disp = &s.displays.displays[@intCast(s.active_display)];
-    const png = if (want_png and s.cfg.hdr_output and s.has_hdr(disp)) s.encode_hdr(disp) catch return false else null;
+    const png = if (want_png and s.cfg.hdr_output and s.prepare_hdr(disp)) s.encode_hdr(disp) catch return false else null;
     defer if (png) |data| s.allocator.free(data);
     return sink(ctx, -1, .{ .right = image.width, .bottom = image.height }, image.pixels.ptr, if (png) |data| data.ptr else null, if (png) |data| data.len else 0, .copy, false);
 }
@@ -422,6 +427,11 @@ pub export fn snip_core_hdr_selection(display: i32, frame: types.Rect) callconv(
 pub export fn snip_core_pq_to_scrgb(pixels: [*]u16, bgra: [*]u32, w: i32, h: i32, white: f32) callconv(.c) void {
     if (w <= 0 or h <= 0 or !(white > 0)) return;
     hdr_png.decode_pq(pixels, @as(usize, @intCast(w)) * @as(usize, @intCast(h)));
+    snip_core_scrgb_to_sdr(pixels, bgra, w, h, white);
+}
+
+pub export fn snip_core_scrgb_to_sdr(pixels: [*]const u16, bgra: [*]u32, w: i32, h: i32, white: f32) callconv(.c) void {
+    if (w <= 0 or h <= 0 or !(white > 0)) return;
     const disp = types.Display{ .pixel_width = w, .pixel_height = h, .hdr_stride_pixels = w, .hdr_rgba16f = pixels, .hdr_white = white };
     hdr_png.map_sdr(&disp, .{ .right = w, .bottom = h }, bgra, @intCast(w), true);
 }

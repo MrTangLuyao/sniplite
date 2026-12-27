@@ -83,7 +83,10 @@ test "captured drag, destination window, release without last move and a cross-s
         defer alloc.free(img.pixels);
         try equal(160, img.width);
         try equal(80, img.height);
-        try equal(red, img.pixels[79]);
+        // The SDR tile shares the highlight curve, but its original and
+        // the linear pin stay at reference white.
+        try equal(0xfff00000, img.pixels[79]);
+        try equal(red, f.sdr[42 * 132 + 127]);
         try expect(img.pixels[80] != red);
         try equal(@as(f32, 2), s.pin_white());
         const raw = s.view.?.native;
@@ -165,7 +168,7 @@ test "offset monitors project a shared border and fill desktop gaps identically 
     const area = Rect{ .left = 124, .top = 28, .right = 132, .bottom = 36 };
     var dst: [64]u32 = undefined;
     try expect(v.read(area, &dst, true));
-    try equal(red, dst[0]);
+    try equal(0xfff00000, dst[0]);
     try equal(0xff000000, dst[4]);
     const linear = try v.linear(area, false);
     const data = linear.hdr_rgba16f.?;
@@ -302,4 +305,87 @@ test "record and scroll require one output and recover after moving back to it" 
         s.finish_record(false);
         try expect(f.seen == 2 and f.index == 0 and f.box.left == 22 and f.box.top == 19 and !s.is_active());
     }
+}
+
+test "one highlight curve across HDR and SDR tiles, restricted to the crop" {
+    var f = Fixture{};
+    const platform = f.platform();
+    var cfg = Config{};
+    var s = Session.init(alloc, &platform, &cfg);
+    defer s.deinit();
+    try expect(s.begin_region(mixed));
+    const view = s.view.?;
+    const area = Rect{ .left = 127, .top = 32, .right = 130, .bottom = 33 };
+    const white = [4]u16{ 0x4000, 0x4000, 0x4000, 0x3c00 };
+    f.sdr[32 * 132 + 127] = 0xffffffff;
+    f.hdr[0] = 0xffffffff;
+    f.raw[0] = white;
+    f.raw[1] = .{ 0x4400, 0x4400, 0x4400, 0x3c00 };
+    var dst: [3]u32 = undefined;
+    for (0..2) |i| {
+        if (i == 1) {
+            const left = &view.list.displays[0];
+            left.is_hdr = true;
+            left.hdr_white = 2;
+            left.hdr_stride_pixels = 132;
+            left.hdr_rgba16f = @ptrCast(&f.raw);
+            f.raw[32 * 132 + 127] = white;
+        }
+        try expect(view.read(area, &dst, true));
+        try equal(dst[0], dst[1]);
+        try expect(dst[1] < dst[2]);
+        var smaller = area;
+        smaller.right -= 1;
+        try expect(view.read(smaller, dst[0..2], true));
+        try equal(@as(u32, 0xffffffff), dst[0]);
+        try equal(dst[0], dst[1]);
+        try expect(view.read(area, &dst, false));
+        try equal(@as(u32, 0xffffffff), dst[0]);
+    }
+    try expect(view.native.len == 0);
+    s.cancel();
+}
+
+test "native SDR crops leave the desktop unmapped until a PNG needs HDR" {
+    if (@import("builtin").os.tag != .macos) return;
+    const Host = struct {
+        fn begin(ctx: ?*anyopaque, list: *t.DisplayList) callconv(.c) bool {
+            _ = Fixture.begin(ctx, list);
+            list.displays[1].pixels_bgra = null;
+            list.displays[1].hdr_rgba16f = null;
+            return true;
+        }
+
+        fn read(_: ?*anyopaque, index: i32, rect: Rect, pixels: [*]u32) callconv(.c) bool {
+            if (index != 1) return false;
+            @memset(pixels[0..@intCast(rect.width() * rect.height())], 0xffe5e5e5);
+            return true;
+        }
+
+        fn map(ctx: ?*anyopaque, _: i32, d: *t.Display) callconv(.c) bool {
+            const f = Fixture.get(ctx);
+            d.pixels_bgra = &f.hdr;
+            d.hdr_rgba16f = @ptrCast(&f.raw);
+            return true;
+        }
+    };
+    var f = Fixture{};
+    var cfg = Config{ .hdr_output = true };
+    const platform = t.Platform{ .context = &f, .capture_begin = Host.begin, .capture_read = Host.read, .capture_map_cpu = Host.map };
+    var s = Session.init(alloc, &platform, &cfg);
+    defer s.deinit();
+    try expect(s.begin_region(.{ .right = 80, .bottom = 80 }));
+    const d = &s.displays.displays[1];
+    for (0..2) |i| {
+        if (i == 1) s.rotation = @import("capture/rotation.zig").from_angle(std.math.pi, 0);
+        const serial = s.output_serial;
+        const img = s.build_output_image().?;
+        defer alloc.free(img.pixels);
+        try expect(s.output_serial != serial);
+        try equal(0xffe5e5e5, img.pixels[0]);
+        try expect(d.pixels_bgra == null);
+    }
+    try expect(s.prepare_hdr(d));
+    try expect(d.hdr_rgba16f == @as([*]const u16, @ptrCast(&f.raw)));
+    s.cancel();
 }

@@ -75,19 +75,18 @@ pub const Scene = struct {
     // desktop untouched for a later snapshot, edit or color sample.
     pub fn read_region(self: Scene, index: i32, disp: *const types.Display, target: ?[]u32) ?Image {
         const read = self.platform.capture_read orelse return null;
-        if (self.rotation.radians != 0) return null;
-        // Native HDR crops tone map the selected background before drawing marks.
-        if (@import("builtin").os.tag != .macos or !disp.is_hdr) {
-            if (disp.pixels_bgra != null or self.annotations.items.items.len != 0) return null;
-        }
-        const area = self.selection.intersect(.{ .right = disp.pixel_width, .bottom = disp.pixel_height });
-        if (area.is_empty()) return null;
+        // The Mac host can also render rotations and marks in display-linear
+        // RGB, then map the final crop once for the compatibility image.
+        const native = @import("builtin").os.tag == .macos and (disp.is_hdr or self.view != null);
+        if (!native and (self.rotation.radians != 0 or disp.pixels_bgra != null or self.annotations.items.items.len != 0)) return null;
+        const area = if (self.view) |v| v.global(self.selection) else self.selection;
+        if (!desktop.valid(area)) return null;
         const pixels = self.buffer(pixel_count(area), target) orelse return null;
         if (!read(self.platform.context, index, area, pixels.ptr)) {
             if (target == null) self.allocator.free(pixels);
             return null;
         }
-        if (disp.hdr_rgba16f != null and disp.hdr_white > 0)
+        if (!native and disp.hdr_rgba16f != null and disp.hdr_white > 0)
             @import("../graphics/hdr.zig").map_sdr(disp, area, pixels.ptr, @intCast(area.width()), false);
         return .{ .pixels = pixels, .width = area.width(), .height = area.height() };
     }
@@ -132,7 +131,7 @@ pub const Scene = struct {
                 return null;
             }
         } else {
-            desktop.copy_sdr(disp, area, canvas.ptr, w, true);
+            desktop.copy_sdr(disp, area, canvas.ptr, w, @import("../graphics/hdr.zig").range(disp, area));
         }
 
         if (marked) {

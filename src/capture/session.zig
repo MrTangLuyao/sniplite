@@ -121,6 +121,7 @@ pub const OverlaySession = struct {
     stroke_color: u32 = 0,
     popup: toolbar.Popup = .{},
     sliding: bool = false,
+    output_serial: u64 = 0,
     revision: u64 = 1,
     handle_size: i32 = 0,
     handle_display: i32 = 0,
@@ -2905,16 +2906,22 @@ pub const OverlaySession = struct {
         return .{ .width = self.selection.width(), .height = self.selection.height() };
     }
 
+    // Native crops only belong to the current output, never to a later
+    // snapshot whose allocator may have recycled the same address.
     pub fn compose(self: *OverlaySession, transparent: bool, target: ?[]u32) ?capture_image.Image {
+        if (!transparent) self.output_serial +%= 1;
         const image = self.scene();
+        if (!transparent and self.view != null and @import("builtin").os.tag == .macos and self.source_range() != .sdr) {
+            const disp = &self.displays.displays[@intCast(self.active_display)];
+            if (image.read_region(-1, disp, target)) |result| return result;
+        }
         if (self.view != null or transparent) {
             const source = if (self.annotations.needs_background(null)) self.ensure_cpu_pixels() orelse return null else &self.displays.displays[@intCast(self.active_display)];
             return image.render(source, transparent, target);
         }
         if (!transparent and !self.pin_edit) {
             const disp = &self.displays.displays[@intCast(self.active_display)];
-            const native_sdr = @import("builtin").os.tag == .macos and (!self.cfg.hdr_output or disp.hdr_rgba16f != null);
-            if (!disp.is_hdr or native_sdr or disp.hdr_rgba16f != null) {
+            if (@import("builtin").os.tag == .macos or !disp.is_hdr or disp.hdr_rgba16f != null) {
                 if (image.read_region(self.active_display, disp, target)) |result| return result;
             }
         }
@@ -2942,7 +2949,7 @@ pub const OverlaySession = struct {
         } else {
             const idx = self.active_display;
             const disp = &self.displays.displays[@intCast(idx)];
-            const png = if (self.sink_wants_png and self.cfg.hdr_output and self.has_hdr(disp)) self.encode_hdr(disp) catch return else null;
+            const png = if (self.sink_wants_png and self.cfg.hdr_output and self.prepare_hdr(disp)) self.encode_hdr(disp) catch return else null;
             defer if (png) |data| self.allocator.free(data);
             const notify = self.sink.?;
             self.sink = null;
@@ -2968,6 +2975,14 @@ pub const OverlaySession = struct {
 
     fn source_bounds(self: *const OverlaySession, disp: *const types.Display) Rect {
         return self.rotation.bounds(self.selection, .{ .right = disp.pixel_width, .bottom = disp.pixel_height });
+    }
+
+    // A native crop can finish without mapping the desktop. Map it only
+    // when an output actually needs a linear source for the PNG encoder.
+    pub fn prepare_hdr(self: *OverlaySession, disp: *const types.Display) bool {
+        if (!self.pin_edit and self.view == null and disp.is_hdr and disp.hdr_rgba16f == null)
+            _ = self.ensure_cpu_pixels() orelse return false;
+        return self.has_hdr(disp);
     }
 
     pub fn has_hdr(self: *const OverlaySession, disp: *const types.Display) bool {
@@ -3059,10 +3074,7 @@ pub const OverlaySession = struct {
         const format = self.cfg.default_format;
         const hdr = if ((!self.pin_edit or self.displays.pin_hdr != null) and self.cfg.hdr_output) self.platform.hdr_output else null;
         const disp = &self.displays.displays[@intCast(self.active_display)];
-        if (hdr != null and disp.is_hdr and disp.hdr_rgba16f == null) {
-            _ = self.ensure_cpu_pixels() orelse return false;
-        }
-        if (hdr != null and self.has_hdr(disp)) {
+        if (hdr != null and self.prepare_hdr(disp)) {
             const send = hdr.?;
             const png = self.encode_hdr(disp) catch {
                 _ = send(ctx, null, 0, 4, null, 0, 0);
@@ -3113,14 +3125,9 @@ pub const OverlaySession = struct {
         const save = !replace and self.cfg.also_save_on_copy;
         const hdr = if (save and self.cfg.hdr_output) self.platform.hdr_output else null;
         const disp = &self.displays.displays[@intCast(disp_idx)];
-        // A native pin can keep the HDR crop without mapping two whole display buffers.
-        const crop = if (@import("builtin").os.tag == .macos and !self.pin_edit and !save and disp.is_hdr)
-            self.scene().read_region(disp_idx, disp, null)
-        else
-            null;
-        const img = crop orelse self.build_output_image() orelse return;
+        const img = self.build_output_image() orelse return;
         defer self.allocator.free(img.pixels);
-        const png = if (hdr != null and self.has_hdr(disp)) self.encode_hdr(disp) catch {
+        const png = if (hdr != null and self.prepare_hdr(disp)) self.encode_hdr(disp) catch {
             _ = hdr.?(self.platform.context, null, 0, 4, null, 0, 0);
             return;
         } else null;

@@ -16,7 +16,9 @@ The selection OCR panel uses the same revision check expected of other integrati
 
 SDR is the default. The host supplies BGRA pixels for the editor and optionally a linear RGBA16F source with its own stride. HDR capture retains that source until export or cancellation. The HDR encoder samples the original crop and rotation, composites the annotation layer, then writes an RGB16 PNG with full-range BT.2020 primaries and PQ transfer (cICP 9, 16, 0, 1). The SDR preview is never relabeled as HDR.
 
-Clipboard consumers may select the SDR image even when an HDR PNG is present. An unavailable HDR source or a combined desktop spanning displays falls back to SDR. A failed HDR encoding is an error. The encoder does not silently tag an 8-bit fallback as HDR. The color picker, pinned window bitmap, scrolling output and video remain SDR. Their source pixels have different lifetimes from a single still capture.
+Clipboard consumers may select the SDR image even when an HDR PNG is present. A selection spanning displays uses one highlight curve for its SDR rendition. The Mac host maps the composited crop with Core Graphics. Without an HDR source, both file and clipboard output stay SDR. A failed HDR encoding is an error.
+
+Pins retain linear highlights independently of the export preference. History stores BGRA or linear RGBA16F with its reference white, within the shared 64 MiB budget. The reader accepts older BGRA records. Color sampling, scrolling output and video remain SDR.
 
 ## Local integrations
 

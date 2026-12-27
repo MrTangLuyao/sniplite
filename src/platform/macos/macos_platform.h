@@ -49,6 +49,9 @@ typedef struct {
         int32_t display;
         snip_rect_t rect;
     } frozen;
+    /* The last native crop and its SDR rendition belong to one output. */
+    CGImageRef output_image;
+    uint64_t output_serial;
     void *pin_windows;
     BOOL pins_hidden;
     snip_hotkey_t editor_toggle;
@@ -122,7 +125,7 @@ void macos_picker_copied(void);
 bool macos_picker_sample(void *ctx, int32_t display, snip_rect_t rect, uint32_t *pixels);
 bool macos_capture_read(void *ctx, int32_t display, snip_rect_t rect, uint32_t *pixels);
 void macos_draw_sdr(CGContextRef dc, CGRect rect, CGImageRef image);
-bool macos_draw_marks(CGContextRef dc, int index, snip_rect_t frame, int w, int h);
+CGImageRef macos_native_crop(macos_context_t *mac, int index, snip_rect_t frame, int w, int h);
 float macos_content_headroom(CGImageRef image);
 void macos_draw_srgb(CGContextRef dc, CGRect rect, CGImageRef image);
 void macos_layer_image(CALayer *layer, CGImageRef image);
