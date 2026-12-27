@@ -51,7 +51,6 @@ static const GUID k_mt_nominal_range = {0xc21b8ee5, 0xb956, 0x4071, {0x8d, 0xaf,
 static const GUID k_mt_transfer = {0x5fb0fce9, 0xbe5c, 0x4935, {0xa8, 0x11, 0xec, 0x83, 0x8f, 0x8e, 0xed, 0x93}};
 static const GUID k_mt_primaries = {0xdbfbe4d7, 0x0740, 0x4ee0, {0x81, 0x92, 0x85, 0x0a, 0xb0, 0xe2, 0x19, 0x35}};
 static const GUID k_mt_profile = {0xad76a80b, 0x2d5c, 0x4e0b, {0xb3, 0x75, 0x64, 0xe5, 0x20, 0x13, 0x70, 0x36}};
-static const GUID k_rw_disable_converters = {0x98d5b065, 0x1374, 0x4847, {0x8d, 0x5d, 0x31, 0x52, 0x0f, 0xee, 0x71, 0x56}};
 static const GUID k_enc_threads = {0xb0c8bf60, 0x16f7, 0x4951, {0xa3, 0x0b, 0x1d, 0xb1, 0x60, 0x92, 0x93, 0xd6}};
 static const GUID k_rw_hw_transforms = {0xa634a91c, 0x822b, 0x41b9, {0xa4, 0x94, 0x4d, 0xe4, 0x64, 0x36, 0x12, 0xb0}};
 static const GUID k_sw_disable_throttle = {0x08b845d8, 0x2b74, 0x4afe, {0x9d, 0x53, 0xbe, 0x16, 0xd2, 0xd5, 0xae, 0x4f}};
@@ -1478,14 +1477,13 @@ static HRESULT rec_prepare_video(Rec *r, const WCHAR *path, RecOptions options)
     const UINT32 matrix = r->hdr ? MFVideoTransferMatrix_BT2020_10 : rec_matrix(r)->id;
     IMFAttributes *attrs = NULL;
     IMFMediaType *vout = NULL, *vin = NULL;
-    HRESULT hr = r->hdr ? REC_E_HDR : S_OK;
-    if (r->create_attributes && SUCCEEDED(r->create_attributes(&attrs, r->hdr ? 3 : 2))) {
+    if (r->create_attributes && SUCCEEDED(r->create_attributes(&attrs, 2))) {
+        /* Hardware transforms conflict with MF_READWRITE_DISABLE_CONVERTERS.
+           The HDR probe checks the encoded stream before recording. */
         IMFAttributes_SetUINT32(attrs, &k_rw_hw_transforms, 1);
         IMFAttributes_SetUINT32(attrs, &k_sw_disable_throttle, 1);
-        /* Never let the sink insert an 8-bit converter before the encoder. */
-        if (r->hdr) hr = IMFAttributes_SetUINT32(attrs, &k_rw_disable_converters, 1);
     }
-    if (SUCCEEDED(hr)) hr = r->create_writer(path, NULL, attrs, &r->writer);
+    HRESULT hr = r->create_writer(path, NULL, attrs, &r->writer);
     if (attrs)
         IMFAttributes_Release(attrs);
     if (FAILED(hr))
@@ -1616,10 +1614,13 @@ static void rec_scrgb_to_p010(Rec *r, uint16_t *dst, RecPixels src, const CURSOR
 {
     int stride = r->out_w;
     uint16_t *uv = dst + (size_t)stride * r->out_h;
+    if (r->hdr->work)
+        rec_hdr_background(r->hdr, (const uint16_t *)src.base, src.dx * 2, src.dy * 2, dst);
     for (int y = 0; y < r->out_h; y += REC_TILE) {
         for (int x = 0; x < stride; x += REC_TILE) {
             int w = MINI(stride - x, REC_TILE), h = MINI(r->out_h - y, REC_TILE);
             bool draw = rec_hdr_draw(r, cursor, now, x, y, w, h);
+            if (!draw && r->hdr->work) continue;
             const uint16_t *tile = (const uint16_t *)(src.base + y * src.dy + x * src.dx);
             rec_p010(r->hdr, tile, src.dx * 2, src.dy * 2, dst + (size_t)y * stride + x,
                      uv + (size_t)(y/2) * stride + x, stride, w, h, r->white / 1000.f, draw);
@@ -1966,6 +1967,7 @@ static HRESULT rec_close(Rec *r, const WCHAR *path)
     rec_aud_src_close(&r->aud_sys);
     rec_aud_src_close(&r->aud_mic);
     rec_release_display(r);
+    if (r->hdr && r->hdr->work) CloseThreadpoolWork(r->hdr->work);
     mem_free(r->hdr);
     mem_free(r->hdr_bgra);
     mem_free(r->scratch);
@@ -2051,6 +2053,7 @@ static HRESULT rec_open(Rec *r, const RecParams *p, HANDLE stop)
         r->mon = MonitorFromRect(&p->region, MONITOR_DEFAULTTONEAREST);
         if (!rec_probe_hdr(r, p->path, opts)) return REC_E_HDR;
         rec_hdr_init(r->hdr);
+        rec_hdr_start_workers(r->hdr, r->out_w, r->out_h);
     }
     if (p->begin) {
         /* Only the encoder can run ahead. The countdown may be cancelled

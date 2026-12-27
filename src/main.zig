@@ -946,7 +946,9 @@ pub export fn snip_core_stitch_finish(output_mode: i32, display_index: i32, fram
     // Keep sampling instead of reporting an older, shorter image as saved.
     if (st.partial) return false;
     state.active_stitcher = null;
-    const ok = if (output_mode == 0 and state.session.scroll_reply != null)
+    // A successful send consumes the command reply. Keep its output out of history.
+    const has_reply = state.session.scroll_reply != null;
+    const ok = if (output_mode == 0 and has_reply)
         state.session.send_scroll(st.result_pixels(), @intCast(st.width), @intCast(st.total_rows()))
     else if (output_mode == 5)
         state.session.begin_pin_edit(frame)
@@ -960,7 +962,7 @@ pub export fn snip_core_stitch_finish(output_mode: i32, display_index: i32, fram
             reply.region.bottom = reply.region.top + @as(i32, @intCast(st.total_rows()));
         }
     }
-    if (ok and output_mode >= 0 and output_mode <= 2 and state.cfg.keep_history and state.session.scroll_reply == null) {
+    if (ok and output_mode >= 0 and output_mode <= 2 and state.cfg.keep_history and !has_reply) {
         const cmd: types.HistoryCommand = if (output_mode == 2) .add_pin else .add;
         if (state.platform.history) |store| _ = store(state.platform.context, @backingInt(cmd), st.result_pixels().ptr, @intCast(st.width), @intCast(st.total_rows()));
     }

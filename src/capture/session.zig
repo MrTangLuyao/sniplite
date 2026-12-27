@@ -2978,11 +2978,10 @@ pub const OverlaySession = struct {
             return;
         }
         const session = self.stream.session;
-        var img = self.build_output_image() orelse return;
+        const img = self.build_output_image() orelse return;
         defer self.allocator.free(img.pixels);
         if (scrolling) {
             if (!self.send_scroll(img.pixels, img.width, img.height)) return;
-            self.remember_capture(&img, .add, true);
         } else {
             const idx = self.active_display;
             const disp = &self.displays.displays[@intCast(idx)];

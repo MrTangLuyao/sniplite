@@ -5,6 +5,33 @@
 #include <assert.h>
 #include <stdio.h>
 
+static void recording_rows(RecHdr *lut)
+{
+    /* Partial final stripe, padded rows and all four desktop orientations. */
+    const int w = 1280, h = 722, n = w * h;
+    rec_hdr_start_workers(lut, 640, 360);
+    assert(!lut->work);
+    rec_hdr_start_workers(lut, w, h);
+    if (!lut->work) return;
+    const int pitch = (w + 8) * 4, swapped = (h + 8) * 4;
+    uint16_t *pixels = mem_alloc(swapped * w * 2), *serial = mem_alloc(n * 3), *parallel = mem_alloc(n * 3);
+    assert(pixels && serial && parallel);
+    for (int i = 0; i < swapped * w; ++i) pixels[i] = (uint16_t)(0x2000 + i % 0x2800);
+    const int step[][2] = {{4, pitch}, {-swapped, 4}, {-4, -pitch}, {swapped, -4}};
+    for (size_t i = 0; i < COUNTOF(step); ++i) {
+        ptrdiff_t dx = step[i][0], dy = step[i][1];
+        const uint16_t *src = pixels - MINI(dx, 0) * (w - 1) - MINI(dy, 0) * (h - 1);
+        rec_p010(lut, src, dx, dy, serial, serial + n, w, w, h, 1, false);
+        rec_hdr_background(lut, src, dx, dy, parallel);
+        assert(!memcmp(serial, parallel, n * 3));
+    }
+    CloseThreadpoolWork(lut->work);
+    lut->work = NULL;
+    mem_free(pixels);
+    mem_free(serial);
+    mem_free(parallel);
+}
+
 static void recording(void)
 {
     /* One scRGB block at 0, 80, 160 and 320 nits. Check both axes and
@@ -20,6 +47,7 @@ static void recording(void)
     assert(out[1] < out[2] && out[2] < out[3] && out[3] < (940 << 6));
     assert(rotated[0] == out[2] && rotated[1] == out[0] && rotated[2] == out[3] && rotated[3] == out[1]);
     for (int i = 0; i < 6; ++i) assert(!(out[i] & 63));
+    recording_rows(lut);
     mem_free(lut);
 
     /* A synthetic Main10 SPS. An outer PQ tag must not override HLG. */

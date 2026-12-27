@@ -4,6 +4,13 @@
 typedef struct {
     float linear[65536], srgb[256], pq[41 * 512 + 1];
     uint32_t black[REC_TILE * REC_TILE], white[REC_TILE * REC_TILE];
+    PTP_WORK work;
+    DWORD workers;
+    volatile LONG next_row;
+    int width, height;
+    const uint16_t *src;
+    uint16_t *dst;
+    ptrdiff_t dx, dy;
 } RecHdr;
 
 static void rec_hdr_init(RecHdr *t)
@@ -82,4 +89,42 @@ static void rec_p010(const RecHdr *t, const uint16_t *src, ptrdiff_t dx, ptrdiff
             uv[at+1] = (uint16_t)(512.5f + cr * (224.f / 1.4746f)) << 6;
         }
     }
+}
+
+/* Even row boundaries keep both the luma and the shared chroma rows disjoint. */
+static void CALLBACK rec_hdr_rows(PTP_CALLBACK_INSTANCE instance, void *context, PTP_WORK work)
+{
+    (void)instance;
+    (void)work;
+    RecHdr *t = context;
+    int y, w = t->width;
+    while ((y = InterlockedExchangeAdd(&t->next_row, 32)) < t->height) {
+        rec_p010(t, t->src + y * t->dy, t->dx, t->dy, t->dst + (size_t)y * w,
+                 t->dst + (size_t)(t->height + y / 2) * w, w, w, MINI(32, t->height - y), 1, false);
+    }
+}
+
+static void rec_hdr_start_workers(RecHdr *t, int w, int h)
+{
+    if ((size_t)w * h < 1280 * 720 || h < 128) return;
+    SYSTEM_INFO cpu;
+    GetSystemInfo(&cpu);
+    if (cpu.dwNumberOfProcessors < 2) return;
+    t->width = w;
+    t->height = h;
+    t->workers = MINI(4, cpu.dwNumberOfProcessors) - 1;
+    t->work = CreateThreadpoolWork(rec_hdr_rows, t, NULL);
+}
+
+static void rec_hdr_background(RecHdr *t, const uint16_t *src, ptrdiff_t dx, ptrdiff_t dy, uint16_t *dst)
+{
+    t->src = src;
+    t->dx = dx;
+    t->dy = dy;
+    t->dst = dst;
+    t->next_row = 0;
+    for (DWORD i = 0; i < t->workers; ++i) SubmitThreadpoolWork(t->work);
+    rec_hdr_rows(NULL, t, NULL);
+    /* Finish before drawing the cursor, unmapping DXGI or handing the buffer to MF. */
+    WaitForThreadpoolWorkCallbacks(t->work, FALSE);
 }

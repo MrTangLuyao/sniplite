@@ -656,8 +656,8 @@ test "edited scrolls remember the marked full page without replacing the last de
     var s = Session.init(alloc, &platform, &cfg);
     defer s.deinit();
     s.last_region = mixed;
-    const Output = enum { copy, dialog, quick, pin, replace };
-    for ([_]Output{ .copy, .dialog, .quick, .pin, .replace }) |output| {
+    const Output = enum { copy, dialog, quick, pin, replace, command };
+    for ([_]Output{ .copy, .dialog, .quick, .pin, .replace, .command }) |output| {
         try expect(s.begin_pin_edit(.{ .left = 16, .top = 8, .right = 48, .bottom = 104 }));
         s.displays.pin_size = .{ .width = 64, .height = 192 };
         s.displays.pin_pixels = &f.hdr;
@@ -680,10 +680,16 @@ test "edited scrolls remember the marked full page without replacing the last de
             },
             .quick => try expect(s.finish_quick_save()),
             .pin, .replace => s.trigger_toolbar_button(.action_pin),
+            .command => {
+                s.scroll_reply = .{ .sink = Fixture.sink, .ctx = &f, .display = 0, .region = mixed };
+                s.trigger_toolbar_button(.action_ok);
+            },
         }
         try expect(!s.is_active() and s.last_region.equals(mixed) and s.last_screen.is_empty());
         if (output == .replace) {
             try equal(0, f.seen);
+        } else if (output == .command) {
+            try expect(f.seen == 1 and f.box.width() == 64 and f.box.height() == 192 and s.scroll_reply == null);
         } else {
             const cmd: t.HistoryCommand = if (output == .pin) .add_pin else .add;
             try expect(f.seen == 1 and f.index == @backingInt(cmd));
