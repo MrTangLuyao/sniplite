@@ -14,6 +14,7 @@ extern "C" {
 #endif
 
 #define SNIP_HOTKEY_COUNT 13
+int32_t snip_core_history_direction(uint32_t key, uint32_t modifiers);
 unsigned snip_core_history_mode(void);
 bool snip_core_mcp_enabled(void);
 

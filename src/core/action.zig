@@ -24,6 +24,21 @@ pub const Action = enum(c_int) {
     restore_pin = 17,
 };
 
+// Shared by the capture overlay and both native history windows.
+pub fn history_direction(key: u32, modifiers: u32) i32 {
+    if (modifiers == types.MOD_ALT) return switch (key) {
+        38 => -1, // Up
+        40 => 1, // Down
+        else => 0,
+    };
+    if (modifiers != 0) return 0;
+    return switch (key) {
+        33, 188 => -1, // PgUp, comma
+        34, 190 => 1, // PgDn, period
+        else => 0,
+    };
+}
+
 pub const HOTKEY_COUNT = 13;
 pub const TemporaryKeys = [HOTKEY_COUNT][32]u8;
 

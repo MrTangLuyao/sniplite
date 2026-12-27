@@ -139,7 +139,7 @@ pub const Config = struct {
     pin_border: bool = true,
     pin_shadow: bool = true,
     keep_history: bool = true,
-    save_history: bool = false,
+    cache_history_on_disk: bool = true,
 
     // Record
     rec_follow_save_dir: bool = true,
@@ -290,7 +290,6 @@ pub const Config = struct {
                 self.pin_border = def.pin_border;
                 self.pin_shadow = def.pin_shadow;
                 self.keep_history = def.keep_history;
-                self.save_history = def.save_history;
             },
             3 => {
                 self.rec_follow_save_dir = def.rec_follow_save_dir;

@@ -230,34 +230,53 @@ void win_pin_layer_close(struct win_pin_layer **ptr) {
     free(s);
 }
 
-struct win_pin_layer *win_pin_layer_open(HWND hwnd, const uint16_t *pixels, int w, int h) {
-    struct win_pin_layer *s = calloc(1, sizeof(*s));
-    if (!s) return NULL;
-    s->library = LoadLibraryExW(L"d3d11.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    ID3D11Device *gpu = s->library ? win_pin_device(s->screens, &s->count) : NULL;
-    if (!gpu || !(s->present = open_device(gpu, false))) goto fail;
-    Device *dev = s->present->dev;
-    s->width = w;
-    s->height = h;
-    if (FAILED(dev->vt->surface(dev, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_ALPHA_MODE_IGNORE, &s->surface)) ||
-        FAILED(dev->vt->target(dev, hwnd, TRUE, &s->target)) || FAILED(dev->vt->visual(dev, &s->root)) ||
-        FAILED(s->target->vt->root(s->target, s->root))) goto fail;
+/* A new HDR page can reuse the existing target, visuals and device.
+ * Only the backing surface depends on the dimensions of the image. */
+static bool upload_pin(struct win_pin_layer *s, const uint16_t *pixels, int w, int h) {
+    if (!s->surface || s->width != w || s->height != h) {
+        Device *dev = s->present->dev;
+        Surface *surface;
+        if (FAILED(dev->vt->surface(dev, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_ALPHA_MODE_IGNORE, &surface)))
+            return false;
+        scene_release(s->surface);
+        s->surface = surface;
+        s->width = w;
+        s->height = h;
+    }
     POINT offset;
     ID3D11Texture2D *dst;
-    if (FAILED(s->surface->vt->begin(s->surface, NULL, &texture, (void **)&dst, &offset))) goto fail;
+    if (FAILED(s->surface->vt->begin(s->surface, NULL, &texture, (void **)&dst, &offset))) return false;
+    ID3D11Device *gpu;
+    ID3D11Texture2D_GetDevice(dst, &gpu);
     ID3D11DeviceContext *dc;
     ID3D11Device_GetImmediateContext(gpu, &dc);
     D3D11_BOX box = {offset.x, offset.y, 0, offset.x + w, offset.y + h, 1};
     ID3D11DeviceContext_UpdateSubresource(dc, (ID3D11Resource *)dst, 0, &box, pixels, w * 8, 0);
     scene_release(dc);
+    scene_release(gpu);
     scene_release(dst);
-    if (FAILED(s->surface->vt->end(s->surface))) goto fail;
+    return SUCCEEDED(s->surface->vt->end(s->surface));
+}
+
+void win_pin_layer_update(struct win_pin_layer **ptr, HWND hwnd, const uint16_t *pixels, int w, int h) {
+    if (*ptr) {
+        if (upload_pin(*ptr, pixels, w, h)) return;
+        win_pin_layer_close(ptr);
+    }
+    struct win_pin_layer *s = calloc(1, sizeof(*s));
+    if (!s) return;
+    s->library = LoadLibraryExW(L"d3d11.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    ID3D11Device *gpu = s->library ? win_pin_device(s->screens, &s->count) : NULL;
+    if (gpu) s->present = open_device(gpu, false);
     scene_release(gpu);
-    return s;
+    if (!s->present) goto fail;
+    Device *dev = s->present->dev;
+    if (FAILED(dev->vt->target(dev, hwnd, TRUE, &s->target)) || FAILED(dev->vt->visual(dev, &s->root)) ||
+        FAILED(s->target->vt->root(s->target, s->root)) || !upload_pin(s, pixels, w, h)) goto fail;
+    *ptr = s;
+    return;
 fail:
-    scene_release(gpu);
     win_pin_layer_close(&s);
-    return NULL;
 }
 
 /* Dragging inside one screen needs no composition commit. At a boundary

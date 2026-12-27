@@ -140,7 +140,6 @@ const WidgetId = enum(u16) {
     pin_border = 302,
     pin_shadow = 303,
     keep_history,
-    save_history,
     clear_history,
     // Record
     rec_follow = 400,
@@ -461,8 +460,8 @@ pub const PrefsUi = struct {
                 self.add_choice(.checkbox, x0, &y, pane_w, row_h, gap, .pin_shadow, locale.tr(.pin_shadow), cfg.pin_shadow);
                 y += dip(scale, 10);
                 self.add_heading_help(platform, x0, &y, pane_w, scale, locale.tr(.capture_history), locale.tr(.history_hint));
-                self.add_choice(.checkbox, x0, &y, pane_w, row_h, gap, .keep_history, locale.tr(.keep_history), cfg.keep_history);
-                if (cfg.keep_history) self.add_choice(.checkbox, x0, &y, pane_w, row_h, gap, .save_history, locale.tr(.save_history), cfg.save_history);
+                const hint = locale.tr(if (cfg.cache_history_on_disk) .history_disk_hint else .history_memory_hint);
+                self.add_check_help(platform, x0, &y, pane_w, row_h, gap, scale, .keep_history, locale.tr(.keep_history), cfg.keep_history, hint);
                 self.add_button(x0, &y, dip(scale, 176), row_h, gap, .clear_history, locale.tr(.clear_history));
             },
             3 => if (@import("features").record) {
@@ -1220,11 +1219,7 @@ pub const PrefsUi = struct {
             .pin_top => cfg.pin_always_on_top = !cfg.pin_always_on_top,
             .pin_text => cfg.pin_text_enabled = !cfg.pin_text_enabled,
             .pin_border => cfg.pin_border = !cfg.pin_border,
-            .keep_history => {
-                cfg.keep_history = !cfg.keep_history;
-                if (!cfg.keep_history) cfg.save_history = false;
-            },
-            .save_history => cfg.save_history = !cfg.save_history,
+            .keep_history => cfg.keep_history = !cfg.keep_history,
             .pin_shadow => cfg.pin_shadow = !cfg.pin_shadow,
             .rec_follow => cfg.rec_follow_save_dir = true,
             .rec_custom => cfg.rec_follow_save_dir = false,

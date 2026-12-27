@@ -175,7 +175,7 @@ test "direct HDR saves update history and restore the selection only on success"
     platform.hdr_output = Host.save;
     platform.history = Host.history;
     var cfg = Config{ .hdr_output = true, .quick_save_selection = false };
-    try expect(cfg.keep_history and !cfg.save_history);
+    try expect(cfg.keep_history and cfg.cache_history_on_disk);
     var s = Session.init(alloc, &platform, &cfg);
     defer s.deinit();
     try expect(s.begin_region(mixed));
@@ -516,4 +516,70 @@ test "native SDR crops leave the desktop unmapped until a PNG needs HDR" {
     try expect(s.prepare_hdr(d));
     try expect(d.hdr_rgba16f == @as([*]const u16, @ptrCast(&f.raw)));
     s.cancel();
+}
+
+test "Alt Up opens history and Alt Down browses forward without changing plain arrows" {
+    const direction = @import("core/action.zig").history_direction;
+    const Host = struct {
+        fn history(ctx: ?*anyopaque, cmd: i32, _: ?[*]const u32, _: i32, _: i32) callconv(.c) bool {
+            const f = Fixture.get(ctx);
+            if (cmd == 5) f.seen += 1;
+            return cmd == 6 and f.png;
+        }
+    };
+    var f = Fixture{};
+    var platform = f.platform();
+    platform.history = Host.history;
+    var cfg = Config{};
+    var s = Session.init(alloc, &platform, &cfg);
+    defer s.deinit();
+    for ([_]u32{ 33, 188, 38 }) |key| {
+        const mods = if (key == 38) t.MOD_ALT else 0;
+        try equal(-1, direction(key, mods));
+        try expect(s.begin(.edit));
+        f.png = false;
+        s.on_key(&.{ .virtual_key = key, .modifiers = mods, .is_down = true });
+        try expect(s.is_active());
+        f.png = true;
+        s.on_key(&.{ .virtual_key = key, .modifiers = mods, .is_down = true });
+        try expect(!s.is_active());
+    }
+    try equal(3, f.seen);
+    try equal(1, direction(40, t.MOD_ALT));
+    try equal(1, direction(34, 0));
+    try equal(1, direction(190, 0));
+    try equal(0, direction(38, 0));
+    try equal(0, direction(40, 0));
+    try equal(0, direction(38, t.MOD_SHIFT | t.MOD_ALT));
+    try equal(0, direction(40, t.MOD_CTRL | t.MOD_ALT));
+}
+
+test "only a successfully created pin marks its screenshot as the source" {
+    const Host = struct {
+        fn pin(ctx: ?*anyopaque, _: i32, _: Rect, _: [*]const u32, _: i32, _: i32, _: i32) callconv(.c) bool {
+            return Fixture.get(ctx).png;
+        }
+        fn history(ctx: ?*anyopaque, cmd: i32, pixels: ?[*]const u32, _: i32, _: i32) callconv(.c) bool {
+            const f = Fixture.get(ctx);
+            if (pixels == null) return false;
+            f.seen += 1;
+            f.index = cmd;
+            return true;
+        }
+    };
+    var f = Fixture{};
+    var platform = f.platform();
+    platform.pin_create = Host.pin;
+    platform.history = Host.history;
+    var cfg = Config{};
+    var s = Session.init(alloc, &platform, &cfg);
+    defer s.deinit();
+    try expect(s.begin_region(mixed));
+    const key = s.pin_shortcut();
+    const event = t.KeyEvent{ .virtual_key = key.key, .modifiers = key.modifiers, .is_down = true };
+    s.on_key(&event);
+    try expect(s.is_active() and f.seen == 0);
+    f.png = true;
+    s.on_key(&event);
+    try expect(!s.is_active() and f.seen == 1 and f.index == @backingInt(t.HistoryCommand.add_pin));
 }

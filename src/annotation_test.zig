@@ -730,3 +730,28 @@ test "PQ RGB16 expands in place at absolute luminance and preserves wide gamut" 
     try std.testing.expectEqualSlices(u8, &.{ 16, 2 }, png[24..26]);
     try std.testing.expectEqualSlices(u8, "cICP\x09\x10\x00\x01", png[37..45]);
 }
+
+test "pin history shows the configured storage hint without a second checkbox" {
+    for ([_]bool{ false, true }) |permissions| {
+        for ([_]bool{ false, true }) |disk| {
+            var cfg = config.Config{ .language = .zh_cn, .cache_history_on_disk = disk };
+            var ui = @import("ui/views/preferences.zig").PrefsUi{ .include_permissions_page = permissions };
+            ui.set_page(2);
+            ui.layout(&cfg, &.{}, 714, 575, 1);
+            var found = false;
+            for (ui.widgets[0..ui.widget_count], 0..) |w, i| {
+                if (w.id != .keep_history) continue;
+                try std.testing.expectEqualStrings("启用贴图历史回溯", w.label);
+                const hint = ui.widgets[i + 1];
+                try expect(hint.kind == .help and hint.rect.left >= w.rect.right);
+                try expect(std.mem.indexOf(u8, hint.hint, if (disk) "硬盘" else "仅保存在内存") != null);
+                try expect(ui.widgets[i + 2].id == .clear_history);
+                var changed = false;
+                _ = ui.on_mouse(&cfg, .down, w.rect.left + 4, w.rect.top + 4, 0, 0, &changed);
+                try expect(changed and !cfg.keep_history and cfg.cache_history_on_disk == disk);
+                found = true;
+            }
+            try expect(found);
+        }
+    }
+}

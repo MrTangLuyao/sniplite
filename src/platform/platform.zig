@@ -10,6 +10,8 @@ pub const MAX_DISPLAYS = 16;
 pub const MAX_SNAP_RECTS = 64;
 pub const PALETTE_SIZE = 8;
 
+pub const HistoryCommand = enum(i32) { add, shutdown, clear, settings, restore, latest, available, startup, add_pin };
+
 // Integer 2D point in physical display pixels.
 pub const Point = extern struct {
     x: i32 = 0,

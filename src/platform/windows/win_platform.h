@@ -123,7 +123,7 @@ bool win_scene_close(struct win_scene **, bool reuse);
 bool win_scene_present(win_display_slot_t *);
 struct win_pin_layer;
 void win_pin_layer_close(struct win_pin_layer **layer);
-struct win_pin_layer *win_pin_layer_open(HWND hwnd, const uint16_t *pixels, int w, int h);
+void win_pin_layer_update(struct win_pin_layer **ptr, HWND hwnd, const uint16_t *pixels, int w, int h);
 bool win_pin_layer_place(struct win_pin_layer *layer, RECT view, RECT image, RECT badge, bool border);
 bool win_pin_layer_move(struct win_pin_layer *layer, RECT view);
 void win_queue_pixels(win_display_slot_t *);
@@ -277,6 +277,7 @@ bool win_pin_create(void *ctx,
                     int32_t stride);
 void win_pin_toggle_all(void *ctx);
 void win_watch_pin_order(void);
+void win_pin_keys(win_context_t *win, bool enabled);
 void win_pin_restore_order(win_context_t *win);
 #if SNIP_HAS_MCP
 bool win_mcp_copy_config(void);

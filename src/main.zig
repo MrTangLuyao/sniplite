@@ -160,6 +160,7 @@ pub export fn snip_core_init(platform: ?*const types.Platform) callconv(.c) bool
     app.load_settings(state, false);
     state.session = overlay.OverlaySession.init(std.heap.c_allocator, &state.platform, &state.cfg);
     state.prefs.temporary = &state.session.temporary;
+    _ = state.session.recall(.startup);
     return true;
 }
 
@@ -178,6 +179,7 @@ pub export fn snip_core_config_snapshot(out: [*]u8, capacity: usize) callconv(.c
 pub export fn snip_core_reload_config() callconv(.c) void {
     const state = &(core_state orelse return);
     app.load_settings(state, true);
+    _ = state.session.recall(.settings);
 }
 
 pub export fn snip_core_mcp_enabled() callconv(.c) bool {
@@ -185,9 +187,13 @@ pub export fn snip_core_mcp_enabled() callconv(.c) bool {
     return @import("features").mcp and state.cfg.mcp_enabled;
 }
 
+pub export fn snip_core_history_direction(key: u32, modifiers: u32) callconv(.c) i32 {
+    return actions.history_direction(key, modifiers);
+}
+
 pub export fn snip_core_history_mode() callconv(.c) u32 {
     const state = &(core_state orelse return 0);
-    return if (!state.cfg.keep_history) 0 else if (state.cfg.save_history) 2 else 1;
+    return if (!state.cfg.keep_history) 0 else if (state.cfg.cache_history_on_disk) 2 else 1;
 }
 
 // Release all resources held by the shared core.
@@ -955,7 +961,8 @@ pub export fn snip_core_stitch_finish(output_mode: i32, display_index: i32, fram
         }
     }
     if (ok and output_mode >= 0 and output_mode <= 2 and state.cfg.keep_history and state.session.scroll_reply == null) {
-        if (state.platform.history) |store| _ = store(state.platform.context, 0, st.result_pixels().ptr, @intCast(st.width), @intCast(st.total_rows()));
+        const cmd: types.HistoryCommand = if (output_mode == 2) .add_pin else .add;
+        if (state.platform.history) |store| _ = store(state.platform.context, @backingInt(cmd), st.result_pixels().ptr, @intCast(st.width), @intCast(st.total_rows()));
     }
     if (ok and output_mode == 5) {
         // Move the allocation, including its leading rows, without a second

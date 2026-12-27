@@ -70,6 +70,14 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run shared core tests");
     const nsis = b.option([]const u8, "makensis", "Path to the NSIS compiler");
     const selected = edition orelse .installer;
+    const recall_tests = b.addExecutable(.{
+        .name = "recall_test",
+        .root_module = b.createModule(.{ .target = target, .link_libc = true, .optimize = .small }),
+    });
+    recall_tests.root_module.addIncludePath(b.path("include"));
+    recall_tests.root_module.addCSourceFile(.{ .file = b.path("src/platform/recall_test.c") });
+    if (target.result.os.tag == .windows) recall_tests.root_module.linkSystemLibrary("user32", .{});
+    test_step.dependOn(&b.addRunArtifact(recall_tests).step);
     if (target.result.os.tag == .windows) {
         const hdr_tests = b.addExecutable(.{
             .name = "win_hdr_test",

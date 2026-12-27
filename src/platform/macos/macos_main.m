@@ -83,7 +83,7 @@ static const uint8_t mac_keys[] = {
     [0x70] = kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7,
     kVK_F8, kVK_F9, kVK_F10, kVK_F11, kVK_F12, kVK_F13, kVK_F14, kVK_F15,
     kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20,
-    [192] = kVK_ANSI_Grave
+    [188] = kVK_ANSI_Comma, [190] = kVK_ANSI_Period, [192] = kVK_ANSI_Grave
 };
 
 /* Carbon uses zero for A. An unsupported INI key must never grab it. */
@@ -354,6 +354,7 @@ static OSStatus hotkey_handler(EventHandlerCallRef next, EventRef event, void *u
     if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof(id), NULL, &id) == noErr) {
         bool down = GetEventKind(event) == kEventHotKeyPressed;
         if (id.signature == 'SNIP' && down) dispatch_hotkey(id.id);
+        if (id.signature == 'SNPH' && down) macos_pin_page(id.id);
         if (id.signature == 'SNLN' && down) macos_long_hotkey(id.id);
 #if SNIP_HAS_RECORD
         if (id.signature == 'SNPR' && pause_key && id.id == pause_generation && pause_down != down) {
@@ -375,6 +376,7 @@ static void sync_hotkeys(bool suspend) {
         return;
     }
     suspend = suspend || g_hotkeys_disabled || g_yielding;
+    macos_pin_keys(false);
     snip_hotkey_t wanted[SNIP_HOTKEY_COUNT] = {0};
     for (int i = 0; i < SNIP_HOTKEY_COUNT; i++) {
         if (!suspend) wanted[i] = snip_core_hotkey(i);
@@ -417,6 +419,7 @@ static void sync_hotkeys(bool suspend) {
         for (uint32_t i = 0; i < SNIP_HOTKEY_COUNT; ++i)
             if (shortcut_active(i)) failures &= ~(1u << i);
     }
+    macos_pin_keys(true);
     macos_record_stop_available(item.visible || shortcut_active(SNIP_HOTKEY_RECORD));
     snip_core_hotkey_errors(failures);
 }

@@ -1066,13 +1066,13 @@ pub const OverlaySession = struct {
         self.flush_layers();
     }
 
-    pub fn recall(self: *OverlaySession, cmd: enum(i32) { shutdown = 1, clear, settings, restore, latest, available }) bool {
+    pub fn recall(self: *OverlaySession, cmd: types.HistoryCommand) bool {
         if (cmd == .clear or (cmd == .settings and !self.cfg.keep_history)) self.last_region = .{};
         const history = self.platform.history orelse return false;
         return history(self.platform.context, @backingInt(cmd), null, 0, 0);
     }
 
-    fn remember_capture(self: *OverlaySession, image: ?capture_image.Image) void {
+    fn remember_capture(self: *OverlaySession, image: ?capture_image.Image, cmd: types.HistoryCommand) void {
         if (self.pin_edit or self.sink != null) return;
         if (self.is_active() and !self.selection.is_empty()) {
             self.last_region = self.selection;
@@ -1084,11 +1084,11 @@ pub const OverlaySession = struct {
         // A direct HDR save has no clipboard bitmap. Give the host a chance
         // to store the frozen linear frame before making a compatibility copy.
         const img = image orelse blk: {
-            if (history(ctx, 0, null, self.selection.width(), self.selection.height())) return;
+            if (history(ctx, @backingInt(cmd), null, self.selection.width(), self.selection.height())) return;
             break :blk self.build_output_image() orelse return;
         };
         defer if (image == null) self.allocator.free(img.pixels);
-        _ = history(ctx, 0, img.pixels.ptr, img.width, img.height);
+        _ = history(ctx, @backingInt(cmd), img.pixels.ptr, img.width, img.height);
     }
 
     fn restore_region(self: *OverlaySession) void {
@@ -1408,9 +1408,9 @@ pub const OverlaySession = struct {
             }
         }
         var binding = self.cfg.editor_binding(event);
-        if (binding == .none and self.phase == .choosing and self.intent == .edit and event.modifiers == 0 and self.sink == null) {
-            if (event.virtual_key == 'R' and !self.last_region.is_empty()) return self.restore_region();
-            if ((event.virtual_key == 33 or event.virtual_key == 188) and self.recall(.available)) {
+        if (binding == .none and self.phase == .choosing and self.intent == .edit and self.sink == null) {
+            if (event.modifiers == 0 and event.virtual_key == 'R' and !self.last_region.is_empty()) return self.restore_region();
+            if (commands.history_direction(event.virtual_key, event.modifiers) < 0 and self.recall(.available)) {
                 self.cancel();
                 _ = self.recall(.latest);
                 return;
@@ -2974,7 +2974,7 @@ pub const OverlaySession = struct {
         defer self.allocator.free(img.pixels);
         if (scrolling) {
             if (!self.send_scroll(img.pixels, img.width, img.height)) return;
-            self.remember_capture(img);
+            self.remember_capture(img, .add);
         } else {
             const idx = self.active_display;
             const disp = &self.displays.displays[@intCast(idx)];
@@ -3118,7 +3118,7 @@ pub const OverlaySession = struct {
             const h = if (self.pin_edit) self.displays.pin_size.height else self.selection.height();
             if (!send(ctx, png.ptr, png.len, @backingInt(dest), if (sdr) |img| img.pixels.ptr else null, w, h)) return false;
             if (!self.is_active() or self.stream.session != session) return true;
-            self.remember_capture(sdr);
+            self.remember_capture(sdr, .add);
             if (dest != .clipboard or !also_save) return true;
             self.end_output(dest);
             _ = send(ctx, png.ptr, png.len, @backingInt(Destination.automatic), null, w, h);
@@ -3130,21 +3130,21 @@ pub const OverlaySession = struct {
             .clipboard => {
                 const copy = self.platform.clipboard_write_image orelse return false;
                 if (!copy(ctx, img.pixels.ptr, img.width, img.height, img.width)) return false;
-                self.remember_capture(img);
+                self.remember_capture(img, .add);
                 if (!also_save) return true;
                 self.end_output(dest);
             },
             .dialog => {
                 const save = self.platform.image_save_dialog orelse return false;
                 const ok = save(ctx, "", img.pixels.ptr, img.width, img.height, img.width);
-                if (ok and self.is_active() and self.stream.session == session) self.remember_capture(img);
+                if (ok and self.is_active() and self.stream.session == session) self.remember_capture(img, .add);
                 return ok;
             },
             .automatic => {},
         }
         const save = self.platform.image_save_file orelse return dest == .clipboard;
         const ok = save(ctx, "", format, img.pixels.ptr, img.width, img.height, img.width);
-        if (ok and dest == .automatic) self.remember_capture(img);
+        if (ok and dest == .automatic) self.remember_capture(img, .add);
         return ok or dest == .clipboard;
     }
 
@@ -3167,7 +3167,7 @@ pub const OverlaySession = struct {
         const ctx = self.platform.context;
         if (!create(ctx, self.output_index(), self.output_rect(), img.pixels.ptr, img.width, img.height, img.width)) return;
         if (!self.is_active() or session != self.stream.session) return;
-        self.remember_capture(img);
+        self.remember_capture(img, .add_pin);
         self.emit(.output, @backingInt(toolbar.ToolbarButtonId.action_pin));
         self.close_capture(.pin);
         if (!save) return;

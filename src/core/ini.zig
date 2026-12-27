@@ -63,7 +63,7 @@ const Key = enum(u8) {
     pin_border,
     pin_shadow,
     keep_history,
-    save_history,
+    cache_history_on_disk,
     rec_dir,
     rec_previous,
     last_dir,
@@ -110,8 +110,8 @@ const flags = [_]struct { Key, Text }{
     .{ .rec_cursor, "rec_cursor" },                   .{ .rec_click_fx, "rec_click_fx" },                .{ .rec_toolbar, "rec_toolbar" },
     .{ .rec_include_toolbar, "rec_include_toolbar" }, .{ .color_hex, "picker_hex_default" },             .{ .picker_live, "picker_live" },
     .{ .ocr_accurate, "ocr_accurate" },               .{ .ocr_enabled, "ocr_enabled" },                  .{ .hotkey_priority, "hotkey_priority" },
-    .{ .ocr_preserve_table, "ocr_preserve_table" },   .{ .mcp_enabled, "mcp_enabled" },                  .{ .keep_history, "keep_history" },
-    .{ .save_history, "save_history" },               .{ .block_fullscreen, "yield_hotkey_fullscreen" }, .{ .quick_save_selection, "quick_save_selection" },
+    .{ .ocr_preserve_table, "ocr_preserve_table" },   .{ .mcp_enabled, "mcp_enabled" },                  .{ .cache_history_on_disk, "cache_history_on_disk" },
+    .{ .keep_history, "keep_history" },               .{ .block_fullscreen, "yield_hotkey_fullscreen" }, .{ .quick_save_selection, "quick_save_selection" },
 };
 const hk = std.meta.fieldNames(Key).len;
 const bind = hk + hotkeys.len;
@@ -491,6 +491,7 @@ const Entries = struct {
     values: [count]?Text = @splat(null),
     order: [count]u8 = undefined,
     repair: [config.HOTKEY_COUNT]bool = @splat(false),
+    legacy_history: bool = false,
     len: usize = 0,
 
     fn load(self: *Entries, cfg: *Config, section: Text, preview: bool) void {
@@ -498,6 +499,7 @@ const Entries = struct {
         var lines = Lines{ .text = section };
         while (lines.next()) |line| {
             const entry = Entry.read(line) orelse continue;
+            if (eq(entry.key, "save_history")) self.legacy_history = true;
             if (quick == null and eq(entry.key, "quick_dir")) quick = entry.value;
             const id = (if (preview) preview_key(entry.key) else key_id(entry.key)) orelse continue;
             if (self.values[id] != null) continue;
@@ -570,6 +572,22 @@ const Output = struct {
         self.len += value.len;
     }
 
+    // The retired exit setting must never choose the temporary storage mode.
+    fn drop_legacy_history(self: *Output, start: usize) void {
+        var lines = Lines{ .text = self.buf[start..self.len] };
+        self.len = start;
+        while (true) {
+            const pos = lines.pos;
+            const line = lines.next() orelse break;
+            if (Entry.read(line)) |entry| {
+                if (eq(entry.key, "save_history")) continue;
+            }
+            const raw = lines.text[pos..lines.pos];
+            std.mem.copyForwards(u8, self.buf[self.len..][0..raw.len], raw);
+            self.len += raw.len;
+        }
+    }
+
     fn newline(self: *Output, eol: Text) !void {
         if (self.len != 0 and self.buf[self.len - 1] != '\n' and self.buf[self.len - 1] != '\r') try self.add(eol);
     }
@@ -619,6 +637,7 @@ pub fn merge(cfg: *const Config, baseline: ?*const Config, original: Text, buf: 
             start = pos + raw.len;
         }
         try out.add(text[start..s.end]);
+        if (entries.legacy_history) out.drop_legacy_history(prefix + s.start - s.preamble);
     } else {
         // Import the numeric preview once. Only its known keys are replaced.
         try out.add(text[s.preamble..if (s.kind == .preview) s.header else s.end]);

@@ -171,3 +171,27 @@ test "Umi-OCR requires an IP literal and a decimal TCP port" {
         try equal("127.0.0.1:1224", cfg.umi_ocr_address.slice());
     }
 }
+
+test "disk history defaults on independently of legacy persistence and the master switch" {
+    var buf: [16384]u8 = undefined;
+    for ([_][]const u8{ "0", "1" }) |previous| {
+        const old = try std.fmt.bufPrint(buf[0..512], "[sniplite]\nkeep_history=0\nsave_history={s}\n", .{previous});
+        var cfg = config.Config{};
+        ini.parse(&cfg, old);
+        try expect(!cfg.keep_history and cfg.cache_history_on_disk);
+        const initial = cfg;
+        cfg.keep_history = true;
+        const merged = try ini.merge(&cfg, &initial, old, buf[512..]);
+        try expect(std.mem.indexOf(u8, merged, "save_history=") == null);
+        try expect(std.mem.indexOf(u8, merged, "keep_history=1") != null);
+        cfg.cache_history_on_disk = false;
+        const text = try ini.format(&cfg, buf[512..]);
+        try expect(std.mem.indexOf(u8, text, "cache_history_on_disk=0") != null);
+        try expect(std.mem.indexOf(u8, text, "save_history=") == null);
+        var copy = config.Config{};
+        ini.parse(&copy, text);
+        try expect(copy.keep_history and !copy.cache_history_on_disk);
+        copy.restore_page_defaults(2);
+        try expect(copy.keep_history and !copy.cache_history_on_disk);
+    }
+}

@@ -113,6 +113,7 @@ static bool sync_hotkeys(bool suspend) {
     /* A one-shot capture has no resident bindings. Its recording still owns
      * the temporary pause key until it finishes or yields to another app. */
     bool resident = !suspend && !g_win_ctx.transient;
+    win_pin_keys(&g_win_ctx, false);
     snip_hotkey_t wanted[SNIP_HOTKEY_COUNT] = {0};
     HWND hwnd = g_win_ctx.daemon_hwnd;
     DWORD priority[SNIP_HOTKEY_COUNT] = {0};
@@ -162,6 +163,7 @@ static bool sync_hotkeys(bool suspend) {
         failures &= ~busy;
         busy = 0;
     }
+    win_pin_keys(&g_win_ctx, true);
     win_record_stop_available(g_tray_visible || g_registered[SNIP_HOTKEY_RECORD].key);
     snip_core_hotkey_errors(failures);
     if (g_unavailable != failures) {

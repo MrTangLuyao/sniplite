@@ -221,6 +221,8 @@ bool macos_pin_create(void *ctx,
 bool macos_pin_image(macos_context_t *mac, int display, snip_rect_t frame, const uint32_t *px,
                      int w, int h, int stride, bool fit);
 void macos_pin_toggle_all(void *ctx);
+void macos_pin_keys(bool enabled);
+void macos_pin_page(unsigned token);
 void macos_pin_close_all(macos_context_t *mac);
 void macos_notice(NSString *message);
 void macos_command_notice(NSString *path, NSString *text);
