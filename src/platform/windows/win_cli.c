@@ -91,6 +91,12 @@ static bool valid_rect(snip_rect_t r) {
            r.left < r.right && r.top < r.bottom;
 }
 
+static bool wants_png(const request_t *r) {
+    if (r->flags & (CLIP | FOLDER)) return true;
+    const wchar_t *ext = wcsrchr(r->path, L'.');
+    return ext && eq(ext, L".png");
+}
+
 static bool local_image(const wchar_t *path, bool folder) {
     if (!path[0]) return true;
     if (path[MAX_PATH-1] || !((path[0] >= L'A' && path[0] <= L'Z') ||
@@ -502,9 +508,9 @@ static int recognize(win_context_t *win, request_t *req, HWND caller) {
         extern bool win_read_image(const WCHAR *, snip_capture_sink_t, void *);
         win_read_image(req->path,recognize_pixels,win);
     } else if (req->flags & SNIP_ARG_SELECTION) {
-        snip_core_cli_export(recognize_pixels,win);
+        snip_core_cli_export_image(recognize_pixels,win,false);
     } else if (req->flags & (FULL|REGION)) {
-        snip_core_capture_to(req->flags & FULL,req->flags & REGION ? &req->rect : NULL,recognize_pixels,win);
+        snip_core_capture_image(req->flags & FULL,req->flags & REGION ? &req->rect : NULL,recognize_pixels,win,false);
     }
     if (text_job.queued) return PENDING;
     memset(&text_job,0,sizeof(text_job));
@@ -564,7 +570,7 @@ static int dispatch(win_context_t *win, request_t *req, HWND caller) {
         return snip_core_cli_draw(&req->draw) ? OK : FAILED_REQUEST;
     case SNIP_CMD_EXPORT:
         if (!*req->path || !local_image(req->path,false)) return BAD_ARGUMENT;
-        return snip_core_cli_export(export_image,req->path) ? OK : FAILED_REQUEST;
+        return snip_core_cli_export_image(export_image,req->path,wants_png(req)) ? OK : FAILED_REQUEST;
     case SNIP_CMD_EDIT:
         return snip_core_cli_edit(req->page) ? OK : FAILED_REQUEST;
     case SNIP_CMD_LONG:
@@ -638,7 +644,7 @@ static int dispatch(win_context_t *win, request_t *req, HWND caller) {
         pending.request = *req;
         pending.caller = (req->flags & (FULL|REGION|WAIT)) ? caller : NULL;
         win->capture_path = pending.request.path;
-        if (!snip_core_capture_to((req->flags&FULL)!=0, req->flags&REGION ? &req->rect : NULL, captured,win)) {
+        if (!snip_core_capture_image((req->flags&FULL)!=0, req->flags&REGION ? &req->rect : NULL, captured,win,wants_png(req))) {
             win->capture_path = NULL;
             memset(&pending, 0, sizeof(pending));
             return FAILED_REQUEST;

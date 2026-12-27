@@ -166,6 +166,9 @@ enum { SNIP_CAPTURE_CANCEL, SNIP_CAPTURE_COPY, SNIP_CAPTURE_PIN, SNIP_CAPTURE_SA
 typedef bool (*snip_capture_sink_t)(void *context, int32_t display_index, snip_rect_t region,
                                      const uint32_t *bgra, const uint8_t *png, size_t png_len, uint32_t action, bool scrolling);
 bool snip_core_cli_export(snip_capture_sink_t sink, void *ctx);
+/* Pixel-only consumers can skip encoding without losing the frozen HDR source. */
+bool snip_core_cli_export_image(snip_capture_sink_t sink, void *ctx, bool want_png);
+bool snip_core_capture_image(bool full, const snip_rect_t *rect, snip_capture_sink_t sink, void *context, bool want_png);
 bool snip_core_capture_to(bool full, const snip_rect_t *rect, snip_capture_sink_t sink, void *context);
 
 /* Return the current declarative preferences schema pointer. */

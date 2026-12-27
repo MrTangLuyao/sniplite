@@ -95,6 +95,7 @@ pub const OverlaySession = struct {
     capture_target: union(enum) { none, desktop, region: Rect } = .none,
     sink: ?CaptureSink = null,
     sink_ctx: ?*anyopaque = null,
+    sink_wants_png: bool = true,
     // A scrolling screenshot outlives its overlay. Keep the original
     // selection and waiter separate from unrelated editor sessions.
     scroll_reply: ?CaptureReply = null,
@@ -190,6 +191,8 @@ pub const OverlaySession = struct {
     badge_width: i32 = 0,
     last_badge_h: i32 = -1,
     last_badge_angle: ?i32 = null,
+    badge_range: desktop.SourceRange = .sdr,
+    badge_scale: f32 = 0,
     last_arrow_size: i32 = 0,
 
     // Initialize an idle overlay controller bound to platform and config.
@@ -516,7 +519,7 @@ pub const OverlaySession = struct {
 
     // A host may ask for the next confirmed selection or request physical
     // desktop pixels immediately. A direct read never presents the overlay.
-    pub fn capture_to(self: *OverlaySession, full: bool, requested: ?*const Rect, sink: CaptureSink, ctx: ?*anyopaque) bool {
+    pub fn capture_to(self: *OverlaySession, full: bool, requested: ?*const Rect, sink: CaptureSink, ctx: ?*anyopaque, want_png: bool) bool {
         if (self.is_active() or (full and requested != null)) return false;
         self.capture_target = if (requested) |r| .{ .region = r.* } else if (full) .desktop else .none;
         self.suppress_first_frame = self.capture_target != .none;
@@ -524,6 +527,7 @@ pub const OverlaySession = struct {
         self.capture_target = .none;
         self.suppress_first_frame = false;
         if (!opened) return false;
+        self.sink_wants_png = want_png;
         if (full or requested != null) {
             const box = if (requested) |r| r.* else desktop.bounds(&self.displays);
             if (!self.choose_region(box)) {
@@ -2938,7 +2942,7 @@ pub const OverlaySession = struct {
         } else {
             const idx = self.active_display;
             const disp = &self.displays.displays[@intCast(idx)];
-            const png = if (self.cfg.hdr_output and self.has_hdr(disp)) self.encode_hdr(disp) catch return else null;
+            const png = if (self.sink_wants_png and self.cfg.hdr_output and self.has_hdr(disp)) self.encode_hdr(disp) catch return else null;
             defer if (png) |data| self.allocator.free(data);
             const notify = self.sink.?;
             self.sink = null;
@@ -2967,15 +2971,23 @@ pub const OverlaySession = struct {
     }
 
     pub fn has_hdr(self: *const OverlaySession, disp: *const types.Display) bool {
-        if (self.view) |view| return view.has_hdr(self.selection, self.rotation);
+        if (self.view) |view| return view.source_range(self.selection, self.rotation) != .sdr;
         return disp.hdr_rgba16f != null or self.displays.pin_hdr != null;
+    }
+
+    // The badge describes captured surfaces, independent of the save format.
+    // Never map a texture or scan the selected pixels during a drag.
+    pub fn source_range(self: *const OverlaySession) desktop.SourceRange {
+        if (self.view) |view| return view.source_range(self.selection, self.rotation);
+        const d = &self.displays.displays[@intCast(self.active_display)];
+        return if (d.is_hdr or d.hdr_rgba16f != null or self.displays.pin_hdr != null) .hdr else .sdr;
     }
 
     pub fn pin_white(self: *OverlaySession) f32 {
         const d = &self.displays.displays[@intCast(self.active_display)];
         const area = self.source_bounds(d);
         if (self.view) |view| {
-            if (!view.has_hdr(self.selection, self.rotation)) return 0;
+            if (view.source_range(self.selection, self.rotation) == .sdr) return 0;
             const linear = view.linear(area, true) catch return 0;
             return linear.hdr_white;
         }
@@ -3070,7 +3082,6 @@ pub const OverlaySession = struct {
         }
         const img = self.build_output_image() orelse return false;
         defer self.allocator.free(img.pixels);
-        if (hdr) |send| _ = send(ctx, null, 0, 3, null, 0, 0);
         switch (dest) {
             .clipboard => {
                 const copy = self.platform.clipboard_write_image orelse return false;
@@ -3124,7 +3135,6 @@ pub const OverlaySession = struct {
         if (png) |bytes| {
             _ = hdr.?(ctx, bytes.ptr, bytes.len, 0, null, img.width, img.height);
         } else {
-            if (hdr) |send| _ = send(ctx, null, 0, 3, null, 0, 0);
             if (self.platform.image_save_file) |write| {
                 _ = write(ctx, "", self.cfg.default_format, img.pixels.ptr, img.width, img.height, img.width);
             }
@@ -3369,7 +3379,7 @@ pub const OverlaySession = struct {
         const side = arrow.frame.width();
         const degrees: i32 = @intFromFloat(@round(rot.radians * (1800.0 / std.math.pi)));
         if (degrees != self.last_badge_angle or sel.width() != self.last_badge_w or sel.height() != self.last_badge_h)
-            self.badge_width = toolbar.badge_width(self.platform, sel.width(), sel.height(), degrees, scale);
+            self.badge_width = toolbar.badge_width(self.platform, sel.width(), sel.height(), self.badge_range.label(), degrees, scale);
         const w = self.badge_width;
         const h: i32 = @intFromFloat(@round(22 * scale));
         const wf: f32 = @floatFromInt(w);
@@ -3384,7 +3394,7 @@ pub const OverlaySession = struct {
             const label_len: usize = @intCast(w * h);
             const needed: usize = @intCast(@max(w * h + rw * rh, side * side));
             if (!self.prepare_scratch(&self.badge_buf, needed)) return;
-            toolbar.render_size_badge(self.badge_buf, w, h, sel.width(), sel.height(), degrees, scale, self.platform);
+            toolbar.render_size_badge(self.badge_buf, w, h, sel.width(), sel.height(), self.badge_range.label(), degrees, scale, self.platform);
             const dest = self.badge_buf[label_len..];
             rotation_ui.rotate_label(rot, self.badge_buf[0..label_len], w, h, dest, rw, rh);
             upload(ctx, badge, .{ .right = rw, .bottom = rh }, dest.ptr, rw, rh, rw);
@@ -3802,6 +3812,15 @@ pub const OverlaySession = struct {
         // Small retained layers follow the selection's local axes.
         const badge_layer = layer_get(layer_ctx, disp_idx, .size_badge);
         const arrow_layer = layer_get(layer_ctx, disp_idx, .direction);
+        if (has_sel) {
+            const range = self.source_range();
+            if (range != self.badge_range or s != self.badge_scale) {
+                self.badge_range = range;
+                self.badge_scale = s;
+                self.last_badge_w = -1;
+                self.dirty_badge = true;
+            }
+        }
         if (self.size_editor != null) {
             // The inline fields already show the size. Avoid a sliver of
             // the badge behind the editor near the top of the display.
@@ -3819,7 +3838,7 @@ pub const OverlaySession = struct {
             }
             const size = self.badge_size();
             const changed = size.width != self.last_badge_w or size.height != self.last_badge_h;
-            if (changed) self.badge_width = toolbar.badge_width(self.platform, size.width, size.height, null, s);
+            if (changed) self.badge_width = toolbar.badge_width(self.platform, size.width, size.height, self.badge_range.label(), null, s);
             const bw = self.badge_width;
             const bh: i32 = @intFromFloat(@round(22.0 * s));
             const gap: i32 = @intFromFloat(@round(4.0 * s));
@@ -3855,11 +3874,11 @@ pub const OverlaySession = struct {
                 }
             }
 
-            if (self.dirty_badge and changed) {
+            if (changed) {
                 if (upload) |fn_up| {
                     const needed: usize = @intCast(bw * bh);
                     if (self.prepare_scratch(&self.badge_buf, needed)) {
-                        toolbar.render_size_badge(self.badge_buf, bw, bh, size.width, size.height, null, s, self.platform);
+                        toolbar.render_size_badge(self.badge_buf, bw, bh, size.width, size.height, self.badge_range.label(), null, s, self.platform);
                         fn_up(layer_ctx, badge_layer, .{ .left = 0, .top = 0, .right = bw, .bottom = bh }, self.badge_buf.ptr, bw, bh, bw);
                         self.last_badge_w = size.width;
                         self.last_badge_h = size.height;

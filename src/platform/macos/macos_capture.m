@@ -122,14 +122,14 @@ static SCDisplay *match_display(SCShareableContent *content, CGDirectDisplayID d
 /* The canonical screenshot preset may supply extended Display P3 or PQ.
  * Let ColorSync preserve both highlights and negative components. The core
  * uses scRGB at 80 nits per unit, with SDR white at 203 nits. */
-static bool has_hdr_pixels(CGImageRef image) {
+bool macos_has_hdr_pixels(CGImageRef image) {
     CGColorSpaceRef source = CGImageGetColorSpace(image);
     return source && CGImageGetBitsPerComponent(image) >= 10 &&
            (CGColorSpaceUsesExtendedRange(source) || CGColorSpaceUsesITUR_2100TF(source));
 }
 
 static uint16_t *copy_hdr_pixels(CGImageRef image) {
-    if (!has_hdr_pixels(image)) return NULL;
+    if (!macos_has_hdr_pixels(image)) return NULL;
     size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
     if (!w || !h || w > SIZE_MAX / h / 8) return NULL;
     __fp16 *pixels = malloc(w * h * 8);
@@ -530,7 +530,7 @@ bool macos_capture_begin(void *ctx, snip_display_list_t *out_displays) {
             }
         }
         out->pixels_bgra = NULL;
-        out->is_hdr = has_hdr_pixels(img);
+        out->is_hdr = macos_has_hdr_pixels(img);
         out->retained_layers = true;
 
         count++;

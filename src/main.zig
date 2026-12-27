@@ -110,13 +110,17 @@ pub export fn snip_core_selection_frame(frame: *types.Rect) callconv(.c) i32 {
 }
 
 pub export fn snip_core_cli_export(sink: overlay.CaptureSink, ctx: ?*anyopaque) callconv(.c) bool {
+    return snip_core_cli_export_image(sink, ctx, true);
+}
+
+pub export fn snip_core_cli_export_image(sink: overlay.CaptureSink, ctx: ?*anyopaque, want_png: bool) callconv(.c) bool {
     const state = &(core_state orelse return false);
     const s = &state.session;
     if (!s.settled(s.stream.session)) return false;
     const image = s.build_output_image() orelse return false;
     defer s.allocator.free(image.pixels);
     const disp = &s.displays.displays[@intCast(s.active_display)];
-    const png = if (s.cfg.hdr_output and s.has_hdr(disp)) s.encode_hdr(disp) catch return false else null;
+    const png = if (want_png and s.cfg.hdr_output and s.has_hdr(disp)) s.encode_hdr(disp) catch return false else null;
     defer if (png) |data| s.allocator.free(data);
     return sink(ctx, -1, .{ .right = image.width, .bottom = image.height }, image.pixels.ptr, if (png) |data| data.ptr else null, if (png) |data| data.len else 0, .copy, false);
 }
@@ -194,8 +198,12 @@ pub export fn snip_core_on_action(action: actions.Action) callconv(.c) void {
 }
 
 pub export fn snip_core_capture_to(full: bool, rect: ?*const types.Rect, callback: ?overlay.CaptureSink, ctx: ?*anyopaque) callconv(.c) bool {
+    return snip_core_capture_image(full, rect, callback, ctx, true);
+}
+
+pub export fn snip_core_capture_image(full: bool, rect: ?*const types.Rect, callback: ?overlay.CaptureSink, ctx: ?*anyopaque, want_png: bool) callconv(.c) bool {
     const state = &(core_state orelse return false);
-    return state.session.capture_to(full, rect, callback orelse return false, ctx);
+    return state.session.capture_to(full, rect, callback orelse return false, ctx, want_png);
 }
 
 // Forward a normalized pointer event to the active capture overlay.
@@ -780,13 +788,10 @@ fn save_area(ctx: ?*anyopaque, _: i32, box: types.Rect, bgra: ?[*]const u32, png
     const state = &(core_state orelse return true);
     const ok: *bool = @ptrCast(ctx orelse return true);
     const host = state.platform.context;
-    if (state.cfg.hdr_output) {
+    if (png != null) {
         if (state.platform.hdr_output) |send| {
-            if (png != null) {
-                ok.* = send(host, png, len, 0, null, box.width(), box.height());
-                return true;
-            }
-            _ = send(host, null, 0, 3, null, 0, 0);
+            ok.* = send(host, png, len, 0, null, box.width(), box.height());
+            return true;
         }
     }
     const write = state.platform.image_save_file orelse return true;

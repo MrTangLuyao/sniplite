@@ -1174,8 +1174,8 @@ pub fn render_tooltip(
     );
 }
 
-fn badge_text(buf: *[52]u8, sel_w: i32, sel_h: i32, angle: ?i32) []const u8 {
-    const dims = std.fmt.bufPrint(buf, "{d} × {d}", .{ sel_w, sel_h }) catch return "";
+fn badge_text(buf: *[52]u8, sel_w: i32, sel_h: i32, range: []const u8, angle: ?i32) []const u8 {
+    const dims = std.fmt.bufPrint(buf, "{d} × {d} {s}", .{ sel_w, sel_h, range }) catch return "";
     var length = dims.len;
     if (angle) |t| {
         const a = @abs(t);
@@ -1186,9 +1186,9 @@ fn badge_text(buf: *[52]u8, sel_w: i32, sel_h: i32, angle: ?i32) []const u8 {
     return buf[0..length];
 }
 
-pub fn badge_width(platform: *const types.Platform, sel_w: i32, sel_h: i32, angle: ?i32, scale: f32) i32 {
+pub fn badge_width(platform: *const types.Platform, sel_w: i32, sel_h: i32, range: []const u8, angle: ?i32, scale: f32) i32 {
     var buf: [52]u8 = undefined;
-    const text = badge_text(&buf, sel_w, sel_h, angle);
+    const text = badge_text(&buf, sel_w, sel_h, range, angle);
     const font = types.Font{ .pixel_size = 12 * scale };
     const padding: i32 = @intFromFloat(@round(6 * scale));
     if (platform.text_measure) |measure| {
@@ -1199,14 +1199,14 @@ pub fn badge_width(platform: *const types.Platform, sel_w: i32, sel_h: i32, angl
 }
 
 // Render the badge in local coordinates before applying a tilted selection.
-pub fn render_size_badge(pixels_buf: []u32, box_w: i32, box_h: i32, sel_w: i32, sel_h: i32, angle: ?i32, scale: f32, platform: ?*const types.Platform) void {
+pub fn render_size_badge(pixels_buf: []u32, box_w: i32, box_h: i32, sel_w: i32, sel_h: i32, range: []const u8, angle: ?i32, scale: f32, platform: ?*const types.Platform) void {
     if (box_w <= 0 or box_h <= 0) return;
     @memset(pixels_buf[0..@intCast(box_w * box_h)], 0);
     const full = Rect{ .left = 0, .top = 0, .right = box_w, .bottom = box_h };
     const surf = draw.Surface{ .pixels = pixels_buf.ptr, .stride = box_w, .clip = full };
     draw.fill_rect_alpha(&surf, full, 0x101010, 225);
     var buf: [52]u8 = undefined;
-    const text = badge_text(&buf, sel_w, sel_h, angle);
+    const text = badge_text(&buf, sel_w, sel_h, range, angle);
     text_draw.render_native_text(&surf, platform, @divTrunc(box_w, 2), @divTrunc(box_h, 2), 12 * scale, false, text, 0xffffff, 255, true);
 }
 

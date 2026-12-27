@@ -70,6 +70,20 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run shared core tests");
     const nsis = b.option([]const u8, "makensis", "Path to the NSIS compiler");
     const selected = edition orelse .installer;
+    if (target.result.os.tag == .windows) {
+        const hdr_tests = b.addExecutable(.{
+            .name = "win_hdr_test",
+            .root_module = b.createModule(.{ .target = target, .link_libc = true, .optimize = .small }),
+        });
+        hdr_tests.root_module.addIncludePath(b.path("include"));
+        hdr_tests.root_module.addCSourceFiles(.{
+            .files = &.{ "src/platform/windows/win_hdr.c", "src/platform/windows/win_hdr_test.c" },
+            .flags = &.{ "-Oz", "-D_WIN32_WINNT=0x0A00", "-DWINVER=0x0A00" },
+        });
+        hdr_tests.root_module.linkSystemLibrary("user32", .{});
+        hdr_tests.root_module.linkSystemLibrary("gdi32", .{});
+        test_step.dependOn(&b.addRunArtifact(hdr_tests).step);
+    }
     add_edition(b, target, optimize, selected, package, test_step, nsis, true);
     if (edition == null and target.result.os.tag == .windows) {
         for ([_]Edition{ .portable_full, .portable_standard, .portable_extreme }) |portable|

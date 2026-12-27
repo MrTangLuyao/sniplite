@@ -191,7 +191,7 @@ typedef struct {
     void (*list_fonts)(void (*add)(void *, const char *), void *user);
     bool (*confirm_exit)(void *context, snip_exit_source_t source, bool editing);
     /* HDR PNG output, 0 automatic, 1 save panel, 2 clipboard with SDR fallback,
-       3 SDR source notification, 4 encoding error. Buffers are borrowed. */
+       4 encoding error. Buffers are borrowed. */
     bool (*hdr_output)(void *context, const uint8_t *png, size_t length, int32_t mode,
                        const uint32_t *bgra, int32_t width, int32_t height);
     /* Read up to 25 by 19 tightly packed pixels. Only the live picker samples

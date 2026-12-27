@@ -9,6 +9,20 @@ const Point = t.Point;
 const Display = t.Display;
 const Allocator = std.mem.Allocator;
 
+pub const SourceRange = enum {
+    sdr,
+    hdr,
+    mixed,
+
+    pub fn label(self: SourceRange) []const u8 {
+        return switch (self) {
+            .sdr => "SDR",
+            .hdr => "HDR",
+            .mixed => "HDR+SDR",
+        };
+    }
+};
+
 pub fn move(r: Rect, dx: i32, dy: i32) Rect {
     return .{ .left = r.left + dx, .top = r.top + dy, .right = r.right + dx, .bottom = r.bottom + dy };
 }
@@ -163,24 +177,29 @@ pub const View = struct {
 
     // The axis-aligned bounds of a rotated selection can reach a display
     // even if every selected pixel misses it. Test the two crop axes too.
-    pub fn has_hdr(self: *const View, crop: Rect, rotation: Rotation) bool {
+    pub fn source_range(self: *const View, crop: Rect, rotation: Rotation) SourceRange {
         const area = rotation.bounds(crop, .{ .right = self.bounds.width(), .bottom = self.bounds.height() });
+        var result: ?SourceRange = null;
         for (self.list.displays[0..@intCast(self.list.count)], 0..) |*d, i| {
-            if (!d.is_hdr and d.hdr_rgba16f == null) continue;
             const b = self.screen(@intCast(i));
             if (area.intersect(b).is_empty()) continue;
-            if (rotation.radians == 0) return true;
-            const x: f32 = @floatFromInt(b.left + b.right - crop.left - crop.right);
-            const y: f32 = @floatFromInt(b.top + b.bottom - crop.top - crop.bottom);
-            const w: f32 = @floatFromInt(b.width());
-            const h: f32 = @floatFromInt(b.height());
-            const cw: f32 = @floatFromInt(crop.width());
-            const ch: f32 = @floatFromInt(crop.height());
-            if (@abs(x * rotation.c + y * rotation.s) >= cw + w * @abs(rotation.c) + h * @abs(rotation.s)) continue;
-            if (@abs(y * rotation.c - x * rotation.s) >= ch + w * @abs(rotation.s) + h * @abs(rotation.c)) continue;
-            return true;
+            if (rotation.radians != 0 and !overlaps(crop, b, rotation)) continue;
+            const part: SourceRange = if (d.is_hdr or d.hdr_rgba16f != null) .hdr else .sdr;
+            if (result != null and result.? != part) return .mixed;
+            result = part;
         }
-        return false;
+        return result orelse .sdr;
+    }
+
+    fn overlaps(crop: Rect, b: Rect, rotation: Rotation) bool {
+        const x: f32 = @floatFromInt(b.left + b.right - crop.left - crop.right);
+        const y: f32 = @floatFromInt(b.top + b.bottom - crop.top - crop.bottom);
+        const w: f32 = @floatFromInt(b.width());
+        const h: f32 = @floatFromInt(b.height());
+        const cw: f32 = @floatFromInt(crop.width());
+        const ch: f32 = @floatFromInt(crop.height());
+        return @abs(x * rotation.c + y * rotation.s) < cw + w * @abs(rotation.c) + h * @abs(rotation.s) and
+            @abs(y * rotation.c - x * rotation.s) < ch + w * @abs(rotation.s) + h * @abs(rotation.c);
     }
 
     // HDR samples are already absolute scRGB. For SDR tiles use a common

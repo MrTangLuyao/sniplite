@@ -126,6 +126,7 @@ bool macos_draw_marks(CGContextRef dc, int index, snip_rect_t frame, int w, int 
 float macos_content_headroom(CGImageRef image);
 void macos_draw_srgb(CGContextRef dc, CGRect rect, CGImageRef image);
 void macos_layer_image(CALayer *layer, CGImageRef image);
+bool macos_has_hdr_pixels(CGImageRef image);
 const uint16_t *macos_hdr_pixels(macos_display_slot_t *slot);
 bool macos_capture_map_cpu(void *ctx, int32_t display_index, snip_display_t *display);
 void macos_capture_end(void *ctx);

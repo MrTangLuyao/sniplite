@@ -660,7 +660,35 @@ test "SDR mapping only softens highlights in the selected HDR region" {
     var preview: [6]u32 = undefined;
     hdr.map_sdr(&disp, .{ .right = 6, .bottom = 1 }, &preview, 6, true);
     try std.testing.expectEqualSlices(u32, &out, preview[0..5]);
-    try equal(@as(u32, 0xff00bcbc), preview[5]);
+    // After neutral compression, green and blue alone carry the input
+    // luminance (0.73425 / 0.7874). At white 2 this is sRGB code 182.
+    try equal(@as(u32, 0xff00b6b6), preview[5]);
+    var only_wide = [1]u32{0xff00bcbc};
+    hdr.map_sdr(&disp, wide, &only_wide, 1, false);
+    try equal(preview[5], only_wide[0]);
+}
+
+test "large SDR conversion preserves padding and matches serial rows including the final partial batch" {
+    const hdr = @import("graphics/hdr.zig");
+    const width = 1025;
+    const height = 513;
+    const stride = width + 3;
+    const input = try std.testing.allocator.alloc([4]u16, stride * height);
+    defer std.testing.allocator.free(input);
+    const output = try std.testing.allocator.alloc(u32, stride * height);
+    defer std.testing.allocator.free(output);
+    @memset(output, 0x11223344);
+    for (input, 0..) |*pixel, i| pixel.* = .{ @truncate(i), 0x3c00, 0x4900, 0xffff };
+    const frame = types.Display{ .pixel_width = width, .pixel_height = height, .hdr_rgba16f = @ptrCast(input.ptr), .hdr_stride_pixels = stride, .hdr_white = 2 };
+    hdr.map_sdr(&frame, .{ .right = width, .bottom = height }, output.ptr, stride, true);
+    var serial: [width]u32 = undefined;
+    for (0..height) |y| {
+        const row: i32 = @intCast(y);
+        hdr.map_sdr(&frame, .{ .right = width, .top = row, .bottom = row + 1 }, &serial, width, true);
+        const actual = output[y * stride ..][0..stride];
+        try std.testing.expectEqualSlices(u32, &serial, actual[0..width]);
+        for (actual[width..]) |padding| try equal(@as(u32, 0x11223344), padding);
+    }
 }
 
 test "zoomed pin export keeps the unscaled HDR source alongside the SDR editor" {

@@ -55,92 +55,206 @@ pub fn sdr_codes(white: f32) [256]u16 {
     return table;
 }
 
-inline fn outside(code: u16, high: u16, negative: u16) bool {
-    return (code > high and code < 0x7c00) or (code > negative and code < 0xfc00);
+const Content = enum { ordinary, wide, highlights };
+
+inline fn classify(code: u16, high: u16, negative: u16) Content {
+    if (code > high and code < 0x7c00) return .highlights;
+    if (code > negative and code < 0xfc00) return .wide;
+    return .ordinary;
 }
 
-// Check only the crop. A bright window elsewhere must not dim an SDR screenshot.
-// A small tolerance covers half rounding and desktop color conversion noise.
-pub fn extended(disp: *const types.Display, box: types.Rect, include_wide: bool) bool {
-    const pixels = disp.hdr_rgba16f orelse return false;
-    if (disp.hdr_white <= 0 or box.is_empty() or disp.hdr_stride_pixels < disp.pixel_width or
-        box.left < 0 or box.top < 0 or box.right > disp.pixel_width or box.bottom > disp.pixel_height) return false;
-    const max_code: u16 = @bitCast(@as(f16, @floatCast(disp.hdr_white * 1.005)));
-    const negative: u16 = if (include_wide) @bitCast(@as(f16, @floatCast(-0.002 * disp.hdr_white))) else 0xffff;
+fn valid_region(disp: *const types.Display, box: types.Rect) bool {
+    return disp.hdr_rgba16f != null and disp.hdr_white > 0 and std.math.isFinite(disp.hdr_white) and
+        !box.is_empty() and disp.hdr_stride_pixels >= disp.pixel_width and box.left >= 0 and box.top >= 0 and
+        box.right <= disp.pixel_width and box.bottom <= disp.pixel_height;
+}
+
+// Only inspect the crop. Gamut compression alone must not turn on the
+// highlight curve. A pin can stop at either kind of extended pixel.
+fn content(disp: *const types.Display, box: types.Rect, stop_on_wide: bool) Content {
+    const pixels = disp.hdr_rgba16f.?;
+    const high: u16 = @bitCast(@as(f16, @floatCast(disp.hdr_white * 1.005)));
+    const negative: u16 = @bitCast(@as(f16, @floatCast(-0.002 * disp.hdr_white)));
     const pitch: usize = @intCast(disp.hdr_stride_pixels);
     const width: usize = @intCast(box.width());
     const V = @Vector(8, u16);
-    const limit = V{ max_code, max_code, max_code, 65535, max_code, max_code, max_code, 65535 };
+    const limit = V{ high, high, high, 65535, high, high, high, 65535 };
+    var found: Content = .ordinary;
     for (@intCast(box.top)..@intCast(box.bottom)) |y| {
         const row = pixels[(y * pitch + @as(usize, @intCast(box.left))) * 4 ..];
         var x: usize = 0;
-        while (x + 2 <= width) : (x += 2) {
-            const v: V = row[x * 4 ..][0..8].*;
+        while (x < width) : (x += 2) {
+            const p = row[x * 4 ..];
+            const v: V = if (x + 1 < width) p[0..8].* else .{ p[0], p[1], p[2], 0, 0, 0, 0, 0 };
             if (!@reduce(.Or, v > limit)) continue;
             inline for (.{ 0, 1, 2, 4, 5, 6 }) |c| {
-                if (outside(v[c], max_code, negative)) return true;
+                switch (classify(v[c], high, negative)) {
+                    .highlights => return .highlights,
+                    .wide => found = .wide,
+                    .ordinary => {},
+                }
             }
+            if (stop_on_wide and found == .wide) return .wide;
         }
-        if (x < width) {
-            const px = row[x * 4 ..];
-            inline for (0..3) |c| {
-                if (outside(px[c], max_code, negative)) return true;
+    }
+    return found;
+}
+
+pub fn extended(disp: *const types.Display, box: types.Rect, include_wide: bool) bool {
+    if (!valid_region(disp, box)) return false;
+    const kind = content(disp, box, include_wide);
+    return kind == .highlights or (include_wide and kind == .wide);
+}
+
+// Move out-of-gamut colors toward neutral at constant linear luminance.
+// This affects only the SDR rendition. Native HDR retains signed samples.
+fn compress_gamut(px: [*]const u16) Rgb {
+    var rgb: Rgb = undefined;
+    inline for (0..3) |c| {
+        rgb[c] = if ((px[c] & 0x7fff) < 0x7c00) @floatCast(@as(f16, @bitCast(px[c]))) else 0;
+    }
+    const low = @reduce(.Min, rgb);
+    if (low >= 0) return rgb;
+    const luma = @reduce(.Add, rgb * Rgb{ 0.2126, 0.7152, 0.0722 });
+    if (luma <= 0) return @splat(0);
+    return (rgb - @as(Rgb, @splat(low))) * @as(Rgb, @splat(luma / (luma - low)));
+}
+
+const Mapping = struct {
+    src: [*]const u16,
+    pitch: usize,
+    dst: [*]u32,
+    stride: usize,
+    width: usize,
+    height: usize,
+    white: f32,
+    shoulder: bool,
+    fill: bool,
+    codes: [4097]u8 = undefined,
+    next: std.atomic.Value(usize) = .init(0),
+
+    fn rows(self: *const Mapping, start: usize, end: usize) void {
+        const knee = 0.75;
+        const white = self.white;
+        const threshold: u16 = if (self.shoulder) @bitCast(@as(f16, @floatCast(knee * white))) else 0x7fff;
+        const U = @Vector(4, u32);
+        const F = @Vector(4, f32);
+        for (start..end) |y| {
+            const row = self.src[y * self.pitch * 4 ..];
+            const dst = self.dst[y * self.stride ..];
+            for (0..self.width) |x| {
+                const px = row[x * 4 ..];
+                const max_code = @max(px[0], px[1], px[2]);
+                if (!self.fill and max_code <= threshold) continue;
+                var rgb: F = undefined;
+                var peak: f32 = undefined;
+                if (max_code >= 0x7c00) {
+                    const mapped = compress_gamut(px);
+                    peak = @reduce(.Max, mapped);
+                    rgb = .{ mapped[0], mapped[1], mapped[2], 0 };
+                } else {
+                    // Half subnormals lie below the first SDR table step.
+                    const raw: @Vector(4, u16) = px[0..4].*;
+                    const bits = (@as(U, @intCast(raw)) << @splat(13)) + @as(U, @splat(0x38000000));
+                    rgb = @bitCast(bits);
+                    rgb[3] = 0;
+                    peak = @bitCast(@max(bits[0], bits[1], bits[2]));
+                }
+                var gain: f32 = undefined;
+                if (self.shoulder and peak > knee * white) {
+                    // Keep the same fixed curve regardless of the crop's peak.
+                    const d = peak + (1.0 - 2.0 * knee) * white;
+                    gain = (d - (1.0 - knee) * (1.0 - knee) * white) / (d * peak);
+                } else gain = 1.0 / @max(peak, white);
+                const linear = rgb * @as(F, @splat(gain * 4096.0)) + @as(F, @splat(0.5));
+                const indices: @Vector(4, i32) = @intFromFloat(linear);
+                var bgra: u32 = 0xff000000;
+                inline for (0..3) |c| {
+                    const k: usize = @intCast(indices[c]);
+                    bgra |= @as(u32, self.codes[k]) << (16 - c * 8);
+                }
+                dst[x] = bgra;
             }
         }
     }
-    return false;
-}
 
-// Roll off bright RGB together in linear light. Independent channel clipping
-// turns saturated highlights white. Keep midtones and the desktop LUT intact.
+    fn drain(self: *Mapping) void {
+        while (true) {
+            const y = self.next.fetchAdd(16, .monotonic);
+            if (y >= self.height) return;
+            self.rows(y, @min(y + 16, self.height));
+        }
+    }
+
+    fn run(self: *Mapping) void {
+        // Borrow system workers for large exports only. All reads complete
+        // before the platform can unmap the original frame.
+        const helpers = @min(self.width * self.height / (512 * 1024), self.height / 16, 7);
+        if (helpers != 0) switch (@import("builtin").os.tag) {
+            .windows => {
+                const n = @min(helpers, windows.GetActiveProcessorCount(0xffff) -| 1);
+                if (n != 0) {
+                    if (windows.CreateThreadpoolWork(windows.worker, self, null)) |work| {
+                        defer windows.CloseThreadpoolWork(work);
+                        for (0..n) |_| windows.SubmitThreadpoolWork(work);
+                        self.drain();
+                        windows.WaitForThreadpoolWorkCallbacks(work, 1);
+                        return;
+                    }
+                }
+            },
+            .macos => return apple.dispatch_apply_f(helpers + 1, null, self, apple.worker),
+            else => {},
+        };
+        self.rows(0, self.height);
+    }
+
+    const windows = struct {
+        extern "kernel32" fn GetActiveProcessorCount(group: u16) callconv(.winapi) u32;
+        extern "kernel32" fn CreateThreadpoolWork(callback: *const @TypeOf(worker), ctx: *Mapping, env: ?*anyopaque) callconv(.winapi) ?*anyopaque;
+        extern "kernel32" fn SubmitThreadpoolWork(work: *anyopaque) callconv(.winapi) void;
+        extern "kernel32" fn WaitForThreadpoolWorkCallbacks(work: *anyopaque, cancel: i32) callconv(.winapi) void;
+        extern "kernel32" fn CloseThreadpoolWork(work: *anyopaque) callconv(.winapi) void;
+
+        fn worker(_: *anyopaque, ctx: *Mapping, _: *anyopaque) callconv(.winapi) void {
+            ctx.drain();
+        }
+    };
+
+    const apple = struct {
+        extern "c" fn dispatch_apply_f(n: usize, queue: ?*anyopaque, ctx: *Mapping, callback: *const @TypeOf(worker)) void;
+
+        fn worker(ctx: *Mapping, _: usize) callconv(.c) void {
+            ctx.drain();
+        }
+    };
+};
+
 pub fn map_sdr(disp: *const types.Display, box: types.Rect, dst: [*]u32, stride: usize, comptime fill: bool) void {
-    const shoulder = extended(disp, box, false);
-    if (!fill and !shoulder) return;
-    const pixels = disp.hdr_rgba16f orelse return;
+    if (!valid_region(disp, box) or stride < box.width()) return;
+    const kind = content(disp, box, false);
+    if (!fill and kind == .ordinary) return;
     const pitch: usize = @intCast(disp.hdr_stride_pixels);
-    const white = disp.hdr_white;
-    const knee = 0.75;
-    const threshold: u16 = @bitCast(@as(f16, @floatCast(knee * white)));
-    var codes: [4097]u8 = undefined;
+    var job = Mapping{
+        .src = disp.hdr_rgba16f.? + (@as(usize, @intCast(box.top)) * pitch + @as(usize, @intCast(box.left))) * 4,
+        .pitch = pitch,
+        .dst = dst,
+        .stride = stride,
+        .width = @intCast(box.width()),
+        .height = @intCast(box.height()),
+        .white = disp.hdr_white,
+        .shoulder = kind == .highlights,
+        .fill = fill,
+    };
     var start: usize = 0;
     for (0..255) |i| {
         const edge = linearize((@as(f32, @floatFromInt(i)) + 0.5) / 255.0);
         const end: usize = @intFromFloat(@ceil(edge * 4096.0));
-        @memset(codes[start..end], @intCast(i));
+        @memset(job.codes[start..end], @intCast(i));
         start = end;
     }
-    @memset(codes[start..], 255);
-    const U = @Vector(4, u32);
-    const F = @Vector(4, f32);
-    for (0..@intCast(box.height())) |y| {
-        const row = pixels[((y + @as(usize, @intCast(box.top))) * pitch + @as(usize, @intCast(box.left))) * 4 ..];
-        for (0..@intCast(box.width())) |x| {
-            const px = row[x * 4 ..];
-            if (!fill and @max(px[0], px[1], px[2]) <= threshold) continue;
-            // Expand four lanes at once on baseline SSE2. Half subnormals are
-            // below the first LUT step. Never use this shortcut for HDR output.
-            const raw: @Vector(4, u16) = px[0..4].*;
-            const finite = @select(u16, raw < @as(@Vector(4, u16), @splat(0x7c00)), raw, @as(@Vector(4, u16), @splat(0)));
-            const bits = (@as(U, @intCast(finite)) << @splat(13)) + @as(U, @splat(0x38000000));
-            const rgb: F = @bitCast(bits);
-            const peak: f32 = @bitCast(@max(bits[0], bits[1], bits[2]));
-            if (!fill and peak <= knee * white) continue;
-            var gain: f32 = undefined;
-            if (shoulder and peak > knee * white) {
-                // y = 1 - (1-knee)^2 / (peak/white + 1 - 2*knee).
-                const d = peak + (1.0 - 2.0 * knee) * white;
-                gain = (d - (1.0 - knee) * (1.0 - knee) * white) / (d * peak);
-            } else gain = 1.0 / (if (peak > white) peak else white);
-            const linear = rgb * @as(F, @splat(gain * 4096.0)) + @as(F, @splat(0.5));
-            const indices: @Vector(4, i32) = @intFromFloat(linear);
-            var bgra: u32 = 0xff000000;
-            inline for (0..3) |c| {
-                const k: usize = @intCast(indices[c]);
-                bgra |= @as(u32, codes[k]) << (16 - c * 8);
-            }
-            dst[y * stride + x] = bgra;
-        }
-    }
+    @memset(job.codes[start..], 255);
+    job.run();
 }
 
 // Source is premultiplied sRGB. Composite in linear light at SDR reference white.

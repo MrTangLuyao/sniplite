@@ -323,9 +323,9 @@ static void cli_recognize(int fd, const cli_request_t *r) {
         extern bool macos_read_image(NSString *, snip_capture_sink_t, void *);
         macos_read_image(@(r->path),cli_recognize_pixels,&req);
     } else if (r->flags & CLI_SELECTION) {
-        snip_core_cli_export(cli_recognize_pixels,&req);
+        snip_core_cli_export_image(cli_recognize_pixels,&req,false);
     } else if (r->flags & (CLI_FULL | CLI_REGION)) {
-        snip_core_capture_to(r->flags & CLI_FULL,r->flags & CLI_REGION ? &r->rect : NULL,cli_recognize_pixels,&req);
+        snip_core_capture_image(r->flags & CLI_FULL,r->flags & CLI_REGION ? &r->rect : NULL,cli_recognize_pixels,&req,false);
     }
     if (!req.queued) cli_reply(fd,CLI_FAILED,nil);
 }
@@ -398,7 +398,7 @@ static void cli_dispatch(int fd, const cli_request_t *r) {
         return cli_reply(fd,snip_core_cli_draw(&r->draw) ? 0 : CLI_FAILED,nil);
     case CLI_EXPORT:
         if (!*r->path || cli_format(r->path) < 0) return cli_reply(fd,CLI_USAGE,nil);
-        return cli_reply(fd,snip_core_cli_export(cli_export_image,(void *)r->path) ? 0 : CLI_FAILED,nil);
+        return cli_reply(fd,snip_core_cli_export_image(cli_export_image,(void *)r->path,cli_format(r->path) == SNIP_FORMAT_PNG) ? 0 : CLI_FAILED,nil);
     case CLI_EDIT:
         return cli_reply(fd,snip_core_cli_edit(r->page) ? 0 : CLI_FAILED,nil);
     case CLI_LONG:
@@ -480,7 +480,9 @@ static void cli_dispatch(int fd, const cli_request_t *r) {
         }
         cli_waiter = fd;
         cli_begin = CACurrentMediaTime();
-        bool started = snip_core_capture_to(r->flags & CLI_FULL, r->flags & CLI_REGION ? &cli_pending.rect : NULL, cli_captured, mac);
+        bool want_png = (r->flags & CLI_CLIP) || (*r->path && (cli_format(r->path) == SNIP_FORMAT_PNG ||
+            [NSURL fileURLWithPath:@(r->path)].hasDirectoryPath));
+        bool started = snip_core_capture_image(r->flags & CLI_FULL, r->flags & CLI_REGION ? &cli_pending.rect : NULL, cli_captured, mac, want_png);
         if (!cli_pending.verb) return;
         if (started) {
             if (!direct && !(r->flags & CLI_WAIT)) {

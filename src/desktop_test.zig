@@ -111,16 +111,18 @@ test "HDR is chosen by the final crop, including a single pixel at the seam" {
     defer s.deinit();
     var box = mixed;
     box.right = 0;
-    try expect(s.capture_to(false, &box, Fixture.sink, &f));
+    try expect(s.capture_to(false, &box, Fixture.sink, &f, true));
     try expect(f.seen == 1 and !f.png and f.index == 0);
     box.right = 1;
-    try expect(s.capture_to(false, &box, Fixture.sink, &f));
+    try expect(s.capture_to(false, &box, Fixture.sink, &f, true));
     try expect(f.seen == 2 and f.png and f.index == -1 and f.box.equals(box));
-    try expect(s.capture_to(true, null, Fixture.sink, &f));
+    try expect(s.capture_to(true, null, Fixture.sink, &f, true));
     try expect(f.seen == 3 and f.png and f.box.left == -128 and f.box.top == -32);
-    cfg.hdr_output = false;
-    try expect(s.capture_to(false, &mixed, Fixture.sink, &f));
+    try expect(s.capture_to(false, &mixed, Fixture.sink, &f, false));
     try expect(f.seen == 4 and !f.png);
+    cfg.hdr_output = false;
+    try expect(s.capture_to(false, &mixed, Fixture.sink, &f, true));
+    try expect(f.seen == 5 and !f.png);
     try expect(s.begin(.edit));
     pointer(&s, 0, .down, 20, 40);
     pointer(&s, 0, .move, 140, 80);
@@ -179,6 +181,36 @@ test "offset monitors project a shared border and fill desktop gaps identically 
     try expect(s.view == null and s.phase == .choosing);
     s.cancel();
 }
+test "badge follows a fixed-size crop across the seam without mapping pixels" {
+    var f = Fixture{};
+    var platform = f.platform();
+    platform.layer_get = Fixture.layer;
+    platform.layer_set_box = Fixture.place;
+    var cfg = Config{ .hdr_output = false };
+    var s = Session.init(alloc, &platform, &cfg);
+    defer s.deinit();
+    try expect(s.begin_region(mixed));
+    const v = s.view.?;
+    v.list.displays[1].hdr_rgba16f = null;
+    v.list.displays[1].pixels_bgra = null;
+    const xs = [_]i32{ 64, 65, 128, 127, 64 };
+    const labels = [_][]const u8{ "SDR", "HDR+SDR", "HDR", "HDR+SDR", "SDR" };
+    for (xs, labels) |x, label| {
+        s.selection = .{ .left = x, .top = 48, .right = x + 64, .bottom = 96 };
+        s.dirty_layers = true;
+        s.flush_layers();
+        try std.testing.expectEqualStrings(label, s.badge_range.label());
+        try expect(v.background.len == 0 and v.native.len == 0);
+    }
+    v.list.displays[0].is_hdr = true;
+    s.selection = .{ .left = 124, .top = 48, .right = 188, .bottom = 96 };
+    try expect(s.source_range() == .hdr);
+    v.list.displays[0].is_hdr = false;
+    v.list.displays[1].is_hdr = false;
+    try expect(s.source_range() == .sdr);
+    s.cancel();
+}
+
 test "rotated crop ignores an HDR screen touched only by its bounding box" {
     var f = Fixture{};
     const platform = f.platform();
@@ -188,8 +220,10 @@ test "rotated crop ignores an HDR screen touched only by its bounding box" {
     try expect(s.begin_region(mixed));
     s.rotation = @import("capture/rotation.zig").from_angle(std.math.pi / 4.0, 0);
     s.selection = .{ .left = 106, .top = 10, .right = 126, .bottom = 30 };
+    try expect(s.source_range() == .sdr);
     try expect(!s.has_hdr(&s.displays.displays[0]));
     s.selection = .{ .left = 112, .top = 16, .right = 132, .bottom = 36 };
+    try expect(s.source_range() == .mixed);
     try expect(s.has_hdr(&s.displays.displays[0]));
     s.cancel();
 }

@@ -209,13 +209,8 @@ bool macos_write_hdr(NSPasteboard *pb, NSData *png, CGImageRef img) {
 bool macos_hdr_output(void *ctx, const uint8_t *png, size_t length, int32_t mode,
                       const uint32_t *bgra, int32_t width, int32_t height) {
     (void)ctx;
-    static bool warned;
     NSString *message;
-    if (mode == 3) {
-        if (warned) return true;
-        warned = true;
-        message = macos_label("No HDR frame was available. This image will be exported in SDR.");
-    } else if (mode == 4) {
+    if (mode == 4) {
         message = macos_label("Could not encode the HDR image.");
     } else if (!png || !length) {
         return false;
@@ -399,7 +394,8 @@ bool macos_pin_capture_begin(void *ctx, snip_display_list_t *list) {
     list->displays[0] = (snip_display_t){
         .display_id = (int32_t)slot->cg_display_id, .bounds = layout[index],
         .pixel_width = w, .pixel_height = h, .scale_factor = (float)scale,
-        .stride_pixels = w, .native_texture = (void *)image, .pixels_bgra = pixels
+        .stride_pixels = w, .native_texture = (void *)image, .pixels_bgra = pixels,
+        .is_hdr = !stitchPixels && macos_has_hdr_pixels(source)
     };
     list->count = mac->display_count = 1;
     if (macos_overlay_open(mac)) {

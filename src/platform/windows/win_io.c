@@ -677,14 +677,9 @@ bool win_image_save_dialog(void *ctx,
 
 bool win_hdr_output(void *ctx, const uint8_t *png, size_t length, int32_t mode,
                     const uint32_t *bgra, int32_t width, int32_t height) {
-    static bool warned;
     win_label_t text;
     unsigned message;
-    if (mode == 3) {
-        if (warned) return true;
-        warned = true;
-        message = WL_NO_HDR_FRAME_WAS_AVAILABLE_THIS_IMAGE_WILL_BE_EXPORTED_IN_SDR;
-    } else if (mode == 4) {
+    if (mode == 4) {
         message = WL_COULD_NOT_ENCODE_THE_HDR_IMAGE;
     } else if (!png || !length) {
         return false;
@@ -1874,23 +1869,55 @@ static bool read_pin_bitmap(pin_bitmap_t *out) {
     return false;
 }
 
-/* Our RGB16 PNG writer puts the full-range BT.2020 / PQ cICP chunk (including
- * its CRC) immediately after IHDR. Leave other color encodings to WIC. */
-static bool pin_pq_header(const BYTE *data, size_t size) {
-    return size >= 49 && !memcmp(data, "\x89PNG\r\n\x1a\n\0\0\0\rIHDR", 16) &&
-           data[24] == 16 && data[25] == 2 &&
-           !memcmp(data + 33, "\0\0\0\4cICP\x09\x10\0\1\x4d\x23\x23\xfe", 16);
+/* Full-range BT.2020 PQ. Color information may follow resolution or text
+ * chunks. Read only chunk headers from the same stream the decoder uses.
+ * The clipboard path already has the bytes and must not call WIC while locked. */
+static bool pin_pq_header(const BYTE *data, size_t size, IWICStream *stream) {
+    if (size < 49 || memcmp(data, "\x89PNG\r\n\x1a\n\0\0\0\rIHDR", 16) ||
+        (data[24] != 8 && data[24] != 16) || (data[25] != 2 && data[25] != 6)) return false;
+    size_t pos = 33;
+    BYTE header[16];
+    for (;;) {
+        const BYTE *p;
+        if (pos <= size - sizeof header) {
+            p = data + pos;
+        } else {
+            ULONG got;
+            if (!stream || FAILED(IWICStream_Seek(stream, (LARGE_INTEGER){.QuadPart = pos}, STREAM_SEEK_SET, NULL)) ||
+                FAILED(IWICStream_Read(stream, header, sizeof header, &got)) || got != sizeof header) return false;
+            p = header;
+        }
+        if (!memcmp(p + 4, "cICP", 4))
+            return !memcmp(p, "\0\0\0\4cICP\x09\x10\0\1\x4d\x23\x23\xfe", 16);
+        if (!memcmp(p + 4, "IDAT", 4) || !memcmp(p + 4, "IEND", 4)) return false;
+        size_t n = (size_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
+        if (n > INT32_MAX || pos > SIZE_MAX - n - 12) return false;
+        pos += 12 + n;
+    }
 }
 
-static bool decode_pq_pin(pin_bitmap_t *out, IWICBitmapFrameDecode *frame, UINT w, UINT h) {
+static bool decode_pq_pin(pin_bitmap_t *out, IWICImagingFactory *factory, IWICBitmapFrameDecode *frame, UINT w, UINT h) {
     static const GUID rgb48 = {
         0x6fddc324, 0x4e03, 0x4bfe, { 0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x15 }
     };
     GUID format;
-    if (FAILED(IWICBitmapFrameDecode_GetPixelFormat(frame, &format)) || !IsEqualGUID(&format, &rgb48)) return false;
+    if (FAILED(IWICBitmapFrameDecode_GetPixelFormat(frame, &format))) return false;
+    IWICBitmapSource *src = (IWICBitmapSource *)frame;
+    IWICFormatConverter *converter = NULL;
+    if (!IsEqualGUID(&format, &rgb48)) {
+        /* Pins have an opaque image plane. Expand RGB and RGBA to straight
+         * RGB16 codes before decoding PQ, without an 8-bit intermediate. */
+        if (FAILED(IWICImagingFactory_CreateFormatConverter(factory, &converter))) return false;
+        if (FAILED(IWICFormatConverter_Initialize(converter, src, &rgb48, WICBitmapDitherTypeNone,
+                                                  NULL, 0, WICBitmapPaletteTypeCustom))) {
+            IWICFormatConverter_Release(converter);
+            return false;
+        }
+        src = (IWICBitmapSource *)converter;
+    }
     uint16_t *pixels = malloc((size_t)w * h * 8);
-    if (!pixels) return false;
-    bool ok = SUCCEEDED(IWICBitmapFrameDecode_CopyPixels(frame, NULL, w * 6, w * h * 6, (BYTE *)pixels));
+    bool ok = pixels && SUCCEEDED(IWICBitmapSource_CopyPixels(src, NULL, w * 6, w * h * 6, (BYTE *)pixels));
+    if (converter) IWICFormatConverter_Release(converter);
     if (ok) {
         /* PQ stores absolute luminance. Use 203 nits as the SDR preview white. */
         out->hdr = pixels;
@@ -1915,16 +1942,16 @@ static bool read_pin_image(pin_bitmap_t *out, const wchar_t *path, BYTE *png, DW
         BYTE header[49];
         ULONG bytes;
         if (FAILED(IWICStream_InitializeFromFilename(stream, path, GENERIC_READ)) ||
-            FAILED(IWICStream_Read(stream, header, sizeof(header), &bytes)) ||
-            FAILED(IWICStream_Seek(stream, (LARGE_INTEGER){0}, STREAM_SEEK_SET, NULL))) goto done;
-        pq = pin_pq_header(header, bytes);
+            FAILED(IWICStream_Read(stream, header, sizeof(header), &bytes))) goto done;
+        pq = pin_pq_header(header, bytes, stream);
+        if (FAILED(IWICStream_Seek(stream, (LARGE_INTEGER){0}, STREAM_SEEK_SET, NULL))) goto done;
     } else if (FAILED(IWICStream_InitializeFromMemory(stream, png, length))) goto done;
     if (FAILED(IWICImagingFactory_CreateDecoderFromStream(factory, (IStream *)stream, NULL, WICDecodeMetadataCacheOnDemand, &decoder)) ||
         FAILED(IWICBitmapDecoder_GetFrame(decoder, 0, &frame)) ||
         FAILED(IWICBitmapFrameDecode_GetSize(frame, &w, &h)) || !w || !h || w > 128u * 1024 * 1024 / h ||
         !pin_bitmap(out, (int)w, (int)h)) goto done;
     if (pq) {
-        ok = decode_pq_pin(out, frame, w, h);
+        ok = decode_pq_pin(out, factory, frame, w, h);
     } else if (SUCCEEDED(IWICImagingFactory_CreateFormatConverter(factory, &convert)) &&
                SUCCEEDED(IWICFormatConverter_Initialize(convert, (IWICBitmapSource *)frame, &kPix32Bgra, WICBitmapDitherTypeNone,
                                                         NULL, 0, WICBitmapPaletteTypeCustom))) {
@@ -1969,7 +1996,7 @@ static BYTE *pin_clipboard_pq(DWORD *length) {
     if (!size || size > 1024u * 1024 * 1024) return NULL;
     const BYTE *src = GlobalLock(data);
     if (!src) return NULL;
-    BYTE *png = pin_pq_header(src, size) ? malloc(size) : NULL;
+    BYTE *png = pin_pq_header(src, size, NULL) ? malloc(size) : NULL;
     if (png) {
         memcpy(png, src, size);
         *length = (DWORD)size;
