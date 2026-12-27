@@ -728,6 +728,7 @@ typedef struct {
     int w, h;
     uint16_t *hdr;
     float white;
+    bool borrowed; /* The home pin owns both buffers while browsing its source page. */
 } pin_bitmap_t;
 
 /* A pin and its pending history write can share immutable linear pixels.
@@ -761,6 +762,7 @@ static bool remember_pin_hdr(recall_info info, uint16_t *pixels) {
 }
 
 static void drop_bitmap(pin_bitmap_t image) {
+    if (image.borrowed) return;
     pin_hdr_release(image.hdr);
     DeleteObject(image.dib);
 }
@@ -1908,8 +1910,14 @@ static bool show_history_index(win_pin_data_t *p, int i) {
     }
     recall_item item = recent[i];
     pin_bitmap_t image;
-    WCHAR *text;
-    if (!read_recent(item, &image, &text)) return false;
+    WCHAR *text = NULL;
+    const pin_bitmap_t *home = &p->home.image;
+    if (item.serial == p->source_serial && home->dib && !item.info.text_units &&
+        home->w == item.info.width && home->h == item.info.height && home->white == item.info.white) {
+        /* Edits and rotations replace the bitmap and clear source_serial. */
+        image = *home;
+        image.borrowed = true;
+    } else if (!read_recent(item, &image, &text)) return false;
     POINT pt = {0};
     GetCursorPos(&pt);
     MONITORINFO mi = {.cbSize = sizeof(mi)};

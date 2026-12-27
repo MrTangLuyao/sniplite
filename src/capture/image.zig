@@ -42,6 +42,7 @@ pub const Scene = struct {
             copy.translate(-sel.left, -sel.top);
             copy.start = scale_point(copy.start, sx, sy);
             copy.end = scale_point(copy.end, sx, sy);
+            copy.bend = scale_point(copy.bend, sx, sy);
             if (copy.number_at) |pt| copy.number_at = scale_point(pt, sx, sy);
             if (a.lens_at) |pt| copy.lens_at = scale_point(.{ .x = pt.x - sel.left, .y = pt.y - sel.top }, sx, sy);
             for (copy.stroke_points.items, 0..) |*v, i| v.* *= if (i % 2 == 0) sx else sy;

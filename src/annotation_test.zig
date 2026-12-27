@@ -539,6 +539,36 @@ test "a curved line has round caps and no arrowhead" {
     try expect(a.hit_test(517, 194, 1));
 }
 
+test "scaled pins and stitched pages export curves at source resolution" {
+    const draw = @import("graphics/draw.zig");
+    const Annotation = @import("editor/annotation.zig").Annotation;
+    const alloc = std.testing.allocator;
+    const bg = try alloc.alloc(u32, 384 * 256);
+    defer alloc.free(bg);
+    @memset(bg, 0xffffffff);
+    const expected = try alloc.alloc(u32, bg.len);
+    defer alloc.free(expected);
+    const dst = draw.Surface{ .pixels = expected.ptr, .stride = 384, .clip = .{ .right = 384, .bottom = 256 } };
+    var cfg = config.Config{};
+    for ([_]Tool{ .line, .arrow }) |tool| for ([_]i32{ -1, 0, 1 }) |dir| {
+        var s = editor(&cfg, tool);
+        defer s.deinit();
+        s.pin_edit = true;
+        s.selection = .{ .left = 6, .top = 8, .right = 198, .bottom = 136 };
+        s.displays.pin_size = .{ .width = 384, .height = 256 };
+        s.displays.pin_pixels = bg.ptr;
+        try s.annotations.push(alloc, .{ .tool = tool, .start = .{ .x = 24, .y = 72 }, .end = .{ .x = 174, .y = 72 }, .bend = .{ .x = 7 * dir, .y = 30 * dir }, .color_rgb = 0xff0000 });
+        const result = s.build_output_image() orelse return error.ExportFailed;
+        defer alloc.free(result.pixels);
+
+        @memcpy(expected, bg);
+        const original = Annotation{ .tool = tool, .start = .{ .x = 36, .y = 128 }, .end = .{ .x = 336, .y = 128 }, .bend = .{ .x = 14 * dir, .y = 60 * dir }, .color_rgb = 0xff0000 };
+        original.render(&dst, null, 2, null);
+        try expect(!std.mem.eql(u32, expected, bg));
+        try expect(std.mem.eql(u32, expected, result.pixels));
+    };
+}
+
 test "curved line and arrow rendering is invariant under partial repaint" {
     const draw = @import("graphics/draw.zig");
     const annotation = @import("editor/annotation.zig");
