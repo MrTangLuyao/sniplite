@@ -18,7 +18,7 @@ SDR is the default. The host supplies BGRA pixels for the editor and optionally 
 
 Clipboard consumers may select the SDR image even when an HDR PNG is present. A selection spanning displays uses one highlight curve for its SDR rendition. The Mac host maps the composited crop with Core Graphics. Without an HDR source, both file and clipboard output stay SDR. A failed HDR encoding is an error.
 
-Pins retain linear highlights independently of the export preference. Color sampling, scrolling output and video remain SDR.
+Pins retain linear highlights independently of the export preference. Color sampling and scrolling captures use SDR. Recording has a separate HDR preference and defaults to SDR. On supported displays and encoders, MP4 can use 10-bit HEVC with BT.2020 primaries and PQ transfer. If HDR cannot start, the recorder retries in SDR without changing the saved preference. Mac HDR capture and recording require the native arm64 build on Apple silicon, macOS 15 or later and an HDR display.
 
 ## Session history
 
@@ -85,5 +85,5 @@ Use `src/version.zig` for the version shared by the application, version resourc
 | portable_extreme | No | No | No | No |
 
 - Windows builds use x86-64 baseline and the GNU ABI. `zig build package` creates the installer and three versioned portable executables in `zig-out/packages`. Only the installer needs NSIS 3. Use `-Dmakensis=path` for a custom compiler location. To produce only the smallest executable, run `zig build package -Dedition=portable_extreme`.
-- On macOS, run `zig build package` with Xcode command line tools and an active Finder session to build the signed app and DMG. Select a portable edition to produce a ZIP instead. Bundled macOS PP-OCR resources target Apple Silicon.
+- On macOS, run `zig build package` with Xcode command line tools and an active Finder session to build the signed app and DMG. Select a portable edition to produce a ZIP instead. The full portable ZIP bundles the PP-OCR runtime for the target architecture, arm64 or x86_64. The model files are shared between architectures.
 - Full packaging verifies the pinned OCR archive in `zig-out/ocr-2` using SHA-256. A missing archive is fetched with curl. Other editions need no OCR download at build time. The build warns when the executable exceeds its size target.

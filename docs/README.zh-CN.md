@@ -4,16 +4,18 @@
 
 # sniplite
 
-**极度轻量快速的截图贴图工具**
+**轻量快速的截图贴图工具**
 
 [![English](https://img.shields.io/badge/English-eaeef2?style=flat-square)](../README.md) [![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-1677e5?style=flat-square)](README.zh-CN.md) [![繁體中文](https://img.shields.io/badge/%E7%B9%81%E9%AB%94%E4%B8%AD%E6%96%87-eaeef2?style=flat-square)](README.zh-TW.md) [![日本語](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-eaeef2?style=flat-square)](README.ja.md) [![한국어](https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-eaeef2?style=flat-square)](README.ko.md) [![Français](https://img.shields.io/badge/Fran%C3%A7ais-eaeef2?style=flat-square)](README.fr.md) [![Deutsch](https://img.shields.io/badge/Deutsch-eaeef2?style=flat-square)](README.de.md) [![Español](https://img.shields.io/badge/Espa%C3%B1ol-eaeef2?style=flat-square)](README.es.md)
 
-[![版本](https://img.shields.io/github/v/tag/MrTangLuyao/sniplite?sort=date&label=%E7%89%88%E6%9C%AC&style=flat-square&color=1677e5)](https://github.com/MrTangLuyao/sniplite/releases) [![系统](https://img.shields.io/badge/%E7%B3%BB%E7%BB%9F-Windows%2010%20%2F%2011-3b82f6?style=flat-square)](#下载) [![许可证](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-MIT-3b82f6?style=flat-square)](../LICENSE)
+[![版本](https://img.shields.io/github/v/release/MrTangLuyao/sniplite?label=%E7%89%88%E6%9C%AC&style=flat-square&color=1677e5)](https://github.com/MrTangLuyao/sniplite/releases) [![系统](https://img.shields.io/badge/%E7%B3%BB%E7%BB%9F-Windows%2010%20%2F%2011%20%2B%20macOS%2014%2B-3b82f6?style=flat-square)](#下载) [![许可证](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-MIT-3b82f6?style=flat-square)](../LICENSE)
 
-<a href="https://trendshift.io/repositories/360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/weekly?language=Assembly" alt="Trendshift — Assembly 周榜" width="250" height="55"></a>
-<a href="https://trendshift.io/repositories/360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/daily?language=Assembly" alt="Trendshift — Assembly 日榜" width="250" height="55"></a>
+<a href="https://trendshift.io/repositories/360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/weekly?language=Assembly" alt="Trendshift Assembly 周榜" width="250" height="55"></a>
+<a href="https://trendshift.io/repositories/360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/daily?language=Assembly" alt="Trendshift Assembly 日榜" width="250" height="55"></a>
 
-[**下载**](#下载) | [默认快捷键](#默认快捷键) | [性能对比](#性能对比)
+[**下载**](#下载) | [默认快捷键](#默认快捷键) | [贴图历史](#贴图历史) | [更新日志](../chagelog_cn.md)
+
+<a href="../pics/sniplite-2.0-cn.webp"><img src="../pics/sniplite-2.0-cn.webp" width="100%" alt="sniplite 2.0 新功能"></a>
 
 <img src="../pics/zh/demo-edit.png" alt="框选一块区域，直接在上面画圈、箭头、文字和序号" width="66%">
 <br>
@@ -27,121 +29,96 @@
 
 ## 特色
 
-- **快**：专为现代 x86_64 架构 与 现代Windows 优化 充分利用其特性
-- **轻**：始终以本体低于 500Kib 为目标，无需额外运行库
-- **贴图**：支持截图和文字可钉在屏幕最上层及滚轮缩放
-- **标注**：箭头、图形、文字、马赛克、聚光灯、放大镜、取色
-- **编辑**：支持修改编辑已添加的批注与调整层级
-- **识字**：支持离线 OCR，文字与表格直接识别（可选）
-- **长图**：自动滚动页面，边滚边拼接
-- **录屏**：支持区域录制 MP4、WMV 和 GIF
-- **纯净**：开源免费，无广告，不收集任何数据
-- **多语言**：内置 8 种语言，默认跟随系统
+- **快**　针对各平台做底层优化，追求极致的截图性能。
+- **轻**　无需额外运行库，极简版 `portable_extreme` 下载体积不到 500 KiB。
+- **截图**　框选区域或自动识别窗口和控件，支持跨屏和滚动截图。
+- **标注**　画箭头、加文字、打马赛克，画完还能改。
+- **贴图**　把图片或文字钉在屏幕上，滚轮缩放，空格编辑。
+- **取色**　单击屏幕任意一点，复制 HEX 或 RGB 色值。
+- **文字识别**　离线识别图片里的文字和表格。
+- **录屏**　框选区域录成 MP4 或 GIF，Windows 还支持 WMV。
+- **MCP**　内置 15 个工具，支持截图、标注和贴图。
+- **命令行**　用脚本截图、识别文字或录屏。
+- **多语言**　内置 8 种语言，默认跟随系统。
 
 > [!IMPORTANT]
-> 本项目的很多交互借鉴了 Snipaste 这款软件，其交互逻辑过于完美，向 Snipaste 开发者表示致敬。
-
-
+> sniplite 的许多交互都借鉴了 Snipaste，向 Snipaste 的开发者致敬。
 
 ## 下载
 
-前往 [Releases](https://github.com/MrTangLuyao/sniplite/releases/latest) 下载安装版或便携版。
+Windows 10 2004+ / 11 (x64)　|　macOS 14+ (Apple 芯片或 Intel)
 
-| Windows 版本 | 录屏 | OCR | MCP | 自动更新 |
+前往 [Releases](https://github.com/MrTangLuyao/sniplite/releases/latest) 下载，安装版可在应用内更新，便携版需手动更新。
+
+| 版本 | 录屏 | 文字识别 | MCP | 应用内更新 |
 | --- | --- | --- | --- | --- |
-| `sniplite_win_setup_amd64.exe` | 有 | 按需下载 | 有 | 有 |
-| `sniplite_<版本>_portable_full.exe` | 有 | 内置 Tiny | 有 | 无 |
-| `sniplite_<版本>_portable_standard.exe` | 有 | 无 | 无 | 无 |
-| `sniplite_<版本>_portable_extreme.exe` | 无 | 无 | 无 | 无 |
+| 安装版 | 有 | 按需下载 | 有 | 有 |
+| 便携完整版 `portable_full` | 有 | 内置 PP-OCRv6 Tiny | 有 | 无 |
+| 便携标准版 `portable_standard` | 有 | 无 | 无 | 无 |
+| 便携极简版 `portable_extreme` | 无 | 无 | 无 | 无 |
 
-[文字识别指南](ocr.md) 介绍本机模型、系统识别和在线服务。
+Windows 版 1.7.0 和 1.7.1 需要手动覆盖安装一次。
 
-## 兼容性
+首次在 Mac 上使用，请把 sniplite 拖到“应用程序”，打开后允许屏幕录制。
 
-- **系统**：Windows 10 2004+
-- **架构**：仅支持 x86-64 (amd64)
-- **显示**：支持多屏 不同缩放比高分屏（DPI）与 HDR 屏幕
-- **依赖**：无需额外运行库
-- **限制**：录屏一次仅支持单个显示器 不提供版权保护（DRM）内容录制。
+在线识别会将图片发给所选服务，详见[文字识别指南](ocr.md)。
 
+## 默认快捷键
 
+| 操作 | Windows | macOS |
+| --- | --- | --- |
+| 截图 | `F1` | `F1` |
+| 保存鼠标所在屏幕 | `Shift+F1` | `Shift+F1` |
+| 贴出剪贴板图片或文字 | `F3` | `F3` |
+| 隐藏或显示所有贴图 | `Shift+F3` | `Shift+F3` |
+| 框选识字 | `F4` | `F4` |
+| 识字后直接复制 | `Shift+F4` | `Shift+F4` |
+| 选择录屏区域，录制中再按停止 | `Ctrl+Shift+R` | `Control+Shift+R` |
+| 复制选区 | `Enter` | `Return` |
+| 保存选区 | `Ctrl+S` | `Command+S` |
+| 将选区贴到屏幕上 | `Ctrl+T` | `Command+T` |
+| 开始滚动截图 | `Ctrl+L` | `Command+L` |
+| 录制当前选区 | `Ctrl+Shift+R` | `Command+Shift+R` |
+| 编辑贴图 | `空格` | `空格` |
+| 取消 | `Esc` | `Esc` |
 
-## 基本快捷键
-
-| 按键 | 作用 |
-| --- | --- |
-| `F1` | 开始截图 |
-| `F3` | 贴图（剪贴板图片或文字） |
-| `Shift+F3` | 隐藏 / 显示所有贴图 |
-| `F4` | 截图并识别文字（需 OCR 模块） |
-| `Enter` | 复制截图 |
-| `Ctrl+S` | 保存截图 |
-| `Ctrl+T` / `鼠标中键` | 直接贴图 |
-| `Ctrl+L` | 长截图 |
-| `Ctrl+Shift+R` | 开始或停止录屏（MP4 / WMV / GIF） |
-| `Esc` | 取消 |
-
-更多快捷键与选项可在托盘右键 **首选项** 中查看 大部分快捷键都可以修改
+从 Windows 托盘或 Mac 菜单栏打开“首选项 > 快捷键”即可修改。部分 Mac 键盘需要按住 `Fn` 才能使用功能键。
 
 <img src="../pics/ui/zh-CN.png" alt="sniplite 首选项" width="66%">
 
+## 贴图历史
 
+截图时按 `R` 恢复上次选区，按 `PgUp` 打开历史。
 
-截图时按 R 恢复上次选区，按 PgUp 打开截图历史，用 PgUp 和 PgDn 翻页。历史默认只存在内存中，可在首选项开启退出时保存。历史文件未加密。
+鼠标移到贴图上，用 `PgUp` 和 `PgDn` 翻页，按 `Esc` 回到原图。
 
-选中贴图后用方向键微调，按住 Shift 双击可切换缩略图。拖动直线或箭头上的空心圆调整弧度，按住 Shift 拖动可拉直。
+没有翻页键时，按住 `Alt`（Mac 用 `Option`），再按 `↑` 或 `↓`。
 
-## 命令行
+## 命令行与 MCP
 
-支持在终端或脚本中调用 安装版与便携版通用，运行 `sniplite help` 可查看帮助
+| 命令 | 作用 |
+| --- | --- |
+| `sniplite capture` | 开始截图 |
+| `sniplite pin` | 贴出剪贴板里的图片或文字 |
+| `sniplite pick` | 打开取色器 |
+| `sniplite ocr` | 框选识别文字 |
+| `sniplite record select` | 选择录屏区域 |
+| `sniplite mcp config` | 输出 MCP 配置 |
+| `sniplite ocr image.png --json` | 识别图片并返回 JSON |
+| `sniplite capture --full --out shot.png` | 全屏截图并保存 |
+| `sniplite capture --rect 0,0,800,600 --pin` | 截取指定区域并贴图 |
 
-| 命令                                   | 作用                                                 |
-| -------------------------------------- | ---------------------------------------------------- |
-| `sniplite capture`                     | 交互截图（同 `F1`）                                  |
-| `sniplite capture --full --out a.png`  | 无界面截全屏并保存                                   |
-| `sniplite capture --rect 0,0,800,600`  | 无界面截指定区域到剪贴板                             |
-| `sniplite capture --wait --once`       | 等待截完返回；未运行时截完即退出                     |
-| `sniplite pin [图片]`                  | 贴图（省略路径则贴剪贴板）                           |
-| `sniplite pick`                        | 打开取色器                                           |
-| `sniplite ocr [--copy]`                | 框选识字（`--copy` 直接复制）                        |
-| `sniplite settings [页面]`             | 打开首选项（可指定 `ocr`、`hotkeys`、`record` 等页） |
-| `sniplite update [--install]`          | 检查更新（`--install` 自动安装）                     |
-| `sniplite status` / `quit` / `version` | 查看状态 / 退出 / 版本号                             |
-
-[自动化指南](automation.md) 包含编辑、贴图历史、录屏及本机 MCP 客户端的使用示例。
-
-- **组合输出**：`capture` 可同时搭配 `--out 文件或目录`、`--clip`（复制）、`--pin`（贴图）
-- **脚本友好**：支持 `--json` 输出，并带标准退出码（`0` 成功、`6` 取消等）
-- **临时切换**：`sniplite start --gdi` 用省内存抓屏，`--dxgi` 切回高速模式
-
-
-
-## 性能对比
-
-| 软件 | 下载大小 | 空闲内存 | 按下热键到就绪 |
-| --- | --- | --- | --- |
-| **sniplite** | 0.4 MB | 11 MB | 12 ms |
-| Snipaste 2.11.3 | 19 MB | 50 MB | 121 ms |
-| PixPin 3.6.6 | 66 MB | 31 MB | 142 ms |
-| Greenshot 1.3.328 | 4 MB | 16 MB | 252 ms |
-| Flameshot 15.0.0 | 18 MB | 6 MB | 未测得 |
-| ShareX 22.4.0 | 139 MB | 58 MB | 未测得 |
-
-<sub>非严谨测试，仅供参考。</sub>
-
-
+用 `sniplite help` 查看全部命令，更多示例见[自动化指南](automation.md)。
 
 ## 编译
 
-安装 Zig 0.17.1 和 [NSIS 3 Unicode](https://nsis.sourceforge.io/)，运行 `zig build package` 即可在 `zig-out/packages` 生成四个 Windows 版本。单独编译某个版本和 macOS 构建方式见[构建选项](architecture.md)。
+装好 Zig 0.17.1，在项目根目录运行 `zig build`，编译好的程序就在 `zig-out/bin` 里。
 
-
+跑测试用 `zig build test`，打包用 `zig build package`，具体要求见[编译说明](architecture.md#building)。
 
 ## 许可证
 
-本项目基于 [MIT](../LICENSE) 协议开源。
+sniplite 以 [MIT](../LICENSE) 协议开源。[离线 OCR 资源](https://github.com/MrTangLuyao/sniplite-ocr) 使用以下组件。
 
-本体仅依赖 Windows 系统库。可选的离线 OCR 模块包含以下第三方组件：
-
-- [ONNX Runtime](https://github.com/microsoft/onnxruntime)（MIT）及 [VC++ 运行库](https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files)
-- [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) PP-OCRv6 模型（Apache 2.0），ONNX 转换自 [RapidOCR](https://github.com/RapidAI/RapidOCR)
+- [ONNX Runtime](https://github.com/microsoft/onnxruntime)（MIT），Windows 版还包含 [VC++ 运行库](https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files)。
+- [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) 模型（Apache 2.0），由 [RapidOCR](https://github.com/RapidAI/RapidOCR) 转换为 ONNX 格式。
