@@ -31,7 +31,7 @@ enum {
 enum {
     SNIP_ARG_FULL = 1, SNIP_ARG_REGION = 2, SNIP_ARG_CLIP = 4, SNIP_ARG_PIN = 8,
     SNIP_ARG_ONCE = 16, SNIP_ARG_WAIT = 32, SNIP_ARG_GDI = 128, SNIP_ARG_DXGI = 256, SNIP_ARG_GIF = 1024,
-    SNIP_ARG_SELECTION = 2048, SNIP_ARG_NETWORK = 4096
+    SNIP_ARG_SELECTION = 2048, SNIP_ARG_NETWORK = 4096, SNIP_ARG_NOTIFY = 8192
 };
 typedef struct {
     snip_point_t start, end, bend;
@@ -55,6 +55,9 @@ bool snip_core_parse_command(int argc, const char *const *argv, snip_command_t *
 
 enum { SNIP_CLI_SELECT = 1, SNIP_CLI_START, SNIP_CLI_STOP, SNIP_CLI_PAUSE, SNIP_CLI_RESUME, SNIP_CLI_STATUS };
 const char *snip_core_cli_help(void);
+/* UI thread only. Restore the returned mode on leaving a command. */
+int snip_core_command_notices(int mode);
+bool snip_core_notices_enabled(void);
 bool snip_core_cli_edit(uint32_t button);
 bool snip_core_cli_select(snip_rect_t rect);
 bool snip_core_cli_draw(const snip_draw_t *draw);

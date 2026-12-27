@@ -85,6 +85,18 @@ pub export fn snip_core_cli_help() callconv(.c) [*:0]const u8 {
     return cli.help;
 }
 
+pub export fn snip_core_command_notices(mode: c_int) callconv(.c) c_int {
+    const s = &(core_state orelse return -1).session;
+    const previous = s.command_notices;
+    s.command_notices = if (mode < 0) null else mode != 0;
+    return if (previous) |enabled| @intFromBool(enabled) else -1;
+}
+
+pub export fn snip_core_notices_enabled() callconv(.c) bool {
+    const state = &(core_state orelse return true);
+    return state.session.notices_enabled();
+}
+
 pub export fn snip_core_cli_edit(button: u32) callconv(.c) bool {
     const state = &(core_state orelse return false);
     return snip_core_invoke(state.session.stream.session, button);
@@ -410,7 +422,7 @@ pub export fn snip_core_render_hdr_pin(display: i32, frame: types.Rect, source: 
     if (source) |src| {
         disp.hdr_rgba16f = src;
         if (disp.hdr_stride_pixels == 0) disp.hdr_stride_pixels = disp.pixel_width;
-    } else if (s.view == null) return false;
+    } else if (s.view == null and disp.hdr_rgba16f == null) return false;
     var hdr = s.hdr_frame(&disp) catch return false;
     defer if (hdr.marks) |marks| s.allocator.free(marks);
     if (@import("builtin").os.tag == .macos) hdr.source.hdr_white = 0;
@@ -793,25 +805,9 @@ pub export fn snip_core_hotkey_label(slot: u32, out: *[32]u8) callconv(.c) void 
     out[value.len] = 0;
 }
 
-// Save through the normal naming rules without presenting the editor.
-fn save_area(ctx: ?*anyopaque, _: i32, box: types.Rect, bgra: ?[*]const u32, png: ?[*]const u8, len: usize, _: actions.CaptureAction, _: bool) callconv(.c) bool {
-    const state = &(core_state orelse return true);
-    const ok: *bool = @ptrCast(ctx orelse return true);
-    const host = state.platform.context;
-    if (png != null) {
-        if (state.platform.hdr_output) |send| {
-            ok.* = send(host, png, len, 0, null, box.width(), box.height());
-            return true;
-        }
-    }
-    const write = state.platform.image_save_file orelse return true;
-    ok.* = write(host, "", state.cfg.default_format, bgra orelse return true, box.width(), box.height(), box.width());
-    return true;
-}
-
 pub export fn snip_core_quick_save_area(area: types.Rect) callconv(.c) bool {
-    var saved = false;
-    return snip_core_capture_to(false, &area, save_area, &saved) and saved;
+    const state = &(core_state orelse return false);
+    return state.session.quick_save_area(area);
 }
 
 // AppKit screens need an explicit display ID. Retina and non-Retina

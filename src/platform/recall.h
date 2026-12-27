@@ -6,6 +6,8 @@
 #include <string.h>
 #include <stdio.h>
 
+/* Charge equal pixel counts equally. Only linear entries need the extra
+ * four bytes per pixel, so SDR stays at 64 MiB and HDR tops out at 128 MiB. */
 enum { RECALL_COUNT = 24, RECALL_LIMIT = 64 * 1024 * 1024 };
 enum { REC_ADD, REC_EXIT, REC_CLEAR, REC_SETTINGS, REC_RESTORE, REC_LATEST, REC_HAS_IMAGE };
 typedef struct {
@@ -22,21 +24,25 @@ typedef struct {
 
 static recall_item recent[RECALL_COUNT];
 static unsigned recent_count, next_serial;
-static size_t recent_bytes;
+static size_t recent_cost;
 static bool recall_loaded, recall_dirty, recall_ended;
 
-static size_t recall_size(recall_info a) {
+static size_t recall_cost(recall_info a) {
     if (a.width <= 0 || a.height <= 0 || a.width > 131072 || a.height > 131072 ||
         a.x < -1000000 || a.x > 1000000 || a.y < -1000000 || a.y > 1000000 ||
         a.view_w < 0 || a.view_h < 0 || a.view_w > 524288 || a.view_h > 524288 ||
         (a.view_w == 0) != (a.view_h == 0) || a.text_units > 20000) return 0;
     if (a.white != 0 && (!(a.white >= 0.01f && a.white <= 125) || a.text_units)) return 0;
-    uint64_t bytes = (uint64_t)a.width * a.height * (a.white ? 8 : 4) + a.text_units * 2;
-    return bytes > RECALL_LIMIT ? 0 : (size_t)bytes;
+    uint64_t cost = (uint64_t)a.width * a.height * 4 + a.text_units * 2;
+    return cost > RECALL_LIMIT ? 0 : (size_t)cost;
+}
+
+static size_t recall_size(recall_info info) {
+    return recall_cost(info) * (info.white ? 2 : 1);
 }
 
 static void recall_drop(unsigned i) {
-    recent_bytes -= recall_size(recent[i].info);
+    recent_cost -= recall_cost(recent[i].info);
     free(recent[i].pixels);
     --recent_count;
     memmove(recent + i, recent + i + 1, (recent_count - i) * sizeof(*recent));
@@ -44,10 +50,10 @@ static void recall_drop(unsigned i) {
 }
 
 static void recall_insert(recall_info info, uint32_t *pixels) {
-    size_t bytes = recall_size(info);
-    while (recent_count == RECALL_COUNT || recent_bytes + bytes > RECALL_LIMIT) recall_drop(0);
+    size_t cost = recall_cost(info);
+    while (recent_count == RECALL_COUNT || recent_cost + cost > RECALL_LIMIT) recall_drop(0);
     recent[recent_count++] = (recall_item){ info, pixels, ++next_serial };
-    recent_bytes += bytes;
+    recent_cost += cost;
     recall_dirty = true;
 }
 
@@ -121,7 +127,7 @@ static void recall_load(void) {
         recall_info info = {0};
         if (fread(&info, record, 1, f) != 1) { ok = false; break; }
         size_t bytes = recall_size(info);
-        if (!bytes || recent_bytes + bytes > RECALL_LIMIT) { ok = false; break; }
+        if (!bytes || recent_cost + recall_cost(info) > RECALL_LIMIT) { ok = false; break; }
         uint32_t *pixels = malloc(bytes);
         if (!pixels || fread(pixels, bytes, 1, f) != 1) { free(pixels); ok = false; break; }
         recall_insert(info, pixels);
@@ -152,7 +158,7 @@ static void *recall_alloc(recall_info info) {
     recall_load();
     // Consecutive full-screen captures often evict a buffer of exactly this size.
     uint32_t *copy;
-    if (recent_count && (recent_count == RECALL_COUNT || recent_bytes + size > RECALL_LIMIT) &&
+    if (recent_count && (recent_count == RECALL_COUNT || recent_cost + recall_cost(info) > RECALL_LIMIT) &&
         recall_size(recent[0].info) == size) {
         copy = recent[0].pixels;
         recent[0].pixels = NULL;
@@ -169,6 +175,27 @@ static bool recall_push(recall_info info, const void *pixels, const void *text) 
     memcpy(copy, pixels, n * (info.white ? 8 : 4));
     if (info.text_units) memcpy(copy + n, text, info.text_units * 2);
     recall_insert(info, copy);
+    return true;
+}
+
+/* A direct HDR save has already mapped the linear frame for encoding.
+ * Store it before capture_end, without a second SDR image or a PNG decode. */
+static bool recall_frame(int w, int h) {
+    snip_rect_t frame = {0};
+    int index = snip_core_selection_frame(&frame);
+    if (frame.right - frame.left != w || frame.bottom - frame.top != h) return false;
+    recall_info info = {.width = w, .height = h, .white = snip_core_hdr_selection(index, frame)};
+    if (!info.white) return false;
+#ifndef _WIN32
+    info.white = 1; /* The EDR renderer normalizes reference white. */
+#endif
+    uint16_t *linear = recall_alloc(info);
+    if (!linear) return false;
+    if (!snip_core_render_hdr_pin(index, frame, NULL, linear)) {
+        free(linear);
+        return false;
+    }
+    recall_insert(info, (uint32_t *)linear);
     return true;
 }
 

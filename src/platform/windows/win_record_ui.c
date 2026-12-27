@@ -30,7 +30,7 @@ typedef struct {
     bool dialog, border, panning, show_toolbar;
     UINT shortcuts;
     HRESULT result;
-    bool published, automated, exact_path;
+    bool published, automated, exact_path, notify;
     HFONT font;
     win_label_t text;
     HBRUSH stripe;
@@ -677,6 +677,7 @@ static void record_notice(const WCHAR *path, bool quitting) {
     const RecOutput *out = &g_rec.output;
     int missing = out->requested_audio & ~out->active_audio;
     bool warn = out->interrupted || missing || out->lost_audio;
+    if (!g_rec.notify && !warn) return;
     char buf[256];
     WCHAR title[256];
     win_wide(snip_core_record_notice(buf, out->interrupted, out->active_audio, missing, out->lost_audio), title, 256);
@@ -733,7 +734,9 @@ int win_record_state(void) {
 }
 
 void win_record_command(bool stop) {
-    if (win_record_state() > 0) rec_action(stop ? SNIP_REC_STOP : SNIP_REC_PAUSE);
+    if (win_record_state() <= 0) return;
+    if (stop) g_rec.notify = snip_core_notices_enabled();
+    rec_action(stop ? SNIP_REC_STOP : SNIP_REC_PAUSE);
 }
 
 static void rec_pause(bool pause) {
@@ -933,6 +936,7 @@ static void present_record(win_context_t *win, RECT area, float scale, bool as_g
     g_rec.params.scale = scale;
     g_rec.border = prefs.rec_border;
     g_rec.show_toolbar = prefs.rec_toolbar;
+    g_rec.notify = snip_core_notices_enabled();
     snip_core_record_init(&g_rec.bar, as_gif);
     if (automated) {
         g_rec.automated = true;

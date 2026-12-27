@@ -63,6 +63,7 @@ typedef struct {
     CMTime _origin, _cut, _pauseTime, _last, _after;
     BOOL _gif, _paused, _muted, _failed, _closed, _pending;
 }
+@property(nonatomic) BOOL notifyOnSave;
 - (void)present:(NSScreen *)screen region:(snip_rect_t)region gif:(BOOL)gif;
 - (void)finish:(BOOL)discard;
 - (void)stopStream;
@@ -510,6 +511,7 @@ static NSPanel *auxiliary_panel(NSInteger level) {
     /* Another screenshot can change the foreground app and the save folder. */
     _folder = [NSString stringWithUTF8String:snip_core_output_dir(true)];
     _stem = macos_capture_stem();
+    _notifyOnSave = snip_core_notices_enabled();
     snip_core_record_init(&_bar, gif);
     _bar.width = region.right - region.left;
     _bar.height = region.bottom - region.top;
@@ -639,7 +641,9 @@ static NSPanel *auxiliary_panel(NSInteger level) {
                     // A transient notice disappears as soon as we reply to AppKit.
                     title = summary;
                     detail = path;
-                } else macos_record_notice(_screen, summary, path, _bar.missing_audio);
+                } else if (_notifyOnSave || _bar.missing_audio) {
+                    macos_record_notice(_screen, summary, path, _bar.missing_audio);
+                }
                 break;
             }
             if (![error.domain isEqualToString:NSCocoaErrorDomain] || error.code != NSFileWriteFileExistsError) break;
@@ -1400,7 +1404,9 @@ void macos_record_set_border(bool visible) {
 }
 
 void macos_record_command(bool stop) {
-    if (macos_record_state() > 0) [g_recording performAction:stop ? SNIP_REC_STOP : SNIP_REC_PAUSE];
+    if (macos_record_state() <= 0) return;
+    if (stop) g_recording.notifyOnSave = snip_core_notices_enabled();
+    [g_recording performAction:stop ? SNIP_REC_STOP : SNIP_REC_PAUSE];
 }
 
 bool macos_record_cli(const snip_rect_t *rect, bool gif, NSString *path) {

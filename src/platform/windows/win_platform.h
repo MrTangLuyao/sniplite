@@ -41,6 +41,7 @@ bool win_ocr_visible(void);
 static inline bool win_ocr_visible(void) { return false; }
 #endif
 void win_notice_at(POINT at, const WCHAR *text, UINT duration_ms);
+void win_command_notice(const WCHAR *path);
 void win_notice(const WCHAR *text, UINT duration_ms);
 void win_ocr_notice(const WCHAR *text, UINT duration_ms);
 void win_notice_recorded(const WCHAR *title, const WCHAR *path, const RECT *work, bool audio_warning);

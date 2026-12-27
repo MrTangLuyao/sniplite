@@ -100,6 +100,45 @@ fn content(disp: *const types.Display, box: types.Rect, stop_on_wide: bool) Cont
     return found;
 }
 
+// A rotated crop's bounding box also contains four unselected corners.
+// Clip the scan to the selected pixel centers, preserving the SIMD row loop.
+pub const Crop = struct {
+    rect: types.Rect,
+    rotation: Rotation = .{},
+
+    pub fn inspect(self: Crop, disp: *const types.Display, box: types.Rect, tile: types.Rect, for_pin: bool) Content {
+        if (!valid_region(disp, box)) return .ordinary;
+        const c: f64 = self.rotation.c;
+        const s: f64 = self.rotation.s;
+        if (c == 0 or s == 0) return content(disp, box, for_pin);
+
+        const half_w = @as(f64, @floatFromInt(self.rect.width())) * 0.5;
+        const half_h = @as(f64, @floatFromInt(self.rect.height())) * 0.5;
+        const cx = @as(f64, @floatFromInt(self.rect.left - tile.left)) + half_w - 0.5;
+        const cy = @as(f64, @floatFromInt(self.rect.top - tile.top)) + half_h - 0.5;
+        const dx = half_w / @abs(c);
+        const dy = half_h / @abs(s);
+        var found: Content = .ordinary;
+        var row = box;
+        while (row.top < box.bottom) : (row.top += 1) {
+            // Intersect both pairs of parallel edges with this source row.
+            const y = @as(f64, @floatFromInt(row.top)) - cy;
+            const a = cx - y * (s / c);
+            const b = cx + y * (c / s);
+            const left = @max(@as(f64, @floatFromInt(box.left)), @ceil(@max(a - dx, b - dy)));
+            const right = @min(@as(f64, @floatFromInt(box.right)), @floor(@min(a + dx, b + dy)) + 1);
+            if (left >= right) continue;
+            row.left = @intFromFloat(left);
+            row.right = @intFromFloat(right);
+            row.bottom = row.top + 1;
+            const kind = content(disp, row, for_pin);
+            if (kind == .highlights or (for_pin and kind == .wide)) return kind;
+            if (kind == .wide) found = kind;
+        }
+        return found;
+    }
+};
+
 pub fn range(disp: *const types.Display, box: types.Rect) Content {
     return if (valid_region(disp, box)) content(disp, box, false) else .ordinary;
 }

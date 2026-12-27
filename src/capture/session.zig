@@ -122,6 +122,8 @@ pub const OverlaySession = struct {
     popup: toolbar.Popup = .{},
     sliding: bool = false,
     output_serial: u64 = 0,
+    command_notices: ?bool = null,
+    capture_notices: bool = true,
     revision: u64 = 1,
     handle_size: i32 = 0,
     handle_display: i32 = 0,
@@ -382,6 +384,12 @@ pub const OverlaySession = struct {
         return self.begin(.edit);
     }
 
+    // An interactive command may finish after the dispatch that opened it.
+    // A later command has its own policy, independent of the current overlay.
+    pub fn notices_enabled(self: *const OverlaySession) bool {
+        return self.command_notices orelse (!self.is_active() or self.capture_notices);
+    }
+
     // Start a new interactive capture session across all monitors.
     pub fn begin(self: *OverlaySession, intent: Intent) bool {
         if (self.phase != .idle) return false;
@@ -401,6 +409,7 @@ pub const OverlaySession = struct {
         }
 
         self.phase = .choosing;
+        self.capture_notices = self.command_notices orelse true;
         self.pin_edit = false;
         self.pin_offset = .{};
         self.size_editor = null;
@@ -518,9 +527,9 @@ pub const OverlaySession = struct {
         };
     }
 
-    // A host may ask for the next confirmed selection or request physical
-    // desktop pixels immediately. A direct read never presents the overlay.
-    pub fn capture_to(self: *OverlaySession, full: bool, requested: ?*const Rect, sink: CaptureSink, ctx: ?*anyopaque, want_png: bool) bool {
+    // Direct saves and automation select the same physical pixels without
+    // presenting an editor or reading unrelated monitors.
+    fn begin_capture(self: *OverlaySession, full: bool, requested: ?*const Rect) bool {
         if (self.is_active() or (full and requested != null)) return false;
         self.capture_target = if (requested) |r| .{ .region = r.* } else if (full) .desktop else .none;
         self.suppress_first_frame = self.capture_target != .none;
@@ -528,7 +537,6 @@ pub const OverlaySession = struct {
         self.capture_target = .none;
         self.suppress_first_frame = false;
         if (!opened) return false;
-        self.sink_wants_png = want_png;
         if (full or requested != null) {
             const box = if (requested) |r| r.* else desktop.bounds(&self.displays);
             if (!self.choose_region(box)) {
@@ -536,15 +544,28 @@ pub const OverlaySession = struct {
                 return false;
             }
             self.emit(.selection, 0);
-            self.sink = sink;
-            self.sink_ctx = ctx;
+        }
+        return true;
+    }
+
+    pub fn quick_save_area(self: *OverlaySession, area: Rect) bool {
+        if (!self.begin_capture(false, &area)) return false;
+        const session = self.stream.session;
+        const saved = self.finish_quick_save();
+        if (self.is_active() and self.stream.session == session) self.close_capture(.failure);
+        return saved;
+    }
+
+    pub fn capture_to(self: *OverlaySession, full: bool, requested: ?*const Rect, sink: CaptureSink, ctx: ?*anyopaque, want_png: bool) bool {
+        if (!self.begin_capture(full, requested)) return false;
+        self.sink_wants_png = want_png;
+        self.sink = sink;
+        self.sink_ctx = ctx;
+        if (full or requested != null) {
             const session = self.stream.session;
             self.finish_copy(.direct);
             if (self.is_active() and self.stream.session == session) self.close_capture(.failure);
-            return true;
         }
-        self.sink = sink;
-        self.sink_ctx = ctx;
         return true;
     }
 
@@ -1051,15 +1072,23 @@ pub const OverlaySession = struct {
         return history(self.platform.context, @backingInt(cmd), null, 0, 0);
     }
 
-    fn remember_capture(self: *OverlaySession, img: capture_image.Image) void {
+    fn remember_capture(self: *OverlaySession, image: ?capture_image.Image) void {
         if (self.pin_edit or self.sink != null) return;
         if (self.is_active() and !self.selection.is_empty()) {
             self.last_region = self.selection;
             self.last_screen = self.displays.displays[@intCast(self.active_display)].bounds;
         }
-        if (self.cfg.keep_history) {
-            if (self.platform.history) |history| _ = history(self.platform.context, 0, img.pixels.ptr, img.width, img.height);
-        }
+        if (!self.cfg.keep_history) return;
+        const history = self.platform.history orelse return;
+        const ctx = self.platform.context;
+        // A direct HDR save has no clipboard bitmap. Give the host a chance
+        // to store the frozen linear frame before making a compatibility copy.
+        const img = image orelse blk: {
+            if (history(ctx, 0, null, self.selection.width(), self.selection.height())) return;
+            break :blk self.build_output_image() orelse return;
+        };
+        defer if (image == null) self.allocator.free(img.pixels);
+        _ = history(ctx, 0, img.pixels.ptr, img.width, img.height);
     }
 
     fn restore_region(self: *OverlaySession) void {
@@ -3001,12 +3030,13 @@ pub const OverlaySession = struct {
     pub fn pin_white(self: *OverlaySession) f32 {
         const d = &self.displays.displays[@intCast(self.active_display)];
         const area = self.source_bounds(d);
+        const crop = hdr_png.Crop{ .rect = self.selection, .rotation = self.rotation };
         if (self.view) |view| {
             if (view.source_range(self.selection, self.rotation) == .sdr) return 0;
-            const linear = view.linear(area, true) catch return 0;
+            const linear = view.linear(area, crop) catch return 0;
             return linear.hdr_white;
         }
-        return if (hdr_png.extended(d, area, true)) d.hdr_white else 0;
+        return if (crop.inspect(d, area, .{}, true) != .ordinary) d.hdr_white else 0;
     }
 
     const HdrFrame = struct {
@@ -3021,7 +3051,7 @@ pub const OverlaySession = struct {
         var frame = HdrFrame{ .source = disp.*, .rect = self.selection };
         if (self.view) |view| {
             const area = self.source_bounds(disp);
-            frame.source = try view.linear(area, false);
+            frame.source = try view.linear(area, null);
             frame.rect = desktop.move(self.selection, -area.left, -area.top);
         } else if (self.pin_edit) {
             const size = self.displays.pin_size;
@@ -3070,6 +3100,7 @@ pub const OverlaySession = struct {
     // the 8-bit path for SDR-only clipboard readers, even in HDR mode.
     fn write_output(self: *OverlaySession, dest: Destination) bool {
         const ctx = self.platform.context;
+        const session = self.stream.session;
         const also_save = self.cfg.also_save_on_copy;
         const format = self.cfg.default_format;
         const hdr = if ((!self.pin_edit or self.displays.pin_hdr != null) and self.cfg.hdr_output) self.platform.hdr_output else null;
@@ -3086,7 +3117,8 @@ pub const OverlaySession = struct {
             const w = if (self.pin_edit) self.displays.pin_size.width else self.selection.width();
             const h = if (self.pin_edit) self.displays.pin_size.height else self.selection.height();
             if (!send(ctx, png.ptr, png.len, @backingInt(dest), if (sdr) |img| img.pixels.ptr else null, w, h)) return false;
-            if (sdr) |img| self.remember_capture(img);
+            if (!self.is_active() or self.stream.session != session) return true;
+            self.remember_capture(sdr);
             if (dest != .clipboard or !also_save) return true;
             self.end_output(dest);
             _ = send(ctx, png.ptr, png.len, @backingInt(Destination.automatic), null, w, h);
@@ -3105,7 +3137,7 @@ pub const OverlaySession = struct {
             .dialog => {
                 const save = self.platform.image_save_dialog orelse return false;
                 const ok = save(ctx, "", img.pixels.ptr, img.width, img.height, img.width);
-                if (ok) self.remember_capture(img);
+                if (ok and self.is_active() and self.stream.session == session) self.remember_capture(img);
                 return ok;
             },
             .automatic => {},
@@ -3172,6 +3204,9 @@ pub const OverlaySession = struct {
         if (!self.platform.can_record()) return;
         const sel = self.capture_region() orelse return;
         self.emit(.output, @backingInt(toolbar.ToolbarButtonId.action_rec));
+        const previous = self.command_notices;
+        self.command_notices = self.notices_enabled();
+        defer self.command_notices = previous;
         self.cancel();
         self.platform.record_start.?(self.platform.context, sel.index, sel.box, as_gif);
     }

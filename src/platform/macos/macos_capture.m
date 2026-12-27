@@ -644,6 +644,7 @@ bool macos_capture_map_cpu(void *ctx, int32_t display_index, snip_display_t *dis
         display->hdr_rgba16f = macos_hdr_pixels(slot);
         display->is_hdr = slot->hdr_pixels != NULL;
         display->hdr_stride_pixels = slot->hdr_pixels ? slot->pixel_width : 0;
+        display->hdr_white = slot->hdr_pixels ? 203.0f / 80.0f : 0;
     }
 
     display->pixels_bgra = slot->cpu_pixels;

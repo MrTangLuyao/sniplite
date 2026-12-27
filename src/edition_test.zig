@@ -74,6 +74,29 @@ test "unavailable components have no settings, editor bindings or global hotkeys
     try expect(config.HotkeySlot.required(@backingInt(config.HotkeySlot.record)) == features.record);
 }
 
+test "CLI notifications are opt-in and independent of the destination" {
+    const cli = @import("core/cli.zig");
+    var req: cli.Request = undefined;
+    const Args = []const [*:0]const u8;
+    for ([_]Args{
+        &.{ "sniplite", "capture", "--full", "--clip", "--json", "--notify" },
+        &.{ "sniplite", "select", "1,2,100,90", "--notify" },
+        &.{ "sniplite", "save-screen", "--notify" },
+        &.{ "sniplite", "pins", "copy", "--notify" },
+        &.{ "sniplite", "ocr", "--copy", "--notify" },
+        &.{ "sniplite", "ocr", "image.png", "--copy", "--notify" },
+    }, 0..) |args, i| {
+        if (i >= 4 and !features.ocr) continue;
+        inline for (.{ false, true }) |windows| {
+            try expect(cli.parse(windows, args, &req));
+            const flags = req.flags;
+            try expect(flags & 8192 != 0);
+            try expect(cli.parse(windows, args[0 .. args.len - 1], &req));
+            try expect(req.flags ^ flags == 8192);
+        }
+    }
+}
+
 test "CLI limits network permission to recognized OCR commands" {
     const cli = @import("core/cli.zig");
     var req: cli.Request = undefined;

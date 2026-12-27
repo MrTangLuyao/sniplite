@@ -24,10 +24,12 @@ enum { CLI_START = 1, CLI_STATUS, CLI_QUIT, CLI_SETTINGS, CLI_PIN, CLI_PICK, CLI
 enum { CLI_FULL = 1, CLI_REGION = 2, CLI_CLIP = 4, CLI_AS_PIN = 8, CLI_WAIT = 16,
        CLI_ONCE = 32, CLI_COPY = 64, CLI_INSTALL = 128 };
 enum { CLI_SELECTION = CLI_AS_PIN, CLI_NETWORK = CLI_CLIP };
+/* Keep the original JSON bit and the socket record size. */
+enum { CLI_JSON = 1, CLI_NOTIFY = 2 };
 enum { CLI_FAILED = 1, CLI_USAGE = 2, CLI_ABSENT = 3, CLI_EMPTY = 4, CLI_HOTKEY = 5, CLI_CANCEL = 6 };
 typedef struct {
     uint32_t version;
-    unsigned char verb, flags, page, json;
+    unsigned char verb, flags, page, options;
     snip_rect_t rect;
     union { char keys[SNIP_HOTKEY_COUNT][32]; snip_draw_t draw; };
     char path[PATH_MAX];
@@ -63,6 +65,7 @@ static bool cli_parse(int argc, const char **av, cli_request_t *r) {
     if (!snip_core_parse_command(argc, av, &input) || input.verb >= sizeof(wire)) return false;
     r->verb = wire[input.verb];
     r->flags = input.flags & (CLI_FULL | CLI_REGION | CLI_CLIP | CLI_AS_PIN);
+    if (input.flags & SNIP_ARG_NOTIFY) r->options |= CLI_NOTIFY;
     if (input.flags & SNIP_ARG_WAIT) r->flags |= CLI_WAIT;
     if (input.flags & SNIP_ARG_ONCE) r->flags |= CLI_ONCE;
     if (input.flags & SNIP_ARG_SELECTION) r->flags |= CLI_SELECTION;
@@ -98,7 +101,7 @@ static int cli_report(const cli_request_t *r, int code, const char *json) {
         return code;
     }
 #endif
-    if (r->json) {
+    if (r->options & CLI_JSON) {
         if (json && *json) puts(json);
         else if (code == CLI_USAGE) puts("{\"ok\":false,\"error\":\"invalid arguments\"}");
         else if (code == CLI_ABSENT) puts("{\"running\":false}");
@@ -266,6 +269,8 @@ static bool cli_captured(void *ctx, int32_t index, snip_rect_t box, const uint32
         pinned = macos_pin_image(mac, index, box, px, w, h, w, scrolling || index < 0);
         ok &= pinned;
     }
+    if (px && ok && (r->options & CLI_NOTIFY) && (saved || copied))
+        macos_command_notice(saved ? cli_saved : nil, nil);
     if (px && !direct && !saved && !copied && !pinned) {
         macos_notice(macos_label(*r->path ? "Cannot save the image. Check the destination folder." : "Copy failed"));
         return false;
@@ -294,7 +299,9 @@ static bool cli_export_image(void *ctx, int32_t index, snip_rect_t box, const ui
     (void)index;
     (void)action;
     (void)scrolling;
-    return cli_save_image(ctx,px,box.right,box.bottom,png,length) != nil;
+    NSString *path = cli_save_image(ctx,px,box.right,box.bottom,png,length);
+    if (path && snip_core_notices_enabled()) macos_command_notice(path, nil);
+    return path != nil;
 }
 
 #if SNIP_HAS_OCR
@@ -306,10 +313,11 @@ static bool cli_recognize_pixels(void *ctx, int32_t display, snip_rect_t box, co
     cli_ocr_request_t *req = ctx;
     if (!px || req->queued) return false;
     int fd = req->fd, w = box.right - box.left, h = box.bottom - box.top;
-    bool copy = req->copy;
+    bool copy = req->copy, notify = snip_core_notices_enabled();
     req->queued = macos_ocr_request(px,w,h,w,^(NSData *text) {
         NSString *recognized = text.length ? [[NSString alloc] initWithData:text encoding:NSUTF8StringEncoding] : nil;
         bool ok = recognized.length && (!copy || macos_clipboard_write_text(NULL,text.bytes,text.length));
+        if (notify && copy && ok) macos_command_notice(nil, recognized);
         cli_reply(fd,ok ? 0 : CLI_FAILED,ok ? @{@"ok":@YES,@"text":recognized} : nil);
         cli_idle();
     });
@@ -371,7 +379,7 @@ static void cli_dispatch(int fd, const cli_request_t *r) {
         if (r->verb == CLI_START && !active && !g_hotkeys_disabled && !g_yielding)
             for (unsigned i = 0; i < SNIP_HOTKEY_COUNT; ++i)
                 if (g_bindings[i].key && !shortcut_active(i)) code = CLI_HOTKEY;
-        cli_reply(fd, code, r->json ? cli_status() : nil);
+        cli_reply(fd, code, (r->options & CLI_JSON) ? cli_status() : nil);
         return;
     }
     case CLI_QUIT:
@@ -556,7 +564,11 @@ static void cli_listen(void) {
             cli_request_t r;
             if (recv(fd, &r, sizeof(r), MSG_WAITALL) != sizeof(r)) { close(fd); return; }
             fcntl(fd, F_SETFL, O_NONBLOCK);
-            dispatch_async(dispatch_get_main_queue(), ^{ cli_dispatch(fd, &r); });
+            dispatch_async(dispatch_get_main_queue(), ^{
+                int previous = snip_core_command_notices((r.options & CLI_NOTIFY) != 0);
+                cli_dispatch(fd, &r);
+                snip_core_command_notices(previous);
+            });
         });
     });
     dispatch_resume(source);
@@ -614,9 +626,9 @@ static int cli_main(int argc, const char **av) {
         r.page = cmd && cli_eq(cmd, "--recheck-permissions") ? 7 : 0;
         return cli_client(&r);
     }
-    for (int i = 1; i < argc; ++i) if (cli_eq(av[i], "--json")) r.json = 1;
+    for (int i = 1; i < argc; ++i) if (cli_eq(av[i], "--json")) r.options |= CLI_JSON;
     if (cli_eq(cmd, "version") || cli_eq(cmd, "--version")) {
-        if (r.json) printf("{\"version\":\"%s\"}\n", cli_version().UTF8String);
+        if (r.options & CLI_JSON) printf("{\"version\":\"%s\"}\n", cli_version().UTF8String);
         else printf("%s (macOS, SIMD=%s)\n", snip_core_version(), snip_core_simd_name());
         return 0;
     }
@@ -648,7 +660,7 @@ int macos_mcp_main(int argc, const char **av) {
 }
 
 bool snip_mcp_exchange(int argc, const char *const *args, const char *agent, bool snapshot, mcp_result_t *out) {
-    cli_request_t r = {.version = 2, .json=1};
+    cli_request_t r = {.version = 2, .options=CLI_JSON};
     if (!cli_parse(argc,(const char **)args,&r)) return false;
     if (*agent) strlcpy(r.agent,agent,sizeof(r.agent));
     else r.agent[0] = 1;

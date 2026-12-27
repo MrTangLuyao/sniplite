@@ -313,8 +313,15 @@ void win_notice_recorded(const WCHAR *title, const WCHAR *path, const RECT *work
 }
 
 static void notice_saved(unsigned title, const WCHAR *path) {
+    if (title == WL_SAVED && !snip_core_notices_enabled()) return;
     win_label_t text;
     show_notice(capture_anchor(), win_label(text, title), path, notice_save(path != NULL));
+}
+
+void win_command_notice(const WCHAR *path) {
+    win_label_t text;
+    show_notice(capture_anchor(), win_label(text, path ? WL_SAVED : WL_COPIED), path,
+                path ? notice_save(true) : notice_copy(true));
 }
 
 /* Take the short preview before ownership of the movable block
@@ -355,7 +362,7 @@ bool win_clipboard_write_text(void *ctx, const char *text_utf8, size_t len) {
     MultiByteToWideChar(CP_UTF8, 0, text_utf8, (int)len, buf, wlen);
     buf[wlen] = L'\0';
     return publish_text(win ? win->daemon_hwnd : GetActiveWindow(), mem, buf,
-                        win && win->ocr_delivering ? &ocr_anchor : NULL);
+                        win && win->ocr_delivering && snip_core_notices_enabled() ? &ocr_anchor : NULL);
 }
 
 /* Encode BGRA pixels to PNG or JPEG via lazily loaded Windows Imaging Component. */
@@ -1006,6 +1013,7 @@ static void move_pin(win_pin_data_t *p, int x, int y, bool final) {
 }
 
 static void pin_status(win_pin_data_t *p, const wchar_t *text) {
+    if (!snip_core_notices_enabled()) return;
     lstrcpynW(p->badge, text, ARRAYSIZE(p->badge));
     SetTimer(p->hwnd, PIN_BADGE, NOTICE_BADGE_MS, NULL);
     present_pin(p, p->bounds, p->coarse);
@@ -1726,27 +1734,8 @@ unsigned win_history_count(bool pins) {
     return recall_count(pins);
 }
 
-/* A frozen desktop can be released as soon as the final linear crop is stored. */
-static bool remember_hdr(win_context_t *win, int w, int h) {
-    snip_rect_t frame = {0};
-    int index = snip_core_selection_frame(&frame);
-    if (frame.right - frame.left != w || frame.bottom - frame.top != h) return false;
-    const uint16_t *src = index >= 0 && index < win->captured_count ? win->slots[index].hdr_pixels : NULL;
-    if (!src && !snip_core_spanning()) return false;
-    recall_info info = {.width = w, .height = h, .white = snip_core_hdr_selection(index, frame)};
-    if (!info.white) return false;
-    uint16_t *linear = recall_alloc(info);
-    if (!linear) return false;
-    if (!snip_core_render_hdr_pin(index, frame, src, linear)) {
-        free(linear);
-        return false;
-    }
-    recall_insert(info, (uint32_t *)linear);
-    return true;
-}
-
 bool win_history(void *ctx, int cmd, const uint32_t *pixels, int w, int h) {
-    if (cmd == REC_ADD && remember_hdr(ctx, w, h)) return true;
+    if (cmd == REC_ADD && recall_frame(w, h)) return true;
     if (cmd != REC_RESTORE && cmd != REC_LATEST) return recall_command(cmd, pixels, w, h);
     recall_load();
     int i = recall_find(cmd == REC_RESTORE, 0, -1);

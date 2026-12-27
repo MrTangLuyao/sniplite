@@ -144,7 +144,7 @@ bool macos_image_save_file(void *ctx,
     if (!ok) {
         if (!*path_utf8 && url) [NSFileManager.defaultManager removeItemAtURL:url error:nil];
         export_message(macos_label("Cannot save the image. Check the destination folder."), false);
-    } else if (!*path_utf8) notice_at(notice_anchor(), macos_label("Saved"), url.path, notice_save(true));
+    } else if (!*path_utf8 && snip_core_notices_enabled()) macos_command_notice(url.path, nil);
     return ok;
 }
 
@@ -228,7 +228,7 @@ bool macos_hdr_output(void *ctx, const uint8_t *png, size_t length, int32_t mode
                 macos_cli_saved(url.path);
                 snip_core_set_last_dir(url.URLByDeletingLastPathComponent.path.UTF8String);
             }
-            else notice_at(notice_anchor(), macos_label("Saved"), url.path, notice_save(true));
+            else if (snip_core_notices_enabled()) macos_command_notice(url.path, nil);
             return true;
         }
         if (!mode && url) [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
@@ -539,6 +539,7 @@ static bool open_recent(macos_context_t *mac, unsigned index);
 - (BOOL)canBecomeKeyWindow { return YES; }
 
 - (void)showBadge:(NSString *)text {
+    if (!snip_core_notices_enabled()) return;
     if (!self.zoomBadge) {
         NSTextField *lbl = [NSTextField labelWithString:@""];
         lbl.font = [NSFont monospacedDigitSystemFontOfSize:2 * NOTICE_BADGE_PAD weight:NSFontWeightRegular];
@@ -1065,6 +1066,7 @@ static CGImageRef current_crop(macos_context_t *mac, int w, int h) {
 }
 
 bool macos_history(void *ctx, int cmd, const uint32_t *pixels, int w, int h) {
+    if (cmd == REC_ADD && !pixels) return recall_frame(w, h);
     if (cmd == REC_ADD && pixels &&
         remember_hdr((recall_info){.width = w, .height = h}, current_crop(ctx, w, h))) return true;
     if (cmd != REC_RESTORE && cmd != REC_LATEST) return recall_command(cmd, pixels, w, h);
@@ -1478,6 +1480,11 @@ static void notice_at(NSPoint at, NSString *message, NSString *detail, notice_st
     if (!notices_paused) timed_notice(at, message, detail, style);
 }
 
+void macos_command_notice(NSString *path, NSString *text) {
+    notice_at(notice_anchor(), macos_label(path ? "Saved" : "Copied"), path ?: text,
+              path ? notice_save(true) : notice_copy(true));
+}
+
 void macos_image_error(NSString *message) {
     notice_at(notice_anchor(), message, nil, (notice_style){false, NOTICE_IMAGE_ERROR_MS});
 }
@@ -1531,15 +1538,18 @@ bool macos_ocr_recognize_async(void *ctx,
                                void *user_data) {
     if (!callback) return false;
     BOOL follows = snip_core_ocr_pending();
-    NSPoint at = notice_anchor();
-    unsigned job = ++notice_id;
-    if (follows) panel_notice = job;
-    close_notice();
+    BOOL notify = ctx && snip_core_notices_enabled();
+    NSPoint at = notify ? notice_anchor() : NSZeroPoint;
+    unsigned job = notify ? ++notice_id : 0;
+    if (notify) {
+        if (follows) panel_notice = job;
+        close_notice();
+    }
     unsigned engine = snip_core_ocr_options().engine;
     bool queued = macos_ocr_request(px, w, h, stride, ^(NSData *text) {
         unsigned copies = text_copies, attempts = copy_attempts;
         callback(text.length ? text.bytes : "", text.length, text.length != 0, user_data);
-        if (!ctx || job != notice_id) return;
+        if (!notify || job != notice_id) return;
         NSString *message = nil;
         if (!text) message = macos_label(engine == SNIP_OCR_UMI ? "Check the Umi-OCR service" :
                                            engine >= SNIP_OCR_SPACE ? "Check the OCR service and API key" :
@@ -1553,11 +1563,11 @@ bool macos_ocr_recognize_async(void *ctx,
         }
         notice_at(at, message, nil, (notice_style){false, 2200});
     });
-    if (ctx && queued) {
+    if (notify && queued) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 180 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
             if (job == notice_id && !notices_paused) render_notice(at, macos_label("Recognizing text…"), nil, NO);
         });
-    } else if (ctx) macos_notice(macos_label("Text recognition failed."));
+    } else if (notify) macos_notice(macos_label("Text recognition failed."));
     return queued;
 }
 

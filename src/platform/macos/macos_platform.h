@@ -223,6 +223,7 @@ bool macos_pin_image(macos_context_t *mac, int display, snip_rect_t frame, const
 void macos_pin_toggle_all(void *ctx);
 void macos_pin_close_all(macos_context_t *mac);
 void macos_notice(NSString *message);
+void macos_command_notice(NSString *path, NSString *text);
 void macos_image_error(NSString *message);
 #if SNIP_HAS_MCP
 bool macos_mcp_copy_config(void);

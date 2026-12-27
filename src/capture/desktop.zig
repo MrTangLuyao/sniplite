@@ -138,14 +138,14 @@ pub const View = struct {
 
     // Only the selected portions participate in the exposure calculation.
     // Empty parts of an L-shaped desktop are opaque black in both outputs.
-    pub fn read(self: *View, area: Rect, dst: []u32, tone: bool) bool {
+    pub fn read(self: *View, area: Rect, dst: []u32, crop: ?hdr.Crop) bool {
         if (!valid(area)) return false;
         const w: usize = @intCast(area.width());
         if (dst.len != w * @as(usize, @intCast(area.height()))) return false;
         // Decide once for the entire selection. Only tiles with wide colors
         // need gamut compression if no tile contains highlights.
         var kinds: [t.MAX_DISPLAYS]hdr.Content = @splat(.ordinary);
-        if (tone) {
+        if (crop) |selection| {
             for (self.list.displays[0..@intCast(self.list.count)], 0..) |*panel, index| {
                 if (!panel.is_hdr and panel.hdr_rgba16f == null) continue;
                 const i: i32 = @intCast(index);
@@ -154,7 +154,7 @@ pub const View = struct {
                 if (part.is_empty()) continue;
                 const r = move(part, -b.left, -b.top);
                 const d = self.map(i, r, false) orelse return false;
-                kinds[index] = hdr.range(d, r);
+                kinds[index] = selection.inspect(d, r, b, false);
                 if (kinds[index] == .highlights) {
                     @memset(&kinds, .highlights);
                     break;
@@ -185,7 +185,7 @@ pub const View = struct {
         const area = Rect{ .right = self.bounds.width(), .bottom = self.bounds.height() };
         const count = @as(usize, @intCast(area.width())) * @as(usize, @intCast(area.height()));
         const pixels = self.allocator.alloc(u32, count) catch return false;
-        if (!self.read(area, pixels, false)) {
+        if (!self.read(area, pixels, null)) {
             self.allocator.free(pixels);
             return false;
         }
@@ -223,12 +223,12 @@ pub const View = struct {
 
     // HDR samples are already absolute scRGB. For SDR tiles use a common
     // reference white, matching the HDR monitor when all sources agree.
-    pub fn linear(self: *View, area: Rect, for_pin: bool) !Display {
+    pub fn linear(self: *View, area: Rect, pin: ?hdr.Crop) !Display {
         if (!valid(area)) return error.InvalidCrop;
         const w: usize = @intCast(area.width());
         const h: usize = @intCast(area.height());
         var white: f32 = 0;
-        if (!self.native_area.equals(area) or for_pin) {
+        if (!self.native_area.equals(area) or pin != null) {
             var extended = false;
             for (0..@intCast(self.list.count)) |index| {
                 const i: i32 = @intCast(index);
@@ -239,9 +239,9 @@ pub const View = struct {
                 const d = self.map(i, r, true) orelse return error.NoPixels;
                 if (d.hdr_rgba16f == null) continue;
                 if (white == 0) white = d.hdr_white else if (white != d.hdr_white) white = hdr.reference_white;
-                if (for_pin and !extended) extended = hdr.extended(d, r, true);
+                if (pin != null and !extended) extended = pin.?.inspect(d, r, b, true) != .ordinary;
             }
-            if (white <= 0 or (for_pin and !extended)) return error.NoHdr;
+            if (white <= 0 or (pin != null and !extended)) return error.NoHdr;
         }
         if (!self.native_area.equals(area)) {
             self.allocator.free(self.native);

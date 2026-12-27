@@ -18,7 +18,7 @@ SDR is the default. The host supplies BGRA pixels for the editor and optionally 
 
 Clipboard consumers may select the SDR image even when an HDR PNG is present. A selection spanning displays uses one highlight curve for its SDR rendition. The Mac host maps the composited crop with Core Graphics. Without an HDR source, both file and clipboard output stay SDR. A failed HDR encoding is an error.
 
-Pins retain linear highlights independently of the export preference. History stores BGRA or linear RGBA16F with its reference white, within the shared 64 MiB budget. The reader accepts older BGRA records. Color sampling, scrolling output and video remain SDR.
+Pins retain linear highlights independently of the export preference. History stores BGRA or linear RGBA16F with its reference white, with a shared budget equivalent to 16,777,216 pixels. SDR uses up to 64 MiB and linear HDR up to 128 MiB. The reader accepts older BGRA records. Color sampling, scrolling output and video remain SDR.
 
 ## Local integrations
 

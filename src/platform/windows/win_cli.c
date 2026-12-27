@@ -381,6 +381,8 @@ static bool captured(void *ctx, int32_t index, snip_rect_t box, const uint32_t *
             ok = pinned && ok;
         }
     }
+    if (pixels && ok && (r->flags & SNIP_ARG_NOTIFY) && (saved || copied))
+        win_command_notice(saved ? r->path : NULL);
     // Never discard an edited selection if every destination failed.
     if (pixels && !(r->flags & (REGION|FULL)) && !saved && !copied && !pinned) {
         win_label_t text;
@@ -521,7 +523,7 @@ static int recognize(win_context_t *win, request_t *req, HWND caller) {
 static int dispatch(win_context_t *win, request_t *req, HWND caller) {
     if ((!SNIP_HAS_RECORD && req->verb == SNIP_CMD_RECORD) ||
         (!SNIP_HAS_OCR && (req->verb == OCR || req->verb == COPY_OCR))) return BAD_ARGUMENT;
-    if (req->flags & ~(FULL|REGION|CLIP|AS_PIN|ONCE|WAIT|JSON|BACKEND|FOLDER|SNIP_ARG_GIF|SNIP_ARG_SELECTION|SNIP_ARG_NETWORK)) return BAD_ARGUMENT;
+    if (req->flags & ~(FULL|REGION|CLIP|AS_PIN|ONCE|WAIT|JSON|BACKEND|FOLDER|SNIP_ARG_GIF|SNIP_ARG_SELECTION|SNIP_ARG_NETWORK|SNIP_ARG_NOTIFY)) return BAD_ARGUMENT;
 #if SNIP_HAS_OCR
     bool uses_ocr = req->verb == OCR || req->verb == COPY_OCR ||
         (req->verb == SNIP_CMD_PINS && req->page == SNIP_CLI_PIN_OCR) ||
@@ -570,7 +572,9 @@ static int dispatch(win_context_t *win, request_t *req, HWND caller) {
         return snip_core_cli_draw(&req->draw) ? OK : FAILED_REQUEST;
     case SNIP_CMD_EXPORT:
         if (!*req->path || !local_image(req->path,false)) return BAD_ARGUMENT;
-        return snip_core_cli_export_image(export_image,req->path,wants_png(req)) ? OK : FAILED_REQUEST;
+        if (!snip_core_cli_export_image(export_image,req->path,wants_png(req))) return FAILED_REQUEST;
+        if (req->flags & SNIP_ARG_NOTIFY) win_command_notice(req->path);
+        return OK;
     case SNIP_CMD_EDIT:
         return snip_core_cli_edit(req->page) ? OK : FAILED_REQUEST;
     case SNIP_CMD_LONG:
@@ -671,7 +675,9 @@ LRESULT win_cli_receive(win_context_t *win, HWND caller, const COPYDATASTRUCT *d
 #else
     if (req.agent[0]) return FAILED_REQUEST + 1;
 #endif
+    int previous = snip_core_command_notices((req.flags & SNIP_ARG_NOTIFY) != 0);
     int code = dispatch(win,&req,caller);
+    snip_core_command_notices(previous);
 #if SNIP_HAS_MCP
     if (req.agent[0] && !req.agent[ARRAYSIZE(req.agent)-1])
         win_mcp_notice(req.agent[0] == 1 ? L"" : req.agent);

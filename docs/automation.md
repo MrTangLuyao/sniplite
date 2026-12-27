@@ -2,6 +2,8 @@
 
 Run `sniplite help` to see the commands in your edition. Use `sniplite.exe` on Windows or the binary inside the app bundle on macOS. A command starts the local instance as needed. Use the same edition for the client and the running instance.
 
+Commands suppress routine desktop notifications by default. Add `--notify` to show them for one command. This does not change terminal output, exit codes, MCP request notices or recording warnings.
+
 ## Capture and edit
 
 ```sh
@@ -31,6 +33,7 @@ sniplite ocr image.png --json
 sniplite ocr --rect 40,60,900,600
 sniplite ocr --selection --json
 sniplite ocr --full --copy
+sniplite ocr image.png --copy --notify
 ```
 
 Choose one source to return text. Omit it for the interactive picker. The MCP tool `sniplite_ocr` accepts `image`, `rect`, `selection: true` or `full: true`. Automatic recognition preserves the clipboard unless you pass `--copy` or `copy: true`. If you selected a network provider in Preferences, confirm sending the image with `--allow-network` or `allow_network: true` for that call. The same rule applies to OCR actions on pins and selections, including `pins ocr --allow-network` and `edit ocr-copy --allow-network`.

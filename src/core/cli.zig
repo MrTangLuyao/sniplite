@@ -19,6 +19,7 @@ const force_dxgi = 256;
 const gif = 1024;
 const selection = 2048;
 const network = 4096;
+const notify = 8192;
 const controls = [_][]const u8{ "select", "start", "stop", "pause", "resume", "status" };
 const pin_actions = [_][]const u8{ "copy", "save", "edit", "ocr", "reset", "close", "restore", "last", "text", "thumbnail", "toggle" };
 // Match snip_core.h's public button IDs. Keep unsupported entries inaccessible.
@@ -27,7 +28,7 @@ const buttons = [_][]const u8{
     "undo", "redo",    "long", "ocr",   "ocr-copy", "record", "pin",    "save", "cancel", "copy",
 };
 pub const help =
-    "usage: sniplite command [options] [--json]\n" ++
+    "usage: sniplite command [options] [--json] [--notify]\n" ++
     "  capture [--full | --rect x,y,w,h] [--out path] [--clip] [--pin] [--wait] [--once]\n" ++
     "  pin [image] | pins copy|save|edit|reset|close|restore|last|text|thumbnail|toggle" ++ (if (features.ocr) "|ocr" else "") ++ "\n" ++
     "  select x,y,w,h | draw tool x,y[,x2,y2] [--color RRGGBB] [--size n] [--text note] [--bend dx,dy] [--fill] | export file.png\n" ++
@@ -165,6 +166,10 @@ pub fn parse(comptime windows: bool, args: anytype, req: *Request) bool {
     while (i < args.len) : (i += 1) {
         const a = args[i];
         if (eq(a, "--json")) continue;
+        if (eq(a, "--notify")) {
+            req.flags |= notify;
+            continue;
+        }
         switch (req.verb) {
             .start => {
                 if (windows and eq(a, "--gdi")) {
@@ -211,9 +216,9 @@ pub fn parse(comptime windows: bool, args: anytype, req: *Request) bool {
                 req.install = true;
             } else return false,
             .select => {
-                if (req.flags != 0) return false;
+                if (req.flags & region != 0) return false;
                 req.rect = rect(a) orelse return false;
-                req.flags = region;
+                req.flags |= region;
             },
             .export_image => {
                 if (req.path != 0 or a[0] == 0 or a[0] == '-') return false;
@@ -303,7 +308,7 @@ pub fn parse(comptime windows: bool, args: anytype, req: *Request) bool {
             else => return false,
         }
     }
-    if (req.verb == .select and req.flags != region) return false;
+    if (req.verb == .select and req.flags & region == 0) return false;
     if (req.verb == .export_image and req.path == 0) return false;
     if (req.verb == .draw and req.draw.tool == 8 and req.path == 0) return false;
     if (req.verb == .record and req.page == 0) req.page = 1;

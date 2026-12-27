@@ -11,7 +11,7 @@ typedef struct win_ocr_job {
     void *user_data;
     uint32_t *pixels;
     int32_t width, height;
-    bool table;
+    bool table, notify;
     snip_ocr_options_t options;
     char *text;
     size_t length;
@@ -248,12 +248,12 @@ static void CALLBACK ocr_worker(PTP_CALLBACK_INSTANCE instance, void *context) {
     PostMessageW(daemon, WM_OCR_READY, 0, 0);
 }
 
-static bool recognizing;
+static const win_ocr_job_t *recognizing;
 
 static void CALLBACK ocr_timer(HWND hwnd, UINT msg, UINT_PTR id, DWORD time) {
     (void)msg; (void)time;
     /* KillTimer cannot retract a callback already queued on the UI thread. */
-    if (recognizing != (id == OCR_HINT)) return;
+    if ((recognizing != NULL) != (id == OCR_HINT) || (recognizing && !recognizing->notify)) return;
     KillTimer(hwnd, id);
     win_label_t text;
     if (id == OCR_HINT) win_ocr_notice(win_label(text, WL_RECOGNIZING_TEXT), 0);
@@ -319,11 +319,12 @@ bool win_ocr_recognize_async(void *ctx,
     job->height = h;
     size_t size = exchange_size(w, h);
     if (size > (1u << 30) + sizeof(exchange_t)) { free(job); return false; }
-    win_notice_anchor();
+    job->notify = snip_core_notices_enabled();
+    if (job->notify) win_notice_anchor();
     job->options = snip_core_ocr_options();
     if (!win_ocr_model_ready(job->options.engine)) {
         win_label_t text;
-        win_ocr_notice(win_label(text, WL_INSTALL_OCR_IN_PREFERENCES_FIRST), 3000);
+        if (job->notify) win_ocr_notice(win_label(text, WL_INSTALL_OCR_IN_PREFERENCES_FIRST), 3000);
         free(job);
         return false;
     }
@@ -342,8 +343,8 @@ bool win_ocr_recognize_async(void *ctx,
         }
         if (TrySubmitThreadpoolCallback(ocr_worker, job, NULL)) {
             win->ocr_job = job;
-            recognizing = true;
-            SetTimer(job->daemon, OCR_HINT, 160, ocr_timer);
+            recognizing = job;
+            if (job->notify) SetTimer(job->daemon, OCR_HINT, 160, ocr_timer);
             return true;
         }
     }
@@ -358,18 +359,22 @@ void win_ocr_complete(win_context_t *win) {
     win_ocr_job_t *job = win->ocr_job;
     if (!job || !InterlockedCompareExchange(&job->done, 0, 1)) return;
     win->ocr_job = NULL;
-    recognizing = false;
+    recognizing = NULL;
     bool panel = snip_core_ocr_pending();
     bool ok = SUCCEEDED(job->status) && job->length != 0;
-    KillTimer(job->daemon, OCR_HINT);
-    win_ocr_notice(NULL, 0);
+    if (job->notify) {
+        KillTimer(job->daemon, OCR_HINT);
+        win_ocr_notice(NULL, 0);
+    }
     if (!job->view) free(job->pixels);
     else if (FAILED(job->status)) win_ocr_stop();
     else if (!SetTimer(job->daemon, OCR_TIMER, OCR_IDLE, ocr_timer)) win_ocr_stop();
+    int previous = snip_core_command_notices(job->notify);
     win->ocr_delivering = true;
     job->callback(ok ? job->text : "", job->length, ok, job->user_data);
     win->ocr_delivering = false;
-    if (!ok && (!panel || FAILED(job->status))) {
+    snip_core_command_notices(previous);
+    if (job->notify && !ok && (!panel || FAILED(job->status))) {
         win_label_t text;
         unsigned engine = job->options.engine;
         unsigned message = !FAILED(job->status) ? WL_NO_TEXT_WAS_RECOGNIZED :

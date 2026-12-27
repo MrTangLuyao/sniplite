@@ -123,15 +123,16 @@ pub const Scene = struct {
             return null;
         };
         defer if (rotated) self.allocator.free(canvas);
+        const crop = @import("../graphics/hdr.zig").Crop{ .rect = self.selection, .rotation = self.rotation };
         if (transparent) {
             @memset(canvas, 0);
         } else if (self.view) |view| {
-            if (!view.read(area, canvas, true)) {
+            if (!view.read(area, canvas, crop)) {
                 if (target == null) self.allocator.free(pixels);
                 return null;
             }
         } else {
-            desktop.copy_sdr(disp, area, canvas.ptr, w, @import("../graphics/hdr.zig").range(disp, area));
+            desktop.copy_sdr(disp, area, canvas.ptr, w, crop.inspect(disp, area, .{}, false));
         }
 
         if (marked) {

@@ -135,6 +135,67 @@ test "HDR is chosen by the final crop, including a single pixel at the seam" {
     s.cancel();
 }
 
+test "CLI notice policy follows the selection and expires with it" {
+    var f = Fixture{};
+    const platform = f.platform();
+    var cfg = Config{};
+    var s = Session.init(alloc, &platform, &cfg);
+    defer s.deinit();
+    s.command_notices = false;
+    try expect(s.begin_region(mixed));
+    s.command_notices = null;
+    try expect(!s.notices_enabled());
+    s.command_notices = true;
+    try expect(s.notices_enabled());
+    s.command_notices = null;
+    try expect(!s.notices_enabled());
+    s.cancel();
+    try expect(s.notices_enabled());
+    try expect(s.begin(.edit));
+    try expect(s.notices_enabled());
+    s.cancel();
+}
+
+test "direct HDR saves update history and restore the selection only on success" {
+    const Host = struct {
+        fn save(ctx: ?*anyopaque, png: ?[*]const u8, len: usize, mode: i32, _: ?[*]const u32, _: i32, _: i32) callconv(.c) bool {
+            const f = Fixture.get(ctx);
+            f.index = mode;
+            return f.png and png != null and len > 40;
+        }
+        fn history(ctx: ?*anyopaque, cmd: i32, _: ?[*]const u32, w: i32, h: i32) callconv(.c) bool {
+            if (cmd != 0) return false;
+            const f = Fixture.get(ctx);
+            f.seen += 1;
+            return w == mixed.width() and h == mixed.height();
+        }
+    };
+    var f = Fixture{};
+    var platform = f.platform();
+    platform.hdr_output = Host.save;
+    platform.history = Host.history;
+    var cfg = Config{ .hdr_output = true, .quick_save_selection = false };
+    try expect(cfg.keep_history and !cfg.save_history);
+    var s = Session.init(alloc, &platform, &cfg);
+    defer s.deinit();
+    try expect(s.begin_region(mixed));
+    s.finish_save();
+    try expect(s.is_active() and s.last_region.is_empty() and f.seen == 0);
+    f.png = true;
+    s.finish_save();
+    try expect(!s.is_active() and f.index == 1 and !s.last_region.is_empty() and f.seen == 1);
+    try expect(s.begin(.edit));
+    s.on_key(&.{ .virtual_key = 'R', .is_down = true });
+    try expect(s.phase == .editing and s.output_rect().equals(mixed));
+    try expect(s.finish_quick_save() and f.index == 0 and f.seen == 2);
+    try expect(s.quick_save_area(mixed) and !s.is_active() and f.seen == 3);
+    cfg.keep_history = false;
+    try expect(s.begin_region(mixed));
+    try expect(s.finish_quick_save() and f.seen == 3);
+    f.png = false;
+    try expect(!s.quick_save_area(mixed) and !s.is_active() and f.seen == 3);
+}
+
 test "native mixed export can read HDR without a full SDR staging bitmap" {
     var f = Fixture{};
     var cfg = Config{};
@@ -146,7 +207,7 @@ test "native mixed export can read HDR without a full SDR staging bitmap" {
     const panel = &view.list.displays[1];
     panel.pixels_bgra = null;
     panel.stride_pixels = 0;
-    const frame = try view.linear(s.selection, false);
+    const frame = try view.linear(s.selection, null);
     try expect(panel.pixels_bgra == null);
     try equal(@as(u16, 0x4000), frame.hdr_rgba16f.?[79 * 4]);
     try equal(@as(u16, 0x4400), frame.hdr_rgba16f.?[80 * 4 + 2]);
@@ -167,10 +228,10 @@ test "offset monitors project a shared border and fill desktop gaps identically 
     const v = s.view.?;
     const area = Rect{ .left = 124, .top = 28, .right = 132, .bottom = 36 };
     var dst: [64]u32 = undefined;
-    try expect(v.read(area, &dst, true));
+    try expect(v.read(area, &dst, .{ .rect = area }));
     try equal(0xfff00000, dst[0]);
     try equal(0xff000000, dst[4]);
-    const linear = try v.linear(area, false);
+    const linear = try v.linear(area, null);
     const data = linear.hdr_rgba16f.?;
     try equal(0, data[4 * 4 + 2]);
     try equal(0x3c00, data[4 * 4 + 3]);
@@ -225,10 +286,43 @@ test "rotated crop ignores an HDR screen touched only by its bounding box" {
     s.selection = .{ .left = 106, .top = 10, .right = 126, .bottom = 30 };
     try expect(s.source_range() == .sdr);
     try expect(!s.has_hdr(&s.displays.displays[0]));
+    const image = s.build_output_image().?;
+    defer alloc.free(image.pixels);
+    try equal(red, image.pixels[210]);
+    try equal(@as(f32, 0), s.pin_white());
     s.selection = .{ .left = 112, .top = 16, .right = 132, .bottom = 36 };
     try expect(s.source_range() == .mixed);
     try expect(s.has_hdr(&s.displays.displays[0]));
     s.cancel();
+}
+
+test "rotated highlights affect only the selected rows across the seam" {
+    var f = Fixture{};
+    const platform = f.platform();
+    var cfg = Config{};
+    var s = Session.init(alloc, &platform, &cfg);
+    defer s.deinit();
+    try expect(s.begin_region(mixed));
+    defer s.cancel();
+    const white = [4]u16{ 0x4000, 0x4000, 0x4000, 0x3c00 };
+    const bright = [4]u16{ 0x4400, 0x4400, 0x4400, 0x3c00 };
+    @memset(&f.raw, white);
+    @memset(&f.hdr, 0xffffffff);
+    s.selection = .{ .left = 108, .top = 60, .right = 148, .bottom = 100 };
+    for ([_]f32{ 0.7, -0.7, 2.4, -2.4 }) |angle| {
+        s.rotation = @import("capture/rotation.zig").from_angle(angle, 0);
+        try expect(s.source_range() == .mixed);
+        f.raw[23 * 132 + 24] = bright; // In the bounding box, outside the crop.
+        const img = s.build_output_image().?;
+        defer alloc.free(img.pixels);
+        try expect(std.mem.indexOfScalar(u32, img.pixels, red) != null);
+        try equal(@as(f32, 0), s.pin_white());
+        f.raw[48 * 132 + 3] = bright;
+        const lit = s.build_output_image().?;
+        defer alloc.free(lit.pixels);
+        try expect(std.mem.indexOfScalar(u32, lit.pixels, 0xfff00000) != null);
+        f.raw[48 * 132 + 3] = white;
+    }
 }
 
 test "resizing across screens rebases undo and redo without moving the stroke" {
@@ -331,15 +425,15 @@ test "one highlight curve across HDR and SDR tiles, restricted to the crop" {
             left.hdr_rgba16f = @ptrCast(&f.raw);
             f.raw[32 * 132 + 127] = white;
         }
-        try expect(view.read(area, &dst, true));
+        try expect(view.read(area, &dst, .{ .rect = area }));
         try equal(dst[0], dst[1]);
         try expect(dst[1] < dst[2]);
         var smaller = area;
         smaller.right -= 1;
-        try expect(view.read(smaller, dst[0..2], true));
+        try expect(view.read(smaller, dst[0..2], .{ .rect = smaller }));
         try equal(@as(u32, 0xffffffff), dst[0]);
         try equal(dst[0], dst[1]);
-        try expect(view.read(area, &dst, false));
+        try expect(view.read(area, &dst, null));
         try equal(@as(u32, 0xffffffff), dst[0]);
     }
     try expect(view.native.len == 0);
