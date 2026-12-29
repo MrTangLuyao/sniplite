@@ -2012,6 +2012,7 @@ void macos_ocr_show_result(void *ctx, const char *text, size_t len) {
  * drives wheel events, never screen reads. */
 @interface SnipLongCaptureView : SnipFloatingBar <SCStreamOutput, SCStreamDelegate> {
     SCStream *_stream;
+    dispatch_queue_t _samples;
     NSPanel *_guide, *_preview, *_panel;
     NSScreen *_screen;
     NSRect _area, _screenFrame;
@@ -2027,6 +2028,7 @@ void macos_ocr_show_result(void *ctx, const char *text, size_t len) {
     EventHotKeyRef _keys[3];
     NSTimer *_wheel;
     NSInteger _windowID;
+    CGRect _windowFrame;
     pid_t _pid;
     int _lastPosition, _misses;
 }
@@ -2034,6 +2036,8 @@ void macos_ocr_show_result(void *ctx, const char *text, size_t len) {
 - (void)begin:(NSScreen *)screen display:(int32_t)display region:(snip_rect_t)region;
 - (void)command:(int)action;
 - (void)acceptFrame:(CVPixelBufferRef)frame;
+- (void)receiveSample:(CMSampleBufferRef)sample;
+- (void)streamFailed:(NSError *)error;
 @end
 
 static SnipLongCaptureView *g_long;
@@ -2111,17 +2115,70 @@ static NSPanel *long_panel(NSRect rect) {
 }
 
 - (void)stopStream {
-    [_stream removeStreamOutput:self type:SCStreamOutputTypeScreen error:NULL];
-    [_stream stopCaptureWithCompletionHandler:nil];
+    SCStream *stream = _stream;
     _stream = nil;
+    [stream removeStreamOutput:self type:SCStreamOutputTypeScreen error:NULL];
+    [stream stopCaptureWithCompletionHandler:nil];
+}
+
+- (NSPoint)scrollPoint {
+    return NSMakePoint(NSMidX(_area), NSMinY(_area) + NSHeight(_area) / 3);
+}
+
+/* The display stream excludes our panels. Ignore them when identifying
+ * the underlying window, but never send wheel events through a panel. */
+- (NSInteger)sourceWindow {
+    NSPoint p = [self scrollPoint];
+    NSInteger n = [NSWindow windowNumberAtPoint:p belowWindowWithWindowNumber:0];
+    while (n > 0 && [NSApp windowWithWindowNumber:n]) {
+        NSInteger next = [NSWindow windowNumberAtPoint:p belowWindowWithWindowNumber:n];
+        if (next == n) return 0;
+        n = next;
+    }
+    return n;
+}
+
+/* Query only the original window, in WindowServer points on both reads. */
+static pid_t long_window_owner(NSInteger number, CGRect *frame) {
+    if (number <= 0) return 0;
+    NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, (CGWindowID)number));
+    NSDictionary *info = list.firstObject;
+    NSDictionary *bounds = info[(__bridge NSString *)kCGWindowBounds];
+    if (!bounds || [info[(__bridge NSString *)kCGWindowLayer] intValue] != 0 ||
+        !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds, frame)) return 0;
+    return [info[(__bridge NSString *)kCGWindowOwnerPID] intValue];
+}
+
+/* The source identity and frame are immutable once the stream starts. */
+- (BOOL)sameSource {
+    if (!_pid) return YES;
+    CGRect frame;
+    return long_window_owner(_windowID, &frame) == _pid && CGRectEqualToRect(frame, _windowFrame);
+}
+
+- (BOOL)sourceVisible {
+    if (!_pid || [self sourceWindow] == _windowID) return YES;
+    /* A temporary obstruction can clear. Keep the last complete rows
+     * available to export even if the interrupted paint never finishes. */
+    if (!_started) [self streamFailed:nil];
+    else {
+        if (_wheel) [self stopAuto];
+        if (_bar.partial) {
+            snip_core_stitch_detach();
+            _bar.partial = false;
+            self.needsDisplay = YES;
+        }
+    }
+    return NO;
 }
 
 /* Never move the pointer or scroll a different window after a task switch. */
 - (void)scrollStep:(NSTimer *)timer {
-    (void)timer;
-    NSPoint p = NSMakePoint(NSMidX(_area), NSMinY(_area) + NSHeight(_area) / 3);
+    if (timer != _wheel || !_stream) return;
+    if (![self sameSource]) return [self streamFailed:nil];
+    if (![self sourceVisible] || _bar.partial) return;
+    NSPoint p = [self scrollPoint];
     pid_t active = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
-    if (_bar.partial) return;
     _misses = _lastPosition == _bar.position ? _misses + 1 : 0;
     _lastPosition = _bar.position;
     if (_misses >= 2 || _bar.lost || _bar.full || (active != _pid && active != getpid()) ||
@@ -2141,7 +2198,9 @@ static NSPanel *long_panel(NSRect rect) {
     CFRelease(event);
 }
 
-static BOOL edit_stitch(macos_context_t *mac, NSScreen *screen, int32_t display) {
+static BOOL edit_stitch(macos_context_t *mac, int32_t display) {
+    NSScreen *screen = macos_capture_screen(mac, display) ?: NSScreen.mainScreen;
+    if (!screen) return NO;
     int width = (int)llround(NSWidth(screen.frame) * screen.backingScaleFactor);
     int height = (int)llround(NSHeight(screen.frame) * screen.backingScaleFactor);
     stitchPixels = snip_core_stitch_source(width, height, &editingFrame, &stitchSize);
@@ -2170,7 +2229,7 @@ static BOOL edit_stitch(macos_context_t *mac, NSScreen *screen, int32_t display)
         CVPixelBufferRef frame = _lateFrame;
         _lateFrame = NULL;
         if (frame) {
-            [self acceptFrame:frame];
+            if (!_stream || [self sourceVisible]) [self acceptFrame:frame];
             CVPixelBufferRelease(frame);
         }
     }
@@ -2205,12 +2264,13 @@ static BOOL edit_stitch(macos_context_t *mac, NSScreen *screen, int32_t display)
     }
     [self stopAuto];
     [self hotkeys:NO];
-    /* The stream delivers on this queue. Let already submitted samples
-     * reach the stitcher before exporting, without waiting for a new frame. */
+    /* Drain the samples already submitted, without waiting for a new frame. */
     if (action != SNIP_LONG_CANCEL && _stream) {
         _submitPending = YES;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (g_long == self && self->_submitPending) [self finishLong:action];
+        dispatch_async(_samples, ^{
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (g_long == self && self->_submitPending) [self finishLong:action];
+            });
         });
     } else [self finishLong:action];
 }
@@ -2219,10 +2279,10 @@ static BOOL edit_stitch(macos_context_t *mac, NSScreen *screen, int32_t display)
     _submitPending = NO;
     _busy = YES;
     if (action != SNIP_LONG_CANCEL) {
-        if (_bar.partial) return [self resumeCapture];
+        if (_bar.partial && [self sourceVisible]) return [self resumeCapture];
         if (action == SNIP_LONG_SAVE) [self beginDialog];
         [_panel orderOut:nil];
-        BOOL done = action == SNIP_LONG_EDIT ? edit_stitch(_macContext, _screen, _display) :
+        BOOL done = action == SNIP_LONG_EDIT ? edit_stitch(_macContext, _display) :
             snip_core_stitch_finish(action - 1, _display, _region);
         if (!done) {
             [_panel orderFrontRegardless];
@@ -2345,22 +2405,36 @@ static BOOL edit_stitch(macos_context_t *mac, NSScreen *screen, int32_t display)
 }
 
 - (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample ofType:(SCStreamOutputType)type {
-    if (self != g_long || _bar.full || stream != _stream || type != SCStreamOutputTypeScreen ||
-        !CMSampleBufferDataIsReady(sample)) return;
-    if (_busy && (!_dialogOpened || _dialogClosed)) return;
+    if (type != SCStreamOutputTypeScreen || !CMSampleBufferDataIsReady(sample)) return;
     CFArrayRef info = CMSampleBufferGetSampleAttachmentsArray(sample, false);
-    NSDictionary *item = nil;
     if (info && CFArrayGetCount(info)) {
-        item = (__bridge NSDictionary *)CFArrayGetValueAtIndex(info, 0);
+        NSDictionary *item = (__bridge NSDictionary *)CFArrayGetValueAtIndex(info, 0);
         NSInteger status = [item[SCStreamFrameInfoStatus] integerValue];
         if (status != SCFrameStatusComplete && status != SCFrameStatusStarted) return;
     }
+    /* WindowServer queries stay off the UI thread. Only the main queue
+     * owns AppKit state and the stitcher. The stream bounds frames in flight. */
+    BOOL valid = [self sameSource];
+    CFRetain(sample);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self == g_long && stream == self->_stream && !self->_bar.full) {
+            if (valid) [self receiveSample:sample];
+            else [self streamFailed:nil];
+        }
+        CFRelease(sample);
+    });
+}
+
+- (void)receiveSample:(CMSampleBufferRef)sample {
+    if (_busy && (!_dialogOpened || _dialogClosed)) return;
     CVPixelBufferRef frame = CMSampleBufferGetImageBuffer(sample);
     if (!frame || CVPixelBufferGetWidth(frame) != (size_t)_w || CVPixelBufferGetHeight(frame) != (size_t)_h ||
         CVPixelBufferGetPixelFormatType(frame) != kCVPixelFormatType_32BGRA) return;
     /* A modal run loop can deliver an older frame while the output owns
      * the canvas. Ignore panel frames even if delivered after cancellation. */
     if (_dialogOpened) {
+        CFArrayRef info = CMSampleBufferGetSampleAttachmentsArray(sample, false);
+        NSDictionary *item = info && CFArrayGetCount(info) ? (__bridge NSDictionary *)CFArrayGetValueAtIndex(info, 0) : nil;
         uint64_t shown = [item[SCStreamFrameInfoDisplayTime] unsignedLongLongValue];
         if (!shown) {
             CMTime pts = CMSampleBufferGetPresentationTimeStamp(sample);
@@ -2384,7 +2458,7 @@ static BOOL edit_stitch(macos_context_t *mac, NSScreen *screen, int32_t display)
         if (shown >= _dialogOpened && shown <= _dialogClosed) return;
         _lastDisplay = shown;
     }
-    [self acceptFrame:frame];
+    if ([self sourceVisible]) [self acceptFrame:frame];
 }
 
 - (void)acceptFrame:(CVPixelBufferRef)frame {
@@ -2411,7 +2485,6 @@ static BOOL edit_stitch(macos_context_t *mac, NSScreen *screen, int32_t display)
 
 - (void)streamFailed:(NSError *)error {
     if (self != g_long) return;
-    _submitPending = NO;
     [self stopAuto];
     [self stopStream];
     _bar.automatic = 0;
@@ -2423,7 +2496,7 @@ static BOOL edit_stitch(macos_context_t *mac, NSScreen *screen, int32_t display)
     [_guide orderOut:nil];
     [_preview orderOut:nil];
     [_panel center];
-    if (_busy) return;
+    if (_busy || _submitPending) return;
     _busy = YES;
     [self hotkeys:NO];
     notice_at(notice_anchor(), macos_label("Scrolling capture stopped"),
@@ -2437,6 +2510,7 @@ static BOOL edit_stitch(macos_context_t *mac, NSScreen *screen, int32_t display)
 - (void)displayChanged {
     if (_screen && macos_media_screen_changed(_screen, _screenFrame, _scale)) {
         _screen = nil;
+        _display = -1;
         [self streamFailed:nil];
     }
 }
@@ -2456,14 +2530,7 @@ static BOOL edit_stitch(macos_context_t *mac, NSScreen *screen, int32_t display)
         [self streamFailed:error];
         return;
     }
-    NSPoint p = NSMakePoint(NSMidX(_area), NSMinY(_area) + NSHeight(_area) / 3);
-    _windowID = [NSWindow windowNumberAtPoint:p belowWindowWithWindowNumber:0];
-    for (SCWindow *window in content.windows) {
-        if (window.windowID != _windowID || window.windowLayer != 0) continue;
-        _pid = window.owningApplication.processID;
-        if (_pid > 0 && _pid != getpid() && macos_has_accessibility_permission()) _bar.automatic = 1;
-        break;
-    }
+    if (_pid > 0 && _pid != getpid() && macos_has_accessibility_permission()) _bar.automatic = 1;
     NSMutableArray *exclude = [NSMutableArray array];
     for (SCRunningApplication *app in content.applications) if (app.processID == getpid()) [exclude addObject:app];
     SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:target excludingApplications:exclude exceptingWindows:@[]];
@@ -2477,7 +2544,8 @@ static BOOL edit_stitch(macos_context_t *mac, NSScreen *screen, int32_t display)
     cfg.minimumFrameInterval = CMTimeMake(1, 30);
     cfg.queueDepth = LONG_QUEUE_DEPTH;
     _stream = [[SCStream alloc] initWithFilter:filter configuration:cfg delegate:self];
-    if (![_stream addStreamOutput:self type:SCStreamOutputTypeScreen sampleHandlerQueue:dispatch_get_main_queue() error:&error]) {
+    _samples = dispatch_queue_create("sniplite.scroll", DISPATCH_QUEUE_SERIAL);
+    if (![_stream addStreamOutput:self type:SCStreamOutputTypeScreen sampleHandlerQueue:_samples error:&error]) {
         [self streamFailed:error];
         return;
     }
@@ -2496,6 +2564,8 @@ static BOOL edit_stitch(macos_context_t *mac, NSScreen *screen, int32_t display)
     _scale = fmax(1, screen.backingScaleFactor);
     _area = NSMakeRect(NSMinX(screen.frame) + region.left / _scale, NSMaxY(screen.frame) - region.bottom / _scale,
                        _w / _scale, _h / _scale);
+    _windowID = [self sourceWindow];
+    _pid = long_window_owner(_windowID, &_windowFrame);
     [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES
         completionHandler:^(SCShareableContent *content, NSError *error) {
             dispatch_async(dispatch_get_main_queue(), ^{ [self startStream:content error:error]; });

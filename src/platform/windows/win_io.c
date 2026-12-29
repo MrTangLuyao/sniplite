@@ -2869,18 +2869,75 @@ bool win_bar_drag(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, win_bar_drag_t *dra
  * input; wheel events continue to reach the original application. */
 static struct {
     HWND guide, preview, panel, target;
-    DWORD pid, save_key;
+    DWORD pid, tid, save_key;
     snip_long_bar_t bar;
     win_bar_drag_t drag;
     snip_rect_t region;
     int32_t display;
-    RECT area;
+    RECT area, client, clip;
+    POINT source;
     int w, h, thumb_w, thumb_h, quiet, previous, misses, wheel_parts;
     HDC dc;
     HBITMAP dib;
     uint32_t *pixels, *scratch;
-    bool busy, disconnected, cancel_key, copy_key;
+    bool busy, disconnected, cancel_key, copy_key, unaware;
 } scrolling;
+
+/* Only switch away from the desktop if one legacy window owns the entire
+ * selection and its DC actually contains the unscaled client bitmap. */
+static bool long_unaware_region(float scale, int *w, int *h) {
+    if (!AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(scrolling.target),
+                                      DPI_AWARENESS_CONTEXT_UNAWARE)) return false;
+    WINDOWINFO info = {.cbSize = sizeof(info)};
+    RECT r = scrolling.area, part;
+    if (!GetWindowInfo(scrolling.target, &info) ||
+        (info.dwExStyle & (WS_EX_LAYERED | WS_EX_LAYOUTRTL | WS_EX_NOREDIRECTIONBITMAP)) ||
+        !IntersectRect(&part, &r, &info.rcClient) || !EqualRect(&part, &r)) return false;
+    HDC dc = GetDC(scrolling.target);
+    if (!dc) return false;
+    RECT clip;
+    bool simple = GetClipBox(dc, &clip) == SIMPLEREGION;
+    ReleaseDC(scrolling.target, dc);
+    RECT c = info.rcClient;
+    int cw = c.right - c.left, ch = c.bottom - c.top;
+    int dpi = (int)(scale * 96 + 0.5f);
+    if (!simple || clip.left || clip.top || abs(MulDiv(clip.right, dpi, 96) - cw) > 1 ||
+        abs(MulDiv(clip.bottom, dpi, 96) - ch) > 1) return false;
+    int left = MulDiv(r.left - c.left, clip.right, cw);
+    int top = MulDiv(r.top - c.top, clip.bottom, ch);
+    int right = MulDiv(r.right - c.left, clip.right, cw);
+    int bottom = MulDiv(r.bottom - c.top, clip.bottom, ch);
+    if (right - left < 16 || bottom - top < 16) return false;
+    scrolling.client = c;
+    scrolling.clip = clip;
+    scrolling.source = (POINT){left, top};
+    *w = right - left;
+    *h = bottom - top;
+    return true;
+}
+
+static bool long_same_client(void) {
+    DWORD pid;
+    WINDOWINFO info = {.cbSize = sizeof(info)};
+    return GetWindowThreadProcessId(scrolling.target, &pid) == scrolling.tid && pid == scrolling.pid &&
+           GetWindowInfo(scrolling.target, &info) && (info.dwStyle & (WS_VISIBLE | WS_MINIMIZE)) == WS_VISIBLE &&
+           EqualRect(&scrolling.client, &info.rcClient);
+}
+
+/* Stop at the target in Z order. Testing only the centre would silently
+ * replace other windows at the edges of a selection with pixels behind them. */
+static BOOL CALLBACK long_check_cover(HWND hwnd, LPARAM clear) {
+    if (hwnd == scrolling.target) {
+        *(bool *)clear = true;
+        return FALSE;
+    }
+    if (hwnd == scrolling.guide || hwnd == scrolling.panel || hwnd == scrolling.preview ||
+        !IsWindowVisible(hwnd) || IsIconic(hwnd)) return TRUE;
+    RECT bounds, hit;
+    if (!GetWindowRect(hwnd, &bounds) || !IntersectRect(&hit, &scrolling.area, &bounds)) return TRUE;
+    DWORD cloaked = 0;
+    return SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked;
+}
 
 /* An error over a paused strip would become new pixels when capture resumes.
  * Prefer free space near the strip, keeping its buttons and preview usable. */
@@ -2901,15 +2958,34 @@ static bool place_long_notice(POINT *at, RECT work, int w, int h, int gap) {
     return false;
 }
 
-static bool long_grab(void) {
-    HDC screen = GetDC(NULL);
-    if (!screen) return false;
-    bool ok = BitBlt(scrolling.dc, 0, 0, scrolling.w, scrolling.h, screen,
-                     scrolling.area.left, scrolling.area.top, SRCCOPY) != FALSE;
-    ReleaseDC(NULL, screen);
-    if (!ok || !GdiFlush()) return false;
+typedef enum { LONG_FRAME, LONG_FAILED, LONG_COVERED, LONG_MOVED } long_sample_t;
+
+static long_sample_t long_grab(void) {
+    HWND window = NULL;
+    POINT src = {scrolling.area.left, scrolling.area.top};
+    if (scrolling.unaware) {
+        if (!long_same_client()) return LONG_MOVED;
+        bool clear = false;
+        EnumWindows(long_check_cover, (LPARAM)&clear);
+        if (!clear) return LONG_COVERED;
+        window = scrolling.target;
+        src = scrolling.source;
+    }
+    HDC dc = GetDC(window);
+    if (!dc) return LONG_FAILED;
+    if (window) {
+        RECT clip;
+        int kind = GetClipBox(dc, &clip);
+        if (kind != SIMPLEREGION || !EqualRect(&clip, &scrolling.clip)) {
+            ReleaseDC(window, dc);
+            return kind == ERROR ? LONG_FAILED : LONG_COVERED;
+        }
+    }
+    BOOL ok = BitBlt(scrolling.dc, 0, 0, scrolling.w, scrolling.h, dc, src.x, src.y, SRCCOPY);
+    ReleaseDC(window, dc);
+    if (!ok || !GdiFlush()) return LONG_FAILED;
     win_opaque(scrolling.pixels, (size_t)scrolling.w * scrolling.h);
-    return true;
+    return LONG_FRAME;
 }
 
 static void long_hotkeys(bool enable) {
@@ -2978,7 +3054,7 @@ static void long_close(snip_exit_source_t source) {
 }
 
 /* Resume a cancelled Save As without losing rows or grabbing the dialog itself. */
-static bool long_tick(void);
+static bool long_tick(bool exporting);
 
 static void long_command(int id) {
     HWND panel = scrolling.panel;
@@ -2989,7 +3065,8 @@ static void long_command(int id) {
             KillTimer(panel, 2);
             bar->automatic = 1;
         } else if (scrolling.target && SetTimer(panel, 2, 1100, NULL)) {
-            scrolling.wheel_parts = scrolling.h < 160 * bar->scale ? 4 : scrolling.h < 320 * bar->scale ? 2 : 1;
+            float scale = scrolling.unaware ? 1.f : bar->scale;
+            scrolling.wheel_parts = scrolling.h < 160 * scale ? 4 : scrolling.h < 320 * scale ? 2 : 1;
             scrolling.misses = 0;
             scrolling.previous = -1;
             bar->automatic = 2;
@@ -3008,7 +3085,7 @@ static void long_command(int id) {
     /* A retry can arrive before the previous error fades. On desktops
      * without capture exclusion, clear it before taking the final sample. */
     win_notice_clear();
-    bool sampled = long_tick();
+    bool sampled = long_tick(true);
     if (!sampled || bar->partial) {
         scrolling.busy = false;
         long_hotkeys(true);
@@ -3034,11 +3111,13 @@ static void long_command(int id) {
 static void long_step(void) {
     snip_long_bar_t *bar = &scrolling.bar;
     if (bar->automatic != 2) return;
-    POINT pt = {scrolling.area.left + scrolling.w / 2, scrolling.area.top + scrolling.h * 2 / 3};
+    POINT pt = {(scrolling.area.left + scrolling.area.right) / 2,
+                scrolling.area.top + (scrolling.area.bottom - scrolling.area.top) * 2 / 3};
     HWND child = WindowFromPoint(pt);
     HWND root = GetAncestor(child, GA_ROOT);
     DWORD pid = 0;
     if (!child || root != scrolling.target || root != GetForegroundWindow() ||
+        (scrolling.unaware && !long_same_client()) ||
         !GetWindowThreadProcessId(root, &pid) || pid != scrolling.pid || bar->lost || bar->full) {
         long_command(SNIP_LONG_AUTO);
         return;
@@ -3065,11 +3144,43 @@ static void long_step(void) {
     }
 }
 
+static void long_detach(void) {
+    KillTimer(scrolling.panel, 1);
+    KillTimer(scrolling.panel, 2);
+    scrolling.disconnected = true;
+    snip_core_stitch_detach();
+    scrolling.bar.partial = false;
+    scrolling.target = NULL;
+    scrolling.bar.automatic = 0;
+    ShowWindow(scrolling.guide, SW_HIDE);
+    InvalidateRect(scrolling.panel, NULL, FALSE);
+}
+
 /* Refresh only after a successful read. Back off while the page is still. */
-static bool long_tick(void) {
+static bool long_tick(bool exporting) {
     snip_long_bar_t old = scrolling.bar;
     if (scrolling.disconnected || old.full) return true;
-    if ((notice && notice_blocks_strip) || !long_grab()) return false;
+    if (notice && notice_blocks_strip) return false;
+    switch (long_grab()) {
+    case LONG_FRAME: break;
+    case LONG_FAILED: return false;
+    case LONG_MOVED:
+        long_detach();
+        return true;
+    case LONG_COVERED:
+        /* Wait for the view to clear, or export the last good rows on request. */
+        if (exporting) {
+            snip_core_stitch_detach();
+            scrolling.bar.partial = false;
+            return true;
+        }
+        if (old.automatic == 2) long_command(SNIP_LONG_AUTO);
+        if (scrolling.quiet < 12) {
+            scrolling.quiet = 12;
+            SetTimer(scrolling.panel, 1, 120, NULL);
+        }
+        return false;
+    }
     snip_core_stitch_feed(scrolling.pixels, scrolling.w);
     snip_long_bar_t *bar = &scrolling.bar;
     snip_core_stitch_bar(bar, -1, -1, NULL);
@@ -3128,7 +3239,7 @@ static LRESULT CALLBACK long_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_TIMER:
         /* Do not stitch Preferences into a page behind it. */
-        if (wp == 1 && !win_prefs_active()) long_tick();
+        if (wp == 1 && !win_prefs_active()) long_tick(false);
         if (wp == 2) long_step();
         return 0;
     case WM_HOTKEY:
@@ -3143,19 +3254,11 @@ static LRESULT CALLBACK long_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DISPLAYCHANGE:
         /* Keep the stitched pixels available after an unplug or resolution
          * change. Old desktop coordinates cannot safely be sampled again. */
-        KillTimer(hwnd, 1);
-        KillTimer(hwnd, 2);
-        scrolling.disconnected = true;
-        snip_core_stitch_detach();
-        bar->partial = false;
-        scrolling.target = NULL;
-        bar->automatic = 0;
-        ShowWindow(scrolling.guide, SW_HIDE);
+        long_detach();
         if (scrolling.preview) ShowWindow(scrolling.preview, SW_HIDE);
         SetWindowPos(hwnd, NULL, max(0, (GetSystemMetrics(SM_CXSCREEN) - bar->width) / 2),
                      max(0, (GetSystemMetrics(SM_CYSCREEN) - bar->height) / 2),
                      0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
-        InvalidateRect(hwnd, NULL, FALSE);
         return 0;
     case WM_MOUSELEAVE:
     case WM_CAPTURECHANGED:
@@ -3203,17 +3306,36 @@ bool win_long_capture_start(void *ctx, int32_t display_index, snip_rect_t region
     RECT m = slot->monitor_rect;
     RECT r = {m.left + region.left, m.top + region.top, m.left + region.right, m.top + region.bottom};
     int w = r.right - r.left, h = r.bottom - r.top;
+    int rw = w, rh = h;
     if (w < 16 || h < 16 || r.left < m.left || r.top < m.top || r.right > m.right || r.bottom > m.bottom) return false;
     scrolling.area = r;
-    scrolling.w = w;
-    scrolling.h = h;
     scrolling.region = region;
     scrolling.display = display_index;
-    scrolling.dib = win_bitmap(w, h, &scrolling.pixels);
-    scrolling.dc = CreateCompatibleDC(NULL);
+
     DwmFlush();
-    if (!scrolling.dib || !scrolling.dc || !SelectObject(scrolling.dc, scrolling.dib) ||
-        !long_grab() || !snip_core_stitch_begin(w, h, scrolling.pixels, w)) goto fail;
+    POINT center = {r.left + rw / 2, r.top + rh * 2 / 3};
+    HWND target = GetAncestor(WindowFromPoint(center), GA_ROOT);
+    if (target) scrolling.tid = GetWindowThreadProcessId(target, &scrolling.pid);
+    if (scrolling.tid && scrolling.pid != GetCurrentProcessId()) {
+        scrolling.target = target;
+        scrolling.bar.automatic = 1;
+    }
+    scrolling.unaware = scrolling.target && slot->scale_factor > 1.f &&
+                       long_unaware_region(slot->scale_factor, &w, &h);
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        scrolling.w = w;
+        scrolling.h = h;
+        scrolling.dib = win_bitmap(w, h, &scrolling.pixels);
+        scrolling.dc = CreateCompatibleDC(NULL);
+        if (scrolling.dib && scrolling.dc && SelectObject(scrolling.dc, scrolling.dib) &&
+            long_grab() == LONG_FRAME && snip_core_stitch_begin(w, h, scrolling.pixels, w)) break;
+        if (scrolling.dc) { DeleteDC(scrolling.dc); scrolling.dc = NULL; }
+        if (scrolling.dib) { DeleteObject(scrolling.dib); scrolling.dib = NULL; }
+        if (!scrolling.unaware) goto fail;
+        scrolling.unaware = false;
+        w = rw;
+        h = rh;
+    }
 
     WNDCLASSEXW wc = {0};
     wc.cbSize = sizeof(wc);
@@ -3222,13 +3344,6 @@ bool win_long_capture_start(void *ctx, int32_t display_index, snip_rect_t region
     wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
     wc.lpszClassName = L"sniplite_next.long_bar";
     if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) goto fail;
-
-    POINT center = {r.left + w / 2, r.top + h * 2 / 3};
-    HWND target = GetAncestor(WindowFromPoint(center), GA_ROOT);
-    if (target && GetWindowThreadProcessId(target, &scrolling.pid) && scrolling.pid != GetCurrentProcessId()) {
-        scrolling.target = target;
-        scrolling.bar.automatic = 1;
-    }
     snip_long_bar_t *bar = &scrolling.bar;
     bar->scale = min(slot->scale_factor, (m.right - m.left) / 462.f);
     snip_core_stitch_bar(bar, -1, -1, NULL);
@@ -3246,11 +3361,11 @@ bool win_long_capture_start(void *ctx, int32_t display_index, snip_rect_t region
     if (!scrolling.panel || !SetLayeredWindowAttributes(scrolling.panel, 0, 255, LWA_ALPHA)) goto fail;
     RECT rect = {bx, by, bx + bar->width, by + bar->height}, overlap;
     SetWindowDisplayAffinity(scrolling.panel, WDA_EXCLUDEFROMCAPTURE);
-    scrolling.guide = long_window(win, r.left - edge, r.top - edge, w + 2 * edge, h + 2 * edge,
+    scrolling.guide = long_window(win, r.left - edge, r.top - edge, rw + 2 * edge, rh + 2 * edge,
                                   WS_EX_LAYERED | WS_EX_TRANSPARENT);
     if (!scrolling.guide) goto fail;
-    HRGN frame = CreateRectRgn(0, 0, w + 2 * edge, h + 2 * edge);
-    HRGN inner = CreateRectRgn(edge, edge, w + edge, h + edge);
+    HRGN frame = CreateRectRgn(0, 0, rw + 2 * edge, rh + 2 * edge);
+    HRGN inner = CreateRectRgn(edge, edge, rw + edge, rh + edge);
     bool framed = frame && inner && CombineRgn(frame, frame, inner, RGN_DIFF) != ERROR &&
                   SetWindowRgn(scrolling.guide, frame, FALSE);
     if (inner) DeleteObject(inner);
@@ -3260,10 +3375,10 @@ bool win_long_capture_start(void *ctx, int32_t display_index, snip_rect_t region
     int tw = min((int)(132 * bar->scale), max(m.right - r.right, r.left - m.left) - 2 * gap);
     int tx = r.right + gap + tw <= m.right ? r.right + gap : r.left - gap - tw;
     RECT strip = {tx, r.top, tx + tw, r.bottom};
-    if (tw >= 48 && h >= 48 && !IntersectRect(&overlap, &strip, &rect)) {
-        scrolling.preview = long_window(win, tx, r.top, tw, h, WS_EX_TRANSPARENT);
+    if (tw >= 48 && rh >= 48 && !IntersectRect(&overlap, &strip, &rect)) {
+        scrolling.preview = long_window(win, tx, r.top, tw, rh, WS_EX_TRANSPARENT);
         scrolling.thumb_w = tw;
-        scrolling.thumb_h = h;
+        scrolling.thumb_h = rh;
     }
     size_t size = max((size_t)bar->width * bar->height, (size_t)scrolling.thumb_w * scrolling.thumb_h);
     scrolling.scratch = malloc(size * sizeof(uint32_t));
