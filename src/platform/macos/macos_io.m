@@ -262,6 +262,7 @@ bool macos_hdr_output(void *ctx, const uint8_t *png, size_t length, int32_t mode
 @property (nonatomic, assign) CGFloat zoomFactor;
 @property (nonatomic, assign) float initialFit;
 @property (nonatomic, assign) CGImageRef pinImage;
+@property (nonatomic) BOOL mergeSelected;
 @property (nonatomic, strong) NSTextField *zoomBadge;
 @property (nonatomic, strong) NSTimer *badgeTimer;
 @property (nonatomic, assign) macos_context_t *macContext;
@@ -855,6 +856,50 @@ void macos_pin_page(unsigned token) {
     if (prefs.visible) macos_settings_show(self.macContext);
 }
 
+- (NSArray<SnipPinPanel *> *)mergeCandidates {
+    NSMutableArray *all = [NSMutableArray array], *selected = [NSMutableArray array];
+    for (SnipPinPanel *pin in (__bridge NSArray *)self.macContext->pin_windows) {
+        if (!pin.visible) continue;
+        [all addObject:pin];
+        if (pin.mergeSelected) [selected addObject:pin];
+    }
+    return selected.count ? selected : all;
+}
+
+- (void)clearMerge:(id)sender {
+    for (SnipPinPanel *pin in (__bridge NSArray *)self.macContext->pin_windows) pin.mergeSelected = NO;
+}
+
+- (void)toggleMerge:(id)sender {
+    self.mergeSelected = !self.mergeSelected;
+}
+
+- (BOOL)mergePins:(unsigned)layout {
+    if (snip_core_is_capturing() || macos_long_active()) return NO;
+    NSArray<SnipPinPanel *> *pins = [self mergeCandidates];
+    if (pins.count < 2 || pins.count > 4096) return NO;
+    snip_merge_source_t *sources = calloc(pins.count, sizeof(*sources));
+    if (!sources) return NO;
+    size_t count = 0, total = 0;
+    for (SnipPinPanel *pin in pins) {
+        int w = (int)CGImageGetWidth(pin.pinImage), h = (int)CGImageGetHeight(pin.pinImage);
+        total += (size_t)w * h;
+        if (total > 64 * 1024 * 1024) break;
+        uint32_t *pixels = pin_pixels(pin.pinImage, w, h, (snip_rect_t){0,0,w,h});
+        if (!pixels) break;
+        sources[count++] = (snip_merge_source_t){pixels, w, h, (int)NSMinX(pin.frame), (int)-NSMaxY(pin.frame)};
+    }
+    BOOL ok = count == pins.count && snip_core_merge_pins(sources, count, layout);
+    for (size_t i = 0; i < count; ++i) free((void *)sources[i].pixels);
+    free(sources);
+    if (ok) [self clearMerge:nil];
+    return ok;
+}
+
+- (void)onMerge:(NSMenuItem *)sender {
+    if (![self mergePins:(unsigned)sender.tag]) macos_notice(macos_label("Unable to merge pins"));
+}
+
 - (void)rightMouseDown:(NSEvent *)event {
     NSMenu *menu = [[NSMenu alloc] init];
     char copyKey[32], saveKey[32];
@@ -868,6 +913,24 @@ void macos_pin_page(unsigned token) {
     if (self.originalText) [menu addItemWithTitle:macos_label("Copy original text") action:@selector(onMenuCopyText:) keyEquivalent:@""];
     [menu addItemWithTitle:saveTitle action:@selector(onMenuSave:) keyEquivalent:@""];
     [menu addItemWithTitle:macos_label("Edit") action:@selector(onMenuEdit:) keyEquivalent:@" "];
+    NSMenu *merge = [[NSMenu alloc] init];
+    merge.autoenablesItems = NO;
+    NSArray<SnipPinPanel *> *sources = [self mergeCandidates];
+    BOOL selected = sources.firstObject.mergeSelected;
+    NSMenuItem *include = [merge addItemWithTitle:macos_label("Include in merge") action:@selector(toggleMerge:) keyEquivalent:@""];
+    include.state = self.mergeSelected ? NSControlStateValueOn : NSControlStateValueOff;
+    if (selected) [merge addItemWithTitle:macos_label("Clear merge selection") action:@selector(clearMerge:) keyEquivalent:@""];
+    [merge addItem:[NSMenuItem separatorItem]];
+    NSString *scope = selected ? macos_label("Merge selected pins") : macos_label("Merge all visible pins");
+    [merge addItemWithTitle:scope action:NULL keyEquivalent:@""].enabled = NO;
+    NSArray *layouts = @[macos_label("Horizontal row"), macos_label("Vertical column"), macos_label("Grid layout")];
+    for (NSUInteger i = 0; i < layouts.count; ++i) {
+        NSMenuItem *item = [merge addItemWithTitle:layouts[i] action:@selector(onMerge:) keyEquivalent:@""];
+        item.tag = SNIP_MERGE_HORIZONTAL + i;
+        item.enabled = sources.count >= 2 && !snip_core_is_capturing() && !macos_long_active();
+    }
+    for (NSMenuItem *item in merge.itemArray) if (item.action) item.target = self;
+    [menu addItemWithTitle:macos_label("Merge pins") action:NULL keyEquivalent:@""].submenu = merge;
 #if SNIP_HAS_OCR
     if (snip_core_settings().ocr_enabled)
         [menu addItemWithTitle:macos_label("Recognize and copy") action:@selector(onMenuOCR:) keyEquivalent:@""];
@@ -1297,6 +1360,7 @@ bool macos_pin_action(macos_context_t *mac, int cmd) {
         case 6: [pin closePin]; break;
         case 9: if (!pin.originalText) return false; return [pin copyPinText];
         case 10: [pin toggleThumbnail]; break;
+        case 12: case 13: case 14: return [pin mergePins:cmd - 11];
         default: return false;
     }
     return true;
@@ -1417,8 +1481,9 @@ CGImageRef macos_selection_image(macos_context_t *mac, int w, int h) {
 bool macos_pin_image(macos_context_t *mac, int display_index, snip_rect_t frame, const uint32_t *px,
                      int w, int h, int stride, bool fit) {
     assert(mac != NULL);
-    CGImageRef img = CGImageRetain(current_crop(mac, w, h));
-    if (!img && (!fit || editingPin)) img = macos_native_crop(mac, display_index, frame, w, h);
+    BOOL composed = display_index < 0 && frame.right == frame.left;
+    CGImageRef img = composed ? NULL : CGImageRetain(current_crop(mac, w, h));
+    if (!composed && !img && (!fit || editingPin)) img = macos_native_crop(mac, display_index, frame, w, h);
     if (!img) img = macos_create_cgimage_from_bgra(px, w, h, stride);
     if (!img) return false;
 

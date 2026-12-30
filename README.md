@@ -34,6 +34,7 @@
 - **Capture** Select a region, window or control, capture across displays or scroll through a long page.
 - **Annotate** Add arrows, text or mosaics and edit them later.
 - **Pin** Keep images or text on top, scroll to zoom and press `Space` to edit.
+- **Merge pins** Right-click a pin and choose **Merge pins** for a row, column or grid. By default all visible pins are used. To limit the set, check **Include in merge** on at least two pins. The merged SDR pin opens alongside the originals.
 - **Pick colors** Click any pixel to copy its HEX or RGB value.
 - **OCR** Read text and tables from images offline.
 - **Record** Record a region as MP4 or GIF, or as WMV on Windows.

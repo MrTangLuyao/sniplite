@@ -21,7 +21,7 @@ const selection = 2048;
 const network = 4096;
 const notify = 8192;
 const controls = [_][]const u8{ "select", "start", "stop", "pause", "resume", "status" };
-const pin_actions = [_][]const u8{ "copy", "save", "edit", "ocr", "reset", "close", "restore", "last", "text", "thumbnail", "toggle" };
+const pin_actions = [_][]const u8{ "copy", "save", "edit", "ocr", "reset", "close", "restore", "last", "text", "thumbnail", "toggle", "horizontal", "vertical", "grid" };
 // Match snip_core.h's public button IDs. Keep unsupported entries inaccessible.
 const buttons = [_][]const u8{
     "rect", "ellipse", "line", "arrow", "pen",      "marker", "mosaic", "text", "number", "spot", "lens", "",
@@ -30,7 +30,7 @@ const buttons = [_][]const u8{
 pub const help =
     "usage: sniplite command [options] [--json] [--notify]\n" ++
     "  capture [--full | --rect x,y,w,h] [--out path] [--clip] [--pin] [--wait] [--once]\n" ++
-    "  pin [image] | pins copy|save|edit|reset|close|restore|last|text|thumbnail|toggle" ++ (if (features.ocr) "|ocr" else "") ++ "\n" ++
+    "  pin [image] | pins copy|save|edit|reset|close|restore|last|text|thumbnail|toggle|horizontal|vertical|grid" ++ (if (features.ocr) "|ocr" else "") ++ "\n" ++
     "  select x,y,w,h | draw tool x,y[,x2,y2] [--color RRGGBB] [--size n] [--text note] [--bend dx,dy] [--fill] | export file.png\n" ++
     "  edit rect|ellipse|line|arrow|pen|marker|mosaic|text|number|spot|lens|undo|redo|pin|copy|save|cancel|long" ++
     (if (features.ocr) "|ocr|ocr-copy" else "") ++ (if (features.record) "|record" else "") ++ "\n" ++

@@ -26,6 +26,10 @@ sniplite edit pin
 - `export` saves a copy and keeps the editor open. Existing files are preserved.
 - `pins edit` edits the latest pin. Use `pins restore` for a closed pin and `pins last` for the latest screenshot when history is enabled.
 
+## Merge pins
+
+Run `sniplite pins horizontal`, `sniplite pins vertical` or `sniplite pins grid` to create a new pin from at least two visible pins. The commands respect the merge selection in the pin context menu. With no selection, all visible pins participate. A successful merge clears the selection and leaves the sources open.
+
 ## OCR
 
 ```sh

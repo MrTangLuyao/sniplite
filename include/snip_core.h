@@ -282,6 +282,14 @@ const char *snip_core_record_hint(const snip_record_bar_t *bar, float scale, boo
 int32_t snip_core_record_bar(const snip_record_bar_t *bar, float scale,
                              int32_t x, int32_t y, uint32_t *pixels);
 
+/* Borrow visible pin pixels until the call returns. The array may be sorted. */
+typedef struct {
+    const uint32_t *pixels;
+    int32_t width, height, x, y;
+} snip_merge_source_t;
+enum { SNIP_MERGE_HORIZONTAL = 1, SNIP_MERGE_VERTICAL, SNIP_MERGE_GRID };
+bool snip_core_merge_pins(snip_merge_source_t *sources, size_t count, uint32_t layout);
+
 /* Floating pin transforms use separate source and destination BGRA buffers. */
 enum { SNIP_PIN_CW = 1, SNIP_PIN_CCW, SNIP_PIN_FLIP_X, SNIP_PIN_FLIP_Y };
 uint64_t snip_core_output_serial(void);

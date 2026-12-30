@@ -594,6 +594,31 @@ test "history takes finished C pixels but borrows until pin auto-save completes"
     }
 }
 
+const composition = @import("capture/merge.zig");
+
+test "merge sorts spatially and keeps pixels and blank cells at native resolution" {
+    const white = 0xffffffff;
+    var sources = [_]composition.Source{
+        .{ .x = 40, .y = 0, .width = 1, .height = 2, .pixels = &.{ 1, 2 } },
+        .{ .x = -1, .y = 15, .width = 2, .height = 1, .pixels = &.{ 3, 4 } },
+        .{ .x = 70, .y = 20, .width = 1, .height = 1, .pixels = &.{5} },
+    };
+    try expect(composition.merge(alloc, sources[0..1], .grid) == null);
+    const row = composition.merge(alloc, &sources, .horizontal).?;
+    defer alloc.free(row.pixels);
+    try equal(4, row.width);
+    try std.testing.expectEqualSlices(u32, &.{ 3, 4, 1, 5, white, white, 2, white }, row.pixels);
+    const col = composition.merge(alloc, &sources, .vertical).?;
+    defer alloc.free(col.pixels);
+    try equal(4, col.height);
+    try std.testing.expectEqualSlices(u32, &.{ 1, white, 2, white, 3, 4, 5, white }, col.pixels);
+    const grid = composition.merge(alloc, &sources, .grid).?;
+    defer alloc.free(grid.pixels);
+    try std.testing.expectEqualSlices(u32, &.{ 1, white, 3, 4, 2, white, white, white, 5, white, white, white, white, white, white, white }, grid.pixels);
+    sources[0].width = 65536;
+    try expect(composition.merge(alloc, &sources, .vertical) == null);
+}
+
 test "only a successfully created pin marks its screenshot as the source" {
     const Host = struct {
         fn pin(ctx: ?*anyopaque, _: i32, _: Rect, _: [*]const u32, _: i32, _: i32, _: i32) callconv(.c) bool {

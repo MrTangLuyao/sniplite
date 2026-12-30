@@ -399,7 +399,7 @@ static void cli_dispatch(int fd, const cli_request_t *r) {
             macos_pin_toggle_all(mac);
             return cli_reply(fd,0,nil);
         }
-        return cli_reply(fd,r->page && r->page <= 10 && macos_pin_action(mac,r->page) ? 0 : CLI_FAILED,nil);
+        return cli_reply(fd,r->page && r->page <= 14 && macos_pin_action(mac,r->page) ? 0 : CLI_FAILED,nil);
     case CLI_SELECT:
         return cli_reply(fd,!active && snip_core_cli_select(r->rect) ? 0 : CLI_FAILED,nil);
     case CLI_DRAW:

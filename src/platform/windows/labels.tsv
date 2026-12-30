@@ -97,3 +97,12 @@ Check the Umi-OCR service	请检查 Umi-OCR 服务是否开启	請檢查 Umi-OCR
 # only shared
 Restore closed pin	恢复关闭的贴图	恢復關閉的貼圖	閉じたピンを復元	닫힌 이미지 복원	Restaurer une épingle	Bild wiederherstellen	Restaurar imagen cerrada
 Capture history	截图历史	截圖歷史	キャプチャ履歴	캡처 기록	Historique des captures	Aufnahmeverlauf	Historial de capturas
+Merge pins	合并贴图	合併貼圖	ピンを結合	고정 이미지 합치기	Fusionner les épingles	Pins zusammenfügen	Combinar imágenes fijadas
+Include in merge	选中此贴图参与合并	選取此貼圖合併	結合対象にする	합치기에 포함	Inclure dans la fusion	Zum Zusammenfügen auswählen	Incluir en la combinación
+Merge all visible pins	合并全部可见贴图	合併所有可見貼圖	表示中の全ピンを結合	보이는 이미지 모두 합치기	Toutes les épingles visibles	Alle sichtbaren Pins	Todas las imágenes visibles
+Merge selected pins	合并选中的贴图	合併選取的貼圖	選択したピンを結合	선택한 이미지 합치기	Épingles sélectionnées	Ausgewählte Pins	Imágenes seleccionadas
+Horizontal row	横向拼接	橫向拼接	横に並べる	가로로 합치기	Côte à côte	Nebeneinander	En horizontal
+Vertical column	纵向拼接	縱向拼接	縦に並べる	세로로 합치기	En colonne	Untereinander	En vertical
+Grid layout	网格拼接	網格拼接	グリッド配置	격자로 합치기	En grille	Raster	En cuadrícula
+Clear merge selection	清除合并选择	清除合併選取	結合の選択を解除	선택 해제	Effacer la sélection	Auswahl aufheben	Borrar selección
+Unable to merge pins	无法合并贴图，请减少图片数量或尺寸	無法合併貼圖，請減少圖片數量或尺寸	ピンを結合できません	이미지를 합칠 수 없습니다	Fusion impossible	Zusammenfügen fehlgeschlagen	No se pueden combinar las imágenes
