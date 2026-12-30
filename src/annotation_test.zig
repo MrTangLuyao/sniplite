@@ -785,3 +785,185 @@ test "pin history shows the configured storage hint without a second checkbox" {
         }
     }
 }
+
+fn tracePen(s: *Session, points: []const [2]i32) void {
+    pointer(s, .down, points[0][0], points[0][1], 0);
+    for (points[1..]) |p| pointer(s, .move, p[0], p[1], 0);
+    const last = points[points.len - 1];
+    pointer(s, .up, last[0], last[1], 0);
+}
+
+test "smart pen recognizes native shapes in one undo step" {
+    const Case = struct { tool: Tool, points: []const [2]i32 };
+    for ([_]Case{
+        .{ .tool = .rect, .points = &.{ .{ 102, 100 }, .{ 200, 101 }, .{ 299, 103 }, .{ 300, 201 }, .{ 100, 200 }, .{ 102, 106 } } },
+        .{ .tool = .line, .points = &.{ .{ 300, 300 }, .{ 245, 246 }, .{ 180, 178 }, .{ 100, 100 } } },
+        .{ .tool = .arrow, .points = &.{ .{ 100, 200 }, .{ 200, 202 }, .{ 300, 200 }, .{ 255, 178 }, .{ 303, 201 }, .{ 257, 220 } } },
+        .{ .tool = .arrow, .points = &.{ .{ 180, 255 }, .{ 200, 300 }, .{ 220, 255 }, .{ 200, 300 }, .{ 200, 100 } } },
+    }) |case| {
+        var cfg = config.Config{ .smart_shapes = true };
+        var s = editor(&cfg, .pen);
+        defer s.deinit();
+        tracePen(&s, case.points);
+        try equal(case.tool, s.annotations.items.items[0].tool);
+        try equal(Tool.pen, s.active_tool);
+        try equal(0, s.annotations.items.items[0].stroke_points.items.len);
+        s.trigger_toolbar_button(.action_undo);
+        try equal(0, s.annotations.items.items.len);
+        s.trigger_toolbar_button(.action_redo);
+        try equal(case.tool, s.annotations.items.items[0].tool);
+    }
+}
+
+test "smart pen snaps nearly round loops but preserves wide ellipses" {
+    for ([_]i32{ 96, 50 }) |ry| {
+        var cfg = config.Config{ .smart_shapes = true };
+        var s = editor(&cfg, .pen);
+        defer s.deinit();
+        var pts: [33][2]i32 = undefined;
+        for (&pts, 0..) |*p, i| {
+            const angle = @as(f32, @floatFromInt(i)) * std.math.pi / 16;
+            const y: f32 = @floatFromInt(ry);
+            p.* = .{ 300 + @as(i32, @intFromFloat(100 * @cos(angle))), 300 + @as(i32, @intFromFloat(y * @sin(angle))) };
+        }
+        tracePen(&s, &pts);
+        const a = s.annotations.items.items[0];
+        try equal(Tool.ellipse, a.tool);
+        try equal(ry == 96, a.end.x - a.start.x == a.end.y - a.start.y);
+    }
+}
+
+test "disabled pen, marker, tiny marks and unrecognized strokes keep every point" {
+    const line = &[_][2]i32{ .{ 100, 100 }, .{ 150, 100 }, .{ 300, 100 } };
+    const Case = struct { points: []const [2]i32, enabled: bool = true, tool: Tool = .pen };
+    for ([_]Case{
+        .{ .points = line, .enabled = false },
+        .{ .points = line, .tool = .marker },
+        .{ .points = &.{ .{ 100, 100 }, .{ 108, 101 } } },
+        .{ .points = &.{ .{ 100, 100 }, .{ 200, 200 }, .{ 300, 100 }, .{ 400, 200 }, .{ 500, 100 } } },
+        .{ .points = &.{ .{ 100, 100 }, .{ 200, 120 }, .{ 300, 230 }, .{ 250, 300 }, .{ 100, 300 } } },
+        .{ .points = &.{ .{ 100, 100 }, .{ 300, 100 }, .{ 200, 300 }, .{ 180, 230 } } },
+        .{ .points = &.{ .{ 100, 100 }, .{ 300, 100 }, .{ 260, 130 }, .{ 280, 110 }, .{ 255, 138 } } },
+        .{ .points = &.{ .{ 100, 100 }, .{ 300, 300 }, .{ 100, 300 }, .{ 300, 100 }, .{ 100, 100 } } },
+    }) |case| {
+        var cfg = config.Config{ .smart_shapes = case.enabled };
+        var s = editor(&cfg, case.tool);
+        defer s.deinit();
+        tracePen(&s, case.points);
+        const a = s.annotations.items.items[0];
+        try equal(case.tool, a.tool);
+        try equal(case.points.len * 2, a.stroke_points.items.len);
+        for (case.points, 0..) |p, i| {
+            try equal(@as(f32, @floatFromInt(p[0])), a.stroke_points.items[2 * i]);
+            try equal(@as(f32, @floatFromInt(p[1])), a.stroke_points.items[2 * i + 1]);
+        }
+    }
+}
+
+test "triangles close gaps and straighten noisy edges even starting mid-side" {
+    const cases = [_][]const [2]i32{
+        &.{ .{ 100, 100 }, .{ 300, 100 }, .{ 200, 300 }, .{ 100, 100 } },
+        &.{ .{ 100, 100 }, .{ 198, 107 }, .{ 300, 100 }, .{ 258, 205 }, .{ 200, 300 }, .{ 145, 203 }, .{ 115, 117 } },
+        &.{ .{ 300, 200 }, .{ 210, 251 }, .{ 100, 300 }, .{ 104, 208 }, .{ 100, 100 }, .{ 203, 143 }, .{ 282, 193 } },
+        &.{ .{ 206, 300 }, .{ 100, 300 }, .{ 151, 197 }, .{ 200, 100 }, .{ 300, 300 }, .{ 195, 298 } },
+    };
+    for (cases) |pts| {
+        var cfg = config.Config{ .smart_shapes = true };
+        var s = editor(&cfg, .pen);
+        defer s.deinit();
+        tracePen(&s, pts);
+        const a = s.annotations.items.items[0];
+        try equal(Tool.pen, a.tool);
+        const xy = a.stroke_points.items;
+        try equal(8, xy.len);
+        try expect(xy[0] == xy[6] and xy[1] == xy[7]);
+        const area = (xy[2] - xy[0]) * (xy[5] - xy[1]) - (xy[4] - xy[0]) * (xy[3] - xy[1]);
+        try equal(@as(f32, 40000), @abs(area));
+        s.trigger_toolbar_button(.action_undo);
+        try equal(0, s.annotations.items.items.len);
+        s.trigger_toolbar_button(.action_redo);
+        try equal(8, s.annotations.items.items[0].stroke_points.items.len);
+    }
+}
+
+test "arrows allow a rounded return, uneven wings, a closed head and reverse drawing" {
+    const cases = [_][]const [2]i32{
+        &.{ .{ 100, 200 }, .{ 175, 213 }, .{ 300, 200 }, .{ 245, 170 }, .{ 275, 190 }, .{ 282, 205 }, .{ 273, 217 } },
+        &.{ .{ 100, 200 }, .{ 300, 200 }, .{ 250, 165 }, .{ 250, 235 }, .{ 299, 201 } },
+        &.{ .{ 100, 200 }, .{ 300, 200 }, .{ 250, 165 }, .{ 250, 235 } },
+        &.{ .{ 250, 235 }, .{ 274, 210 }, .{ 291, 202 }, .{ 254, 175 }, .{ 300, 200 }, .{ 100, 200 } },
+    };
+    for (cases) |pts| {
+        var cfg = config.Config{ .smart_shapes = true };
+        var s = editor(&cfg, .pen);
+        defer s.deinit();
+        tracePen(&s, pts);
+        const a = s.annotations.items.items[0];
+        try equal(Tool.arrow, a.tool);
+        try equal(100, a.start.x);
+        try equal(300, a.end.x);
+    }
+}
+
+test "dense diagonal arrow survives a shaky pass through the tip" {
+    var cfg = config.Config{ .smart_shapes = true };
+    var s = editor(&cfg, .pen);
+    defer s.deinit();
+    pointer(&s, .down, 200, 200, 0);
+    for (1..101) |i| {
+        const d: i32 = @intCast(i * 2);
+        pointer(&s, .move, 200 + d, 200 + d + @mod(d, 3), 0);
+    }
+    const head = [_][2]i32{ .{ 399, 370 }, .{ 396, 330 }, .{ 399, 365 }, .{ 384, 399 }, .{ 399, 385 }, .{ 395, 399 }, .{ 369, 398 }, .{ 330, 397 } };
+    for (head) |pt| pointer(&s, .move, pt[0], pt[1], 0);
+    pointer(&s, .up, 330, 397, 0);
+    try equal(Tool.arrow, s.annotations.items.items[0].tool);
+}
+
+test "two-stroke arrows preserve shaft direction and undo only the head" {
+    const Case = struct { shaft: [2][2]i32, head: []const [2]i32 };
+    for ([_]Case{
+        .{ .shaft = .{ .{ 100, 200 }, .{ 300, 200 } }, .head = &.{ .{ 258, 174 }, .{ 301, 198 }, .{ 264, 224 } } },
+        .{ .shaft = .{ .{ 300, 200 }, .{ 100, 200 } }, .head = &.{ .{ 134, 228 }, .{ 98, 202 }, .{ 145, 180 } } },
+        .{ .shaft = .{ .{ 200, 100 }, .{ 200, 300 } }, .head = &.{ .{ 200, 300 }, .{ 177, 255 }, .{ 199, 298 }, .{ 220, 260 } } },
+        .{ .shaft = .{ .{ 100, 100 }, .{ 300, 300 } }, .head = &.{ .{ 296, 250 }, .{ 302, 303 }, .{ 246, 296 }, .{ 296, 250 } } },
+        .{ .shaft = .{ .{ 200, 400 }, .{ 200, 200 } }, .head = &.{ .{ 185, 222 }, .{ 195, 211 }, .{ 203, 205 }, .{ 211, 216 }, .{ 218, 229 } } },
+    }) |case| {
+        var cfg = config.Config{ .smart_shapes = true };
+        var s = editor(&cfg, .pen);
+        defer s.deinit();
+        tracePen(&s, &case.shaft);
+        try equal(Tool.line, s.annotations.items.items[0].tool);
+        const shaft = s.annotations.items.items[0];
+        tracePen(&s, case.head);
+        try equal(1, s.annotations.items.items.len);
+        const arrow = s.annotations.items.items[0];
+        try equal(Tool.arrow, arrow.tool);
+        try equal(shaft.start, arrow.start);
+        try equal(shaft.end, arrow.end);
+        try equal(shaft.color_rgb, arrow.color_rgb);
+        s.trigger_toolbar_button(.action_undo);
+        try equal(Tool.line, s.annotations.items.items[0].tool);
+        s.trigger_toolbar_button(.action_redo);
+        try equal(Tool.arrow, s.annotations.items.items[0].tool);
+    }
+}
+
+test "nearby marks and unrelated arrowheads stay separate" {
+    const cases = [_][]const [2]i32{
+        &.{ .{ 150, 160 }, .{ 190, 200 }, .{ 150, 240 } },
+        &.{ .{ 255, 160 }, .{ 300, 200 }, .{ 270, 185 } },
+        &.{ .{ 300, 165 }, .{ 300, 200 }, .{ 300, 235 } },
+        &.{ .{ 330, 170 }, .{ 300, 200 }, .{ 330, 230 } },
+        &.{ .{ 265, 180 }, .{ 297, 180 }, .{ 300, 220 }, .{ 265, 220 }, .{ 265, 180 } },
+    };
+    for (cases) |pts| {
+        var cfg = config.Config{ .smart_shapes = true };
+        var s = editor(&cfg, .pen);
+        defer s.deinit();
+        drag(&s, 100, 200, 200, 0, 0);
+        tracePen(&s, pts);
+        try equal(2, s.annotations.items.items.len);
+        try equal(Tool.line, s.annotations.items.items[0].tool);
+    }
+}

@@ -13,6 +13,7 @@ const draw = @import("../graphics/draw.zig");
 const Damage = @import("../editor/damage.zig").Damage;
 const AnnotationList = @import("../editor/history.zig").AnnotationList;
 const annotation = @import("../editor/annotation.zig");
+const shapes = @import("../editor/shapes.zig");
 const TextCursor = @import("../editor/text.zig").Cursor;
 const toolbar = @import("../ui/views/capture_bar.zig");
 const ui_style = @import("../ui/theme.zig");
@@ -1928,6 +1929,14 @@ pub const OverlaySession = struct {
         return now(self.platform.context) < self.brush_until_ms;
     }
 
+    fn recent_shaft(self: *const OverlaySession) ?usize {
+        if (!self.cfg.smart_shapes or self.active_tool != .pen) return null;
+        const idx = self.recent_brush orelse return null;
+        const items = self.annotations.items.items;
+        if (idx + 1 != items.len or items[idx].tool != .line) return null;
+        return idx;
+    }
+
     fn canvas_target(self: *const OverlaySession, p: Point) Target {
         const disp = &self.displays.displays[@intCast(self.active_display)];
         const scale = disp.scale_factor;
@@ -1989,6 +1998,12 @@ pub const OverlaySession = struct {
 
         if (!inside) return .blank;
         if (self.continuing_brush()) return .draw;
+        // A pause before the second stroke must not turn a press on the tip
+        // into a drag of the shaft. Ctrl still explicitly selects the line.
+        if (self.recent_shaft()) |idx| {
+            const end = self.annotations.items.items[idx].end;
+            if (@abs(p.x - end.x) <= radius and @abs(p.y - end.y) <= radius) return .draw;
+        }
         if (self.annotation_target(p, self.active_tool == .text)) |hit| return hit;
         if (self.active_tool != .none) return .draw;
         if (self.pin_edit and (self.stitch_canvas.len != 0 or self.platform.pin_move_editor == null)) return .blank;
@@ -2149,7 +2164,7 @@ pub const OverlaySession = struct {
                     if (!self.contains_cursor()) return;
                     break :blk self.annotation_target(self.cursor, false) orelse return;
                 } else self.canvas_target(self.cursor);
-                self.recent_brush = null;
+                if (hit != .draw or self.alt_drag or self.recent_shaft() == null) self.recent_brush = null;
                 switch (hit) {
                     .badge => return self.open_size_editor(),
                     .typing => |idx| {
@@ -2236,6 +2251,18 @@ pub const OverlaySession = struct {
         self.finish_drag(true);
     }
 
+    fn merge_arrow_head(self: *OverlaySession, stroke: *const annotation.Annotation) bool {
+        const idx = self.recent_shaft() orelse return false;
+        const line = &self.annotations.items.items[idx];
+        const scale = self.displays.displays[@intCast(self.active_display)].scale_factor;
+        if (!shapes.matchesHead(line, stroke, scale)) return false;
+        const before = line.clone(self.allocator) catch return false;
+        line.tool = .arrow;
+        self.annotations.record_edit(self.allocator, idx, before) catch return false;
+        self.recent_brush = null;
+        return true;
+    }
+
     fn finish_drag(self: *OverlaySession, released: bool) void {
         switch (self.phase) {
             .dragging_select => {
@@ -2289,9 +2316,14 @@ pub const OverlaySession = struct {
                         const segment = anno.tool.is_segment();
                         if (if (segment) dx + dy < 3 else @min(dx, dy) < 2) return self.clear_live_anno();
                     }
+                    if (released and anno.tool == .pen and self.merge_arrow_head(&anno)) return self.clear_live_anno();
                     self.annotations.push(self.allocator, anno) catch return self.clear_live_anno();
                     self.live_anno = null;
                     const idx = self.annotations.items.items.len - 1;
+                    if (released and anno.tool == .pen and self.cfg.smart_shapes) {
+                        const scale = self.displays.displays[@intCast(self.active_display)].scale_factor;
+                        shapes.recognize(&self.annotations.items.items[idx], self.allocator, scale);
+                    }
                     if (brush) {
                         self.recent_brush = idx;
                         if (self.platform.now_ms) |now| self.brush_until_ms = now(self.platform.context) + 1000;
