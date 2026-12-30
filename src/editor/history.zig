@@ -10,6 +10,32 @@ const OpKind = enum(u8) {
     delete,
     edit,
     reorder,
+    cut,
+};
+
+// A cut flattens earlier marks into an owned bitmap. Move the old layer
+// list and backing image between stacks so undo restores editable marks.
+pub const Raster = struct {
+    pixels: []u32,
+    size: types.Size,
+    scaled: []u32 = &.{},
+
+    fn deinit(self: Raster, allocator: std.mem.Allocator) void {
+        allocator.free(self.pixels);
+        allocator.free(self.scaled);
+    }
+};
+
+const CutSnapshot = struct {
+    base: ?Raster,
+    frame: Rect,
+    items: std.ArrayList(Annotation),
+
+    fn swap(self: *CutSnapshot, list: *AnnotationList) void {
+        std.mem.swap(?Raster, &self.base, &list.base);
+        std.mem.swap(Rect, &self.frame, &list.frame);
+        std.mem.swap(std.ArrayList(Annotation), &self.items, &list.items);
+    }
 };
 
 const HistoryOp = struct {
@@ -19,9 +45,16 @@ const HistoryOp = struct {
     caret: ?usize = null,
     sequence: u32 = 0,
     snapshot: ?Annotation = null,
+    cut: ?*CutSnapshot = null,
 
     fn deinit(self: *HistoryOp, allocator: std.mem.Allocator) void {
         if (self.snapshot) |*s| s.deinit(allocator);
+        if (self.cut) |cut| {
+            if (cut.base) |base| base.deinit(allocator);
+            for (cut.items.items) |*item| item.deinit(allocator);
+            cut.items.deinit(allocator);
+            allocator.destroy(cut);
+        }
     }
 };
 
@@ -31,8 +64,21 @@ pub const AnnotationList = struct {
     undo_ops: std.ArrayList(HistoryOp) = .empty,
     redo_ops: std.ArrayList(HistoryOp) = .empty,
     next_number: u32 = 1,
+    base: ?Raster = null,
+    frame: Rect = .{},
+
     draft: bool = false,
     undone_text: bool = false,
+
+    pub fn commit_cut(self: *AnnotationList, allocator: std.mem.Allocator, previous: Rect, frame: Rect, raster: Raster) !void {
+        try self.undo_ops.ensureUnusedCapacity(allocator, 1);
+        const cut = try allocator.create(CutSnapshot);
+        self.clear_redo(allocator);
+        self.frame = previous;
+        cut.* = .{ .base = raster, .frame = frame, .items = .empty };
+        cut.swap(self);
+        self.undo_ops.appendAssumeCapacity(.{ .kind = .cut, .index = 0, .cut = cut });
+    }
 
     // Release all annotations and undo/redo history snapshots.
     pub fn deinit(self: *AnnotationList, allocator: std.mem.Allocator) void {
@@ -64,6 +110,9 @@ pub const AnnotationList = struct {
     pub fn clear(self: *AnnotationList, allocator: std.mem.Allocator) void {
         for (self.items.items) |*item| item.deinit(allocator);
         self.items.clearRetainingCapacity();
+        if (self.base) |base| base.deinit(allocator);
+        self.base = null;
+        self.frame = .{};
         for (self.undo_ops.items) |*op| op.deinit(allocator);
         self.undo_ops.clearRetainingCapacity();
         self.clear_redo(allocator);
@@ -249,6 +298,7 @@ pub const AnnotationList = struct {
                     op.snapshot = null;
                 } else op.snapshot = self.items.orderedRemove(op.index);
             },
+            .cut => op.cut.?.swap(self),
             .edit => std.mem.swap(Annotation, &op.snapshot.?, &self.items.items[op.index]),
             .reorder => if (reverse) self.move_layer(op.target_index, op.index) else self.move_layer(op.index, op.target_index),
         }

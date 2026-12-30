@@ -51,6 +51,7 @@ pub const IconKind = enum(u8) {
     volume_off,
     mic,
     mic_off,
+    scissors,
 };
 
 const OpKind = enum(u3) {
@@ -324,6 +325,12 @@ fn program_for(kind: IconKind) []const IconOp {
         .star => &PROG_STAR,
         .undo => &PROG_UNDO,
         .redo => &PROG_REDO,
+        .scissors => &.{
+            .{ .kind = .ellipse, .pts = &.{ 5, 5, 2.7, 2.7 } },
+            .{ .kind = .ellipse, .pts = &.{ 5, 15, 2.7, 2.7 } },
+            .{ .pts = &.{ 7, 7, 18, 16 } },
+            .{ .pts = &.{ 7, 13, 18, 4 } },
+        },
         .long_shot => &PROG_LONG,
         .ocr => &PROG_OCR,
         .ocr_copy => &PROG_OCR_COPY,

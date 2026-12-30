@@ -53,11 +53,15 @@ pub const ToolbarButtonId = enum(u8) {
     action_save,
     action_close,
     action_ok,
+    action_cut,
 };
 
 // Visibility changes the layout. Disabled commands keep their place but
 // cannot be invoked by pointer, keyboard or a local integration.
 pub const Actions = struct {
+    cutting: bool = false,
+    can_cut: bool = true,
+    pending: bool = false,
     undo: bool,
     redo: bool,
     capture_region: bool,
@@ -74,8 +78,10 @@ pub const Actions = struct {
     }
 
     pub fn enabled(self: Actions, id: ToolbarButtonId) bool {
+        if (self.pending and id != .action_cut and id != .action_ok and id != .action_close and id != .action_undo and id != .action_redo) return false;
         return switch (id) {
             .none => false,
+            .action_cut => self.can_cut,
             .action_undo => self.undo,
             .action_redo => self.redo,
             .action_rec => self.capture_region and self.platform.can_record(),
@@ -107,9 +113,9 @@ pub const PropActionId = enum(u8) {
 };
 
 // The command dispatcher and the localized hints share the same bindings.
-pub const button_keys = [@backingInt(ToolbarButtonId.action_ok) + 1]config.EditorAction{
+pub const button_keys = [@backingInt(ToolbarButtonId.action_cut) + 1]config.EditorAction{
     .none, .rect, .ellipse, .line, .arrow,    .pen,    .marker, .mosaic, .text, .number, .spot, .lens, .none,
-    .undo, .redo, .long,    .ocr,  .ocr_copy, .record, .pin,    .save,   .none, .copy,
+    .undo, .redo, .long,    .ocr,  .ocr_copy, .record, .pin,    .save,   .none, .copy,   .none,
 };
 
 // A stationary control keeps its timer even when the pointer moves within it.
@@ -142,6 +148,7 @@ pub const Hover = struct {
         const action = button_keys[@backingInt(id)];
         const name = switch (id) {
             .tool_star => l.tr(.star),
+            .action_cut => return l.tr(.cut_strip),
             .action_pin => l.tr(.pin_to_the_screen),
             .action_close => return l.tr(.cancel_esc),
             .action_ok => if (pin) return l.tr(.done_enter) else l.tr(.copy_enter),
@@ -157,7 +164,7 @@ pub const Hover = struct {
         const l = Locale{ .language = cfg.active_language() };
         return switch (self.item) {
             .none => "",
-            .button => |id| button_label(id, cfg, state.pin_edit, buf),
+            .button => |id| if (state.cutting and id == .action_ok) l.tr(.cut_confirm) else button_label(id, cfg, state.pin_edit and !state.composed, buf),
             .size => |n| switch (n) {
                 0 => l.tr(.thin_wheel_to_change),
                 1 => l.tr(.medium_wheel_to_change),
@@ -236,6 +243,8 @@ pub const PropBarState = struct {
     groups: Groups = .{},
     show_ocr: bool = true,
     pin_edit: bool = false,
+    composed: bool = false,
+    cutting: bool = false,
     size_index: u8 = 1,
     custom_size: i32 = 0,
     zoom: i32 = 3000,
@@ -483,6 +492,7 @@ fn button_icon(btn: ToolbarButtonId) icons.IconKind {
         .action_save => .save,
         .action_close => .close,
         .action_ok => .ok,
+        .action_cut => .scissors,
         else => unreachable,
     };
 }
@@ -492,8 +502,8 @@ fn button_icon(btn: ToolbarButtonId) icons.IconKind {
 pub const ToolbarLayout = struct {
     bar_rect: Rect = .{},
     prop_rect: Rect = .{},
-    buttons: [18]ToolbarButtonId = @splat(.none),
-    button_rects: [18]Rect = @splat(.{}),
+    buttons: [19]ToolbarButtonId = @splat(.none),
+    button_rects: [19]Rect = @splat(.{}),
     sep_rects: [6]Rect = @splat(.{}),
     sep_count: usize = 0,
     size_rects: [3]Rect = @splat(.{}),
@@ -594,7 +604,7 @@ pub const ToolbarLayout = struct {
     pub fn compute(sel: Rect, bounds: Rect, scale: f32, show_props: bool, state: PropBarState, position: ?types.Point) ToolbarLayout {
         var b = ToolbarLayout{ .stroke = state.groups.stroke };
         const gap = px(6, scale);
-        const count: i32 = 14 + @as(i32, @intFromBool(Actions.visible(.action_long, state.pin_edit, state.show_ocr))) +
+        const count: i32 = 15 + @as(i32, @intFromBool(Actions.visible(.action_long, state.pin_edit, state.show_ocr))) +
             @as(i32, @intFromBool(Actions.visible(.action_rec, state.pin_edit, state.show_ocr))) +
             2 * @as(i32, @intFromBool(Actions.visible(.action_ocr, state.pin_edit, state.show_ocr)));
         const split = count * px(30, scale) + 2 * (px(9, scale) + px(4, scale)) > bounds.width();
@@ -643,9 +653,10 @@ pub const ToolbarLayout = struct {
             tool_button(state.groups.shape), if (b.stroke < 3) .tool_line else .tool_arrow, tool_button(state.groups.brush),
             .tool_mosaic,                    .tool_text,                                    .tool_number,
             .tool_spot,                      .tool_lens,                                    .action_undo,
-            .action_redo,                    .action_long,                                  .action_rec,
-            .action_ocr,                     .action_ocr_copy,                              .action_pin,
-            .action_save,                    .action_close,                                 .action_ok,
+            .action_redo,                    .action_cut,                                   .action_long,
+            .action_rec,                     .action_ocr,                                   .action_ocr_copy,
+            .action_pin,                     .action_save,                                  .action_close,
+            .action_ok,
         };
         var n: usize = 0;
         for (order, 0..) |id, i| {
@@ -816,7 +827,7 @@ pub fn render_toolbar(pixels: []u32, b: *const ToolbarLayout, active: ToolKind, 
     for (b.buttons, b.button_rects) |id, r| {
         if (id == .none) break;
         const disabled = !actions.enabled(id);
-        const selected = button_to_tool(id) == active;
+        const selected = if (id == .action_cut) actions.cutting else button_to_tool(id) == active;
         if (!disabled) {
             _ = button.paint(&s, r, pal.button_bg(.{ .hovered = id == hovered, .pressed = id == pressed, .selected = selected }));
         }

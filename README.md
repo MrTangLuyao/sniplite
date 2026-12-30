@@ -32,6 +32,7 @@
 - **Fast** Low-level optimizations for each platform keep screen capture fast.
 - **Lightweight** The `portable_extreme` download is under 500 KiB and needs no extra runtime.
 - **Capture** Select a region, window or control, capture across displays or scroll through a long page.
+- **Cut strip** Click the scissors on an unrotated selection or while editing a pin. Drag vertically to select rows or horizontally to select columns. Press Enter or click the checkmark to remove the red strip, then repeat as needed. Esc or right-click exits the tool and keeps applied cuts. Use Undo and Redo for cuts and annotations. Undoing a cut restores the editable annotations it flattened. With no strip pending, click the checkmark to copy, Save to write a file or Pin to create a new pin.
 - **Annotate** Add arrows, text or mosaics and edit them later.
 - **Pin** Keep images or text on top, scroll to zoom and press `Space` to edit.
 - **Pick colors** Click any pixel to copy its HEX or RGB value.

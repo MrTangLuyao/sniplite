@@ -696,3 +696,136 @@ test "edited scrolls remember the marked full page without replacing the last de
         }
     }
 }
+
+const strip = @import("capture/cut.zig");
+
+test "remove a band on a zoomed pin, compact columns and reject the entire frame" {
+    var pixels = [_]u32{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
+    var img = @import("capture/image.zig").Image{ .pixels = &pixels, .width = 6, .height = 2 };
+    const sel = Rect{ .left = 5, .right = 8, .top = 7, .bottom = 8 };
+    try expect(!strip.removeBand(&img, sel, sel));
+    try expect(strip.removeBand(&img, sel, .{ .left = 6, .right = 7, .top = 7, .bottom = 8 }));
+    try equal(4, img.width);
+    try std.testing.expectEqualSlices(u32, &.{ 1, 2, 5, 6, 7, 8, 11, 12 }, pixels[0..8]);
+}
+
+test "cutting a scaled pin preserves source pixels and marks for copy and save" {
+    const Host = struct {
+        fn copy(ctx: ?*anyopaque, px: [*]const u32, w: i32, h: i32, stride: i32) callconv(.c) bool {
+            Fixture.get(ctx).png = w == 64 and h == 160 and stride == w and px[16 * 64 + 16] == 0xff00ff00 and px[63 * 64] == blue and px[64 * 64] == red;
+            return true;
+        }
+        fn dialog(ctx: ?*anyopaque, _: [*:0]const u8, px: [*]const u32, w: i32, h: i32, stride: i32) callconv(.c) bool {
+            Fixture.get(ctx).seen += 1;
+            return copy(ctx, px, w, h, stride);
+        }
+    };
+    var f = Fixture{};
+    @memset(f.hdr[96 * 64 ..], red);
+    var platform = f.platform();
+    platform.clipboard_write_image = Host.copy;
+    platform.image_save_dialog = Host.dialog;
+    var cfg = Config{ .quick_save_selection = false, .also_save_on_copy = false };
+    var s = Session.init(alloc, &platform, &cfg);
+    defer s.deinit();
+    for ([_]bool{ false, true }) |save| {
+        f.png = false;
+        try expect(s.begin_pin_edit(.{ .left = 16, .top = 8, .right = 48, .bottom = 104 }));
+        s.displays.pin_size = .{ .width = 64, .height = 192 };
+        s.displays.pin_pixels = &f.hdr;
+        try s.annotations.push(alloc, .{ .tool = .rect, .color_rgb = 0x00ff00, .fill_style = .solid, .start = .{ .x = 20, .y = 12 }, .end = .{ .x = 30, .y = 22 } });
+        s.trigger_toolbar_button(.action_cut);
+        pointer(&s, 0, .down, 30, 40);
+        pointer(&s, 0, .up, 30, 56);
+        s.trigger_toolbar_button(.action_ok);
+        try expect(!f.png and s.is_active());
+        try equal(80, s.selection.height());
+        s.trigger_toolbar_button(.action_undo);
+        try equal(1, s.annotations.items.items.len);
+        s.trigger_toolbar_button(.action_redo);
+        try equal(0, s.annotations.items.items.len);
+        s.trigger_toolbar_button(if (save) .action_save else .action_ok);
+        try expect(f.png and !s.is_active());
+        try equal(@as(usize, @intFromBool(save)), f.seen);
+    }
+}
+
+test "cuts stay in the editor, share undo with marks and only pin on request" {
+    const Host = struct {
+        fn upload(ctx: ?*anyopaque, layer: t.LayerHandle, _: Rect, pixels: [*]const u32, w: i32, h: i32, _: i32) callconv(.c) void {
+            if (layer == @backingInt(t.LayerKind.canvas) and pixels[0] != 0)
+                Fixture.get(ctx).box = .{ .right = w, .bottom = h };
+        }
+        fn click(s: *Session, button: @import("ui/views/capture_bar.zig").ToolbarButtonId) !void {
+            const r = s.tb_layout.button_rect(button) orelse return error.MissingButton;
+            const x = r.left + @divTrunc(r.width(), 2);
+            const y = r.top + @divTrunc(r.height(), 2);
+            pointer(s, 0, .down, x, y);
+            pointer(s, 0, .up, x, y);
+        }
+        fn pin(ctx: ?*anyopaque, index: i32, frame: Rect, pixels: [*]const u32, w: i32, h: i32, stride: i32) callconv(.c) bool {
+            const f = Fixture.get(ctx);
+            f.seen += 1;
+            f.png = index < 0 and frame.is_empty() and w == 80 and h == 60 and stride == w and pixels[0] == red and pixels[29 * 80] == red and pixels[30 * 80] == blue;
+            return true;
+        }
+    };
+    var f = Fixture{};
+    @memset(f.sdr[40 * 132 .. 60 * 132], 0xff00ff00);
+    @memset(f.sdr[60 * 132 ..], blue);
+    var platform = f.platform();
+    platform.pin_create = Host.pin;
+    var cfg = Config{};
+    var s = Session.init(alloc, &platform, &cfg);
+    defer s.deinit();
+    try expect(s.begin(.edit));
+    s.phase = .editing;
+    s.selection = .{ .left = 10, .top = 10, .right = 90, .bottom = 90 };
+    platform.layer_get = Fixture.layer;
+    platform.layer_set_box = Fixture.place;
+    platform.layer_upload_dirty = Host.upload;
+    s.dirty_layers = true;
+    s.dirty_toolbar = true;
+    s.flush_layers();
+    try Host.click(&s, .action_cut);
+    pointer(&s, 0, .down, 30, 20);
+    pointer(&s, 0, .move, 50, 21);
+    pointer(&s, 0, .up, 50, 21);
+    try equal(20, s.cut.?.band.width());
+    try equal(20, f.box.width());
+    s.on_key(&.{ .key = .escape, .is_down = true });
+    try expect(s.cut == null and s.is_active() and !s.annotations.can_undo());
+    s.trigger_toolbar_button(.action_cut);
+    pointer(&s, 0, .down, 30, 60);
+    pointer(&s, 0, .up, 32, 40);
+    try Host.click(&s, .action_ok);
+    try expect(f.seen == 0 and s.is_active() and s.cut != null);
+    try equal(60, s.selection.height());
+    try equal(blue, s.canvas_buf[30 * 80]);
+    pointer(&s, 0, .down, 24, 32);
+    pointer(&s, 0, .up, 44, 32);
+    s.on_key(&.{ .key = .enter, .is_down = true });
+    try equal(60, s.selection.width());
+    try equal(60, s.selection.height());
+    try expect(s.is_active() and f.seen == 0);
+    s.on_key(&.{ .key = .z, .virtual_key = 'Z', .modifiers = t.MOD_CTRL, .is_down = true });
+    try equal(80, s.selection.width());
+    try Host.click(&s, .action_undo);
+    try expect(s.annotations.base == null);
+    try equal(80, s.selection.height());
+    s.on_key(&.{ .key = .y, .virtual_key = 'Y', .modifiers = t.MOD_CTRL, .is_down = true });
+    try equal(60, s.selection.height());
+    try Host.click(&s, .action_redo);
+    try equal(60, s.selection.width());
+    try Host.click(&s, .action_undo);
+    try Host.click(&s, .tool_rect);
+    try expect(s.cut == null);
+    pointer(&s, 0, .down, 24, 18);
+    pointer(&s, 0, .up, 55, 35);
+    try expect(!s.annotations.can_redo());
+    try equal(1, s.annotations.items.items.len);
+    try Host.click(&s, .action_undo);
+    try equal(0, s.annotations.items.items.len);
+    try Host.click(&s, .action_pin);
+    try expect(f.png and f.seen == 1 and !s.is_active());
+}

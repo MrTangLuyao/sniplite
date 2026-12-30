@@ -121,7 +121,7 @@ pub export fn snip_core_output_serial() callconv(.c) u64 {
 pub export fn snip_core_selection_frame(frame: *types.Rect) callconv(.c) i32 {
     const state = &(core_state orelse return -1);
     const s = &state.session;
-    if (!s.is_active() or s.selection.is_empty()) return -1;
+    if (!s.is_active() or s.selection.is_empty() or s.annotations.base != null) return -1;
     frame.* = s.output_rect();
     return s.output_index();
 }
@@ -404,7 +404,7 @@ pub export fn snip_core_plain_selection(display: i32, frame: types.Rect) callcon
     const state = &(core_state orelse return false);
     const s = &state.session;
     return s.is_active() and display == s.active_display and frame.equals(s.selection) and
-        s.rotation.radians == 0 and s.annotations.items.items.len == 0;
+        s.annotations.base == null and s.rotation.radians == 0 and s.annotations.items.items.len == 0;
 }
 
 pub export fn snip_core_pin_marks(display: i32, frame: types.Rect, pixels: [*]u32, w: i32, h: i32) callconv(.c) bool {

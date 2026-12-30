@@ -1417,8 +1417,9 @@ CGImageRef macos_selection_image(macos_context_t *mac, int w, int h) {
 bool macos_pin_image(macos_context_t *mac, int display_index, snip_rect_t frame, const uint32_t *px,
                      int w, int h, int stride, bool fit) {
     assert(mac != NULL);
-    CGImageRef img = CGImageRetain(current_crop(mac, w, h));
-    if (!img && (!fit || editingPin)) img = macos_native_crop(mac, display_index, frame, w, h);
+    BOOL composed = display_index < 0 && frame.right == frame.left;
+    CGImageRef img = composed ? NULL : CGImageRetain(current_crop(mac, w, h));
+    if (!composed && !img && (!fit || editingPin)) img = macos_native_crop(mac, display_index, frame, w, h);
     if (!img) img = macos_create_cgimage_from_bgra(px, w, h, stride);
     if (!img) return false;
 
