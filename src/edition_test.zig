@@ -196,3 +196,15 @@ test "disk history defaults on independently of legacy persistence and the maste
         try expect(copy.keep_history and !copy.cache_history_on_disk);
     }
 }
+
+test "smart shapes is opt-in and survives a settings round trip" {
+    const original = config.Config{};
+    try expect(!original.smart_shapes);
+    var cfg = original;
+    cfg.smart_shapes = true;
+    var bytes: [8192]u8 = undefined;
+    const output = try ini.merge(&cfg, &original, "", &bytes);
+    var loaded = config.Config{};
+    ini.parse(&loaded, output);
+    try expect(loaded.smart_shapes);
+}

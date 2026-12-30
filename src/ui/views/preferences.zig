@@ -134,6 +134,7 @@ const WidgetId = enum(u16) {
     hdr_output = 212,
     image_format = 213,
     quick_save_selection = 214,
+    smart_shapes = 215,
     // Pin
     pin_top = 300,
     pin_text = 301,
@@ -446,6 +447,7 @@ pub const PrefsUi = struct {
                 self.add_combo(x0, &y, split, field_w, row_h, gap, .detect_mode, locale.tr(.auto_detection), self.options(locale, &.{ .windows_controls, .whole_windows, .smart_ui_elements }), @intCast(@backingInt(cfg.detect_mode)));
                 self.add_choice(.checkbox, x0, &y, pane_w, row_h, gap, .rotate_sel, locale.tr(.allow_rotating_capture_selection), cfg.rotate_selection);
                 self.add_choice(.checkbox, x0, &y, pane_w, row_h, gap, .remember_tools, locale.tr(.remember_last_annotation_tool_styles), cfg.remember_tools);
+                self.add_check_help(platform, x0, &y, pane_w, row_h, gap, scale, .smart_shapes, locale.tr(.smart_shapes), cfg.smart_shapes, locale.tr(.smart_shapes_hint));
 
                 if (!self.include_permissions_page) {
                     y += dip(scale, 10);
@@ -1230,6 +1232,7 @@ pub const PrefsUi = struct {
             .app_name => cfg.app_name_prefix = !cfg.app_name_prefix,
             .rotate_sel => cfg.rotate_selection = !cfg.rotate_selection,
             .remember_tools => cfg.remember_tools = !cfg.remember_tools,
+            .smart_shapes => cfg.smart_shapes = !cfg.smart_shapes,
             .uniform_arrow => cfg.uniform_arrow = !cfg.uniform_arrow,
             .engine_primary => cfg.capture_gdi = false,
             .engine_gdi => cfg.capture_gdi = true,

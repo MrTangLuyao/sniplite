@@ -13,6 +13,7 @@ const draw = @import("../graphics/draw.zig");
 const Damage = @import("../editor/damage.zig").Damage;
 const AnnotationList = @import("../editor/history.zig").AnnotationList;
 const annotation = @import("../editor/annotation.zig");
+const shapes = @import("../editor/shapes.zig");
 const TextCursor = @import("../editor/text.zig").Cursor;
 const toolbar = @import("../ui/views/capture_bar.zig");
 const ui_style = @import("../ui/theme.zig");
@@ -1913,6 +1914,7 @@ pub const OverlaySession = struct {
         resize: ResizeHandle,
         rotate,
         draw,
+        continue_brush,
         box: ResizeHandle,
         endpoint: annotation.GrabPart,
         item: usize,
@@ -1936,13 +1938,18 @@ pub const OverlaySession = struct {
         return .{ .item = i };
     }
 
-    // Hover and press must agree, including when two handles overlap.
+    fn remember_brush(self: *OverlaySession, idx: usize) void {
+        self.recent_brush = idx;
+        if (self.platform.now_ms) |now| self.brush_until_ms = now(self.platform.context) + 1000;
+    }
+
     fn continuing_brush(self: *const OverlaySession) bool {
         if (self.recent_brush == null or (self.active_tool != .pen and self.active_tool != .marker)) return false;
         const now = self.platform.now_ms orelse return false;
         return now(self.platform.context) < self.brush_until_ms;
     }
 
+    // Hover and press must agree, including when two handles overlap.
     fn canvas_target(self: *const OverlaySession, p: Point) Target {
         const disp = &self.displays.displays[@intCast(self.active_display)];
         const scale = disp.scale_factor;
@@ -2003,7 +2010,7 @@ pub const OverlaySession = struct {
         }
 
         if (!inside) return .blank;
-        if (self.continuing_brush()) return .draw;
+        if (self.continuing_brush()) return .continue_brush;
         if (self.annotation_target(p, self.active_tool == .text)) |hit| return hit;
         if (self.active_tool != .none) return .draw;
         if (self.pin_edit and (self.stitch_canvas.len != 0 or self.platform.pin_move_editor == null)) return .blank;
@@ -2048,7 +2055,7 @@ pub const OverlaySession = struct {
                 .none, .marker, .text => .arrow,
                 else => .cross,
             },
-            .draw => switch (self.active_tool) {
+            .draw, .continue_brush => switch (self.active_tool) {
                 .text => .text,
                 .marker => .marker,
                 else => .cross,
@@ -2164,7 +2171,8 @@ pub const OverlaySession = struct {
                     if (!self.contains_cursor()) return;
                     break :blk self.annotation_target(self.cursor, false) orelse return;
                 } else self.canvas_target(self.cursor);
-                self.recent_brush = null;
+                // Decide on press. Finishing an arrowhead may take longer than the grace period.
+                if (hit != .continue_brush or !self.cfg.smart_shapes) self.recent_brush = null;
                 switch (hit) {
                     .badge => return self.open_size_editor(),
                     .typing => |idx| {
@@ -2209,7 +2217,7 @@ pub const OverlaySession = struct {
                         self.dirty_layers = true;
                         return;
                     },
-                    .draw => {
+                    .draw, .continue_brush => {
                         self.dirty_layers = true;
                         self.dirty_toolbar = true;
                         self.picked_anno = null;
@@ -2249,6 +2257,20 @@ pub const OverlaySession = struct {
         // The final move may have been coalesced by the native message queue.
         if (self.phase != .editing and self.phase != .choosing and (event.x != self.original_cursor.x or event.y != self.original_cursor.y)) self.handle_pointer_move(event);
         self.finish_drag(true);
+    }
+
+    fn merge_arrow_head(self: *OverlaySession, stroke: *const annotation.Annotation) bool {
+        const idx = self.recent_brush orelse return false;
+        const items = self.annotations.items.items;
+        if (idx + 1 != items.len or items[idx].tool != .line) return false;
+        const line = &items[idx];
+        const scale = self.displays.displays[@intCast(self.active_display)].scale_factor;
+        if (!shapes.matchesHead(line, stroke, scale)) return false;
+        const before = line.clone(self.allocator) catch return false;
+        line.tool = .arrow;
+        self.annotations.record_edit(self.allocator, idx, before) catch return false;
+        self.remember_brush(idx);
+        return true;
     }
 
     fn finish_drag(self: *OverlaySession, released: bool) void {
@@ -2304,13 +2326,15 @@ pub const OverlaySession = struct {
                         const segment = anno.tool.is_segment();
                         if (if (segment) dx + dy < 3 else @min(dx, dy) < 2) return self.clear_live_anno();
                     }
+                    if (released and anno.tool == .pen and self.merge_arrow_head(&anno)) return self.clear_live_anno();
                     self.annotations.push(self.allocator, anno) catch return self.clear_live_anno();
                     self.live_anno = null;
                     const idx = self.annotations.items.items.len - 1;
-                    if (brush) {
-                        self.recent_brush = idx;
-                        if (self.platform.now_ms) |now| self.brush_until_ms = now(self.platform.context) + 1000;
-                    } else self.picked_anno = idx;
+                    if (released and anno.tool == .pen and self.cfg.smart_shapes) {
+                        const scale = self.displays.displays[@intCast(self.active_display)].scale_factor;
+                        shapes.recognize(&self.annotations.items.items[idx], self.allocator, scale);
+                    }
+                    if (brush) self.remember_brush(idx) else self.picked_anno = idx;
                 }
             },
             .moving_anno, .grabbing_endpoint => {
