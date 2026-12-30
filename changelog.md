@@ -7,6 +7,7 @@
 - Remember the caption font between captures and allow turning off the shadow without a frame. (@TheCryGirl, #194)
 - Improve scrolling capture in older Windows apps at high DPI and keep completed rows available when the source disappears. (@takenroot, #181)
 - Optionally recognize hand-drawn shapes and two-stroke arrows while preserving the one-second drawing interval. (@skylineneon, #182)
+- Merge pins in rows, columns or grids from the pin menu, CLI or MCP, preserving HDR highlights. (@skylineneon, #184)
 
 ## [2.0]
 

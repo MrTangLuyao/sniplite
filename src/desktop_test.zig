@@ -594,6 +594,67 @@ test "history takes finished C pixels but borrows until pin auto-save completes"
     }
 }
 
+const composition = @import("capture/merge.zig");
+
+test "merge sorts spatially and keeps pixels and blank cells at native resolution" {
+    const white = 0xffffffff;
+    var sources = [_]composition.Source{
+        .{ .x = 40, .y = 0, .width = 1, .height = 2, .pixels = &.{ 1, 2 } },
+        .{ .x = -1, .y = 15, .width = 2, .height = 1, .pixels = &.{ 3, 4 } },
+        .{ .x = 70, .y = 20, .width = 1, .height = 1, .pixels = &.{5} },
+    };
+    try expect(composition.arrange(sources[0..1], .grid) == null);
+    const Case = struct { mode: composition.Layout, width: i32, pixels: []const u32 };
+    for ([_]Case{
+        .{ .mode = .horizontal, .width = 4, .pixels = &.{ 3, 4, 1, 5, white, white, 2, white } },
+        .{ .mode = .vertical, .width = 2, .pixels = &.{ 1, white, 2, white, 3, 4, 5, white } },
+        .{ .mode = .grid, .width = 4, .pixels = &.{ 1, white, 3, 4, 2, white, white, white, 5, white, white, white, white, white, white, white } },
+    }) |case| {
+        var ordered = sources;
+        const plan = composition.arrange(&ordered, case.mode).?;
+        try equal(case.width, plan.width);
+        try equal(case.pixels.len, @as(usize, @intCast(plan.width * plan.height)));
+        try equal(0, plan.white);
+        for (ordered) |s| try expect(s.pixels == sources[s.index].pixels);
+        var result: [16]u32 = undefined;
+        try expect(composition.render(&ordered, plan, &result, null));
+        try std.testing.expectEqualSlices(u32, case.pixels, result[0..case.pixels.len]);
+    }
+    sources[0].width = 65536;
+    try expect(composition.arrange(&sources, .vertical) == null);
+    sources[0].width = 8192;
+    sources[0].height = 8192;
+    try expect(composition.arrange(&sources, .horizontal) == null);
+}
+
+test "mixed pins retain native highlights, SDR color, white gaps and source order" {
+    const color = @import("graphics/hdr.zig");
+    const native = [_]u16{ 0x4500, 0x3c00, 0xb400, 0x3c00 };
+    var sources = [_]composition.Source{
+        .{ .x = 12, .y = 2, .width = 1, .height = 1, .pixels = &.{0xffff8000}, .linear = &native, .white = 2 },
+        .{ .x = -4, .y = 3, .width = 1, .height = 2, .pixels = &.{ 0xff0080ff, 0xffff0000 } },
+    };
+    const plan = composition.arrange(&sources, .horizontal).?;
+    try equal(2, plan.white);
+    var result: [4]u32 = undefined;
+    var raw: [16]u16 = undefined;
+    try expect(!composition.render(&sources, plan, &result, null));
+    try expect(composition.render(&sources, plan, &result, &raw));
+    const lut = color.sdr_codes(2);
+    try std.testing.expectEqualSlices(u32, &.{ 0xff0080ff, 0xffff8000, 0xffff0000, 0xffffffff }, &result);
+    try std.testing.expectEqualSlices(u16, &.{ 0, lut[128], lut[255], 0x3c00 }, raw[0..4]);
+    try std.testing.expectEqualSlices(u16, &native, raw[4..8]);
+    try std.testing.expectEqualSlices(u16, &.{ lut[255], lut[255], lut[255], 0x3c00 }, raw[12..]);
+    sources[0].linear = &native;
+    sources[0].height = 1;
+    sources[0].white = 1;
+    const stacked = composition.arrange(&sources, .vertical).?;
+    try equal(@as(f32, color.reference_white), stacked.white);
+    try expect(composition.render(&sources, stacked, &result, &raw));
+    try std.testing.expectEqualSlices(u16, &native, raw[0..4]);
+    try std.testing.expectEqualSlices(u16, &native, raw[4..8]);
+}
+
 test "only a successfully created pin marks its screenshot as the source" {
     const Host = struct {
         fn pin(ctx: ?*anyopaque, _: i32, _: Rect, _: [*]const u32, _: i32, _: i32, _: i32) callconv(.c) bool {

@@ -98,6 +98,19 @@ test "CLI notifications are opt-in and independent of the destination" {
     }
 }
 
+test "pin layouts share CLI action numbers on both platforms" {
+    const cli = @import("core/cli.zig");
+    var req: cli.Request = undefined;
+    const Args = []const [*:0]const u8;
+    for ([_][*:0]const u8{ "horizontal", "vertical", "grid" }, 12..) |mode, id| {
+        inline for (.{ false, true }) |windows| {
+            try expect(cli.parse(windows, @as(Args, &.{ "sniplite", "pins", mode }), &req));
+            try expect(req.page == id);
+            try expect(!cli.parse(windows, @as(Args, &.{ "sniplite", "pins", mode, "--allow-network" }), &req));
+        }
+    }
+}
+
 test "CLI limits network permission to recognized OCR commands" {
     const cli = @import("core/cli.zig");
     var req: cli.Request = undefined;

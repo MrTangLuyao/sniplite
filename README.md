@@ -36,6 +36,7 @@
 - **Annotate** Add arrows, text or mosaics and edit them later.
 - **Smart shapes** In Capture preferences, enable “Recognize shapes drawn with the pen”. Draw a circle, ellipse, triangle, rectangle, line or arrow in one stroke. You can also draw a straight shaft, release the pen, then draw a V or triangular head pointing forward at the end of the line. Undo once to restore the shaft. Unrecognized strokes stay freehand.
 - **Pin** Keep images or text on top, scroll to zoom and press `Space` to edit.
+- **Merge pins** Right-click a pin and choose **Merge pins** for a row, column or grid. By default all visible pins are used. To limit the set, check **Include in merge** on at least two pins. The new pin preserves HDR highlights and opens alongside the originals.
 - **Pick colors** Click any pixel to copy its HEX or RGB value.
 - **OCR** Read text and tables from images offline.
 - **Record** Record a region as MP4 or GIF, or as WMV on Windows.

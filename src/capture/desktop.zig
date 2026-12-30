@@ -268,10 +268,7 @@ pub const View = struct {
                         @memcpy(row, src[start..][0..row.len]);
                     } else {
                         const start = iy * @as(usize, @intCast(d.stride_pixels)) + left;
-                        for (d.pixels_bgra.?[start..][0..width], 0..) |px, x| {
-                            inline for (0..3) |c| row[4 * x + c] = lut[(px >> (16 - c * 8)) & 255];
-                            row[4 * x + 3] = 0x3c00;
-                        }
+                        hdr.expand_sdr(d.pixels_bgra.?[start..][0..width], row, &lut);
                     }
                 }
             }

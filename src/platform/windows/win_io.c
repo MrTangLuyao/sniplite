@@ -787,7 +787,7 @@ typedef struct {
     WCHAR *original_text;
     float expanded_zoom;
     recall_id history_serial, source_serial;
-    bool published;
+    bool published, merge_selected;
     float zoom, start_zoom, initial_fit;
     int opacity, wheel[2], corner;
     bool topmost, dragging, coarse, saving, border, shadow;
@@ -811,7 +811,8 @@ static const uint32_t *stitch_pixels;
 static snip_size_t stitch_size;
 enum { PIN_BADGE = 1, PIN_REFINE };
 enum { PIN_COPY = 1, PIN_SAVE, PIN_EDIT, PIN_OCR, PIN_RESET, PIN_TOP_ALL, PIN_TOP,
-       PIN_BORDER, PIN_SHADOW, PIN_CLOSE, PIN_CLOSE_ALL, PIN_PREFS, PIN_TEXT, PIN_TRANSFORM = 20 };
+       PIN_BORDER, PIN_SHADOW, PIN_CLOSE, PIN_CLOSE_ALL, PIN_PREFS, PIN_TEXT,
+       PIN_INCLUDE, PIN_CLEAR, PIN_ROW, PIN_COLUMN, PIN_GRID, PIN_TRANSFORM = 20 };
 
 static win_pin_data_t *pin_data(HWND hwnd) {
     return (win_pin_data_t *)(intptr_t)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
@@ -1309,6 +1310,60 @@ void win_pin_close_all(win_context_t *win) {
     }
 }
 
+static int merge_candidates(win_context_t *win, bool *selected, snip_merge_source_t *out) {
+    int n = 0;
+    *selected = false;
+    for (int i = 0; i < win->pin_count; ++i) {
+        win_pin_data_t *p = pin_data(win->pin_windows[i]);
+        if (!p || !IsWindowVisible(p->hwnd)) continue;
+        if (p->merge_selected && !*selected) {
+            *selected = true;
+            n = 0;
+        }
+        if (*selected && !p->merge_selected) continue;
+        if (out) out[n] = (snip_merge_source_t){
+            .pixels = p->image.pixels, .width = p->image.w, .height = p->image.h,
+            .x = p->bounds.left, .y = p->bounds.top, .linear = p->image.hdr, .white = p->image.white
+        };
+        ++n;
+    }
+    return n;
+}
+
+static void clear_merge(win_context_t *win) {
+    for (int i = 0; i < win->pin_count; ++i) {
+        win_pin_data_t *p = pin_data(win->pin_windows[i]);
+        if (p) p->merge_selected = false;
+    }
+}
+
+static bool present_new_pin(win_context_t *win, int x, int y, pin_bitmap_t image, bool at_cursor, WCHAR *original_text);
+
+static bool merge_pins(win_context_t *win, unsigned layout) {
+    if (snip_core_is_capturing() || win_long_active() || win->pin_count < 2) return false;
+    snip_merge_source_t *sources = calloc(win->pin_count, sizeof(*sources));
+    if (!sources) return false;
+    bool selected;
+    int n = merge_candidates(win, &selected, sources);
+    snip_merge_plan_t plan = snip_core_merge_layout(sources, n, layout);
+    pin_bitmap_t image;
+    if (!plan.width || !pin_bitmap(&image, plan.width, plan.height)) {
+        free(sources);
+        return false;
+    }
+    image.white = plan.white;
+    if (plan.white > 0) image.hdr = pin_hdr_alloc((size_t)plan.width * plan.height);
+    bool ok = snip_core_merge_render(sources, n, plan, image.pixels, image.hdr);
+    free(sources);
+    if (!ok) {
+        drop_bitmap(image);
+        return false;
+    }
+    if (!present_new_pin(win, 0, 0, image, true, NULL)) return false;
+    clear_merge(win);
+    return true;
+}
+
 static bool pin_command(win_pin_data_t *p, int cmd) {
     win_label_t text;
     win_context_t *win = p->win;
@@ -1341,6 +1396,12 @@ static bool pin_command(win_pin_data_t *p, int cmd) {
             else if (ok) pin_status(p, win_label(text, WL_SAVED));
             return ok;
         }
+        case PIN_INCLUDE: p->merge_selected = !p->merge_selected; return true;
+        case PIN_CLEAR: clear_merge(win); return true;
+        case PIN_ROW: case PIN_COLUMN: case PIN_GRID:
+            if (merge_pins(win, SNIP_MERGE_HORIZONTAL + cmd - PIN_ROW)) return true;
+            win_notice(win_label(text, WL_UNABLE_TO_MERGE_PINS), 2600);
+            return false;
         case PIN_EDIT: return edit_pin(p);
 #if SNIP_HAS_OCR
         case PIN_OCR:
@@ -1409,6 +1470,20 @@ static void pin_menu(win_pin_data_t *p, POINT point) {
     if (p->original_text) win_append_menu(menu, MF_STRING, PIN_TEXT, WL_COPY_ORIGINAL_TEXT);
     append_pin_key(menu, MF_STRING | (p->saving ? MF_GRAYED : 0), PIN_SAVE, WL_SAVE_AS);
     win_append_menu(menu, edit, PIN_EDIT, WL_EDIT_SPACE);
+    HMENU merge = CreatePopupMenu();
+    if (merge) {
+        bool selected;
+        int count = merge_candidates(p->win, &selected, NULL);
+        UINT flags = edit | (count < 2 ? MF_GRAYED : 0);
+        win_append_menu(merge, MF_STRING | (p->merge_selected ? MF_CHECKED : 0), PIN_INCLUDE, WL_INCLUDE_IN_MERGE);
+        if (selected) win_append_menu(merge, MF_STRING, PIN_CLEAR, WL_CLEAR_MERGE_SELECTION);
+        AppendMenuW(merge, MF_SEPARATOR, 0, NULL);
+        win_append_menu(merge, MF_GRAYED, 0, selected ? WL_MERGE_SELECTED_PINS : WL_MERGE_ALL_VISIBLE_PINS);
+        win_append_menu(merge, flags, PIN_ROW, WL_HORIZONTAL_ROW);
+        win_append_menu(merge, flags, PIN_COLUMN, WL_VERTICAL_COLUMN);
+        win_append_menu(merge, flags, PIN_GRID, WL_GRID_LAYOUT);
+        win_append_menu(menu, MF_POPUP | edit, (UINT_PTR)merge, WL_MERGE_PINS);
+    }
 #if SNIP_HAS_OCR
     if (prefs.ocr_enabled) win_append_menu(menu, MF_STRING, PIN_OCR, WL_RECOGNIZE_AND_COPY);
 #endif
@@ -1977,6 +2052,7 @@ bool win_history(void *ctx, int cmd, const uint32_t *pixels, int w, int h) {
 
 bool win_pin_action(win_context_t *win, int cmd) {
     if (cmd == 7 || cmd == 8) return win_history(win, cmd == 7 ? REC_RESTORE : REC_LATEST, NULL, 0, 0);
+    if (cmd >= 12 && cmd <= 14) return merge_pins(win, cmd - 11);
     if (!win->pin_count || cmd < 1 || cmd > 10) return false;
     win_pin_data_t *p = pin_data(win->pin_windows[win->pin_count-1]);
     if (!p || p->saving || p->hwnd == editing_pin || (cmd == 9 && !p->original_text)) return false;

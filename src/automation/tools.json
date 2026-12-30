@@ -55,7 +55,7 @@
     },
     {
       "name": "sniplite_pins",
-      "description": "Act on the latest pin. restore reopens a closed pin. last pins the previous capture. toggle hides or shows all.",
+      "description": "Act on the latest pin. restore reopens a closed pin. last pins the previous capture. toggle hides or shows all. horizontal, vertical and grid merge selected pins or all visible pins into a new pin. At least two are required.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -72,6 +72,9 @@
               "text",
               "thumbnail",
               "toggle",
+              "horizontal",
+              "vertical",
+              "grid",
               "ocr"
             ]
           },

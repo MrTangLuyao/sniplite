@@ -498,6 +498,17 @@ pub export fn snip_core_dim_row(dst: [*]u32, src: [*]const u32, count: usize) ca
     pixel.dim_row(dst, src, count);
 }
 
+const composition = @import("capture/merge.zig");
+
+pub export fn snip_core_merge_layout(sources: [*]composition.Source, count: usize, layout: u32) callconv(.c) composition.Plan {
+    if (layout < 1 or layout > 3) return .{};
+    return composition.arrange(sources[0..count], @fromBackingInt(layout)) orelse .{};
+}
+
+pub export fn snip_core_merge_render(sources: [*]const composition.Source, count: usize, plan: composition.Plan, pixels: [*]u32, linear: ?[*]u16) callconv(.c) bool {
+    return composition.render(sources[0..count], plan, pixels, linear);
+}
+
 pub export fn snip_core_pin_transform(dst: ?[*]u32, src: ?[*]const u32, w: i32, h: i32, op: u32) callconv(.c) bool {
     if (w <= 0 or h <= 0 or op < 1 or op > 4 or dst == null or src == null or dst.? == src.?) return false;
     pin.transform(dst.?, src.?, @intCast(w), @intCast(h), @fromBackingInt(op));

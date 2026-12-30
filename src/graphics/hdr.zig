@@ -55,6 +55,13 @@ pub fn sdr_codes(white: f32) [256]u16 {
     return table;
 }
 
+pub fn expand_sdr(row: []const u32, dst: []u16, lut: *const [256]u16) void {
+    for (row, 0..) |px, x| {
+        inline for (0..3) |c| dst[4 * x + c] = lut[(px >> (16 - c * 8)) & 255];
+        dst[4 * x + 3] = 0x3c00;
+    }
+}
+
 pub const Content = enum { ordinary, wide, highlights };
 
 inline fn classify(code: u16, high: u16, negative: u16) Content {

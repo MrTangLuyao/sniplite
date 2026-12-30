@@ -564,7 +564,7 @@ static int dispatch(win_context_t *win, request_t *req, HWND caller) {
             win_pin_toggle_all(win);
             return OK;
         }
-        return req->page >= 1 && req->page <= 10 && win_pin_action(win,req->page) ? OK : FAILED_REQUEST;
+        return req->page >= 1 && req->page <= 14 && win_pin_action(win,req->page) ? OK : FAILED_REQUEST;
     case SNIP_CMD_SELECT:
         if (!valid_rect(req->rect) || win_long_active()) return BAD_ARGUMENT;
         return snip_core_cli_select(req->rect) ? OK : FAILED_REQUEST;
