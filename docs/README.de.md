@@ -12,6 +12,7 @@
 
 <a href="https://trendshift.io/repositories/360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/weekly?language=Assembly" alt="Trendshift, Assembly-Wochenrangliste" width="250" height="55"></a>
 <a href="https://trendshift.io/repositories/360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/daily?language=Assembly" alt="Trendshift, Assembly-Tagesrangliste" width="250" height="55"></a>
+<a href="https://trendshift.io/repositories/360581?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/daily?language=Zig" alt="MrTangLuyao/sniplite | Trendshift" width="250" height="55"/></a>
 
 [**Download**](#download) | [Standardtastenkürzel](#standardtastenkürzel) | [Änderungsprotokoll](../changelog.md)
 
@@ -41,8 +42,11 @@
 - **Befehlszeile** Mit Skripten können Sie Screenshots, Texterkennung und Videoaufnahmen in Serie ausführen.
 - **Sprachen** Die Oberfläche unterstützt acht Sprachen und verwendet standardmäßig die Systemsprache.
 
-> [!IMPORTANT]
+> [!NOTE]
 > Viele Bedienideen stammen aus Snipaste. Vielen Dank an den Entwickler für die durchdachte Bedienung.
+
+> [!IMPORTANT]
+> Dieses Projekt steht in keiner Verbindung zu [https://github.com/GxDongV/SnipLite](https://github.com/GxDongV/SnipLite).
 
 ## Download
 

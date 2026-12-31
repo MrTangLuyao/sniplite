@@ -12,6 +12,7 @@
 
 <a href="https://trendshift.io/repositories/360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/weekly?language=Assembly" alt="Trendshift Assembly 주간 순위" width="250" height="55"></a>
 <a href="https://trendshift.io/repositories/360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/daily?language=Assembly" alt="Trendshift Assembly 일간 순위" width="250" height="55"></a>
+<a href="https://trendshift.io/repositories/360581?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/daily?language=Zig" alt="MrTangLuyao/sniplite | Trendshift" width="250" height="55"/></a>
 
 [**다운로드**](#다운로드) | [기본 단축키](#기본-단축키) | [변경 기록](../changelog.md)
 
@@ -41,8 +42,11 @@
 - **명령줄** 스크립트로 화면 캡처, 글자 인식, 녹화를 일괄 처리할 수 있습니다.
 - **다국어 지원** 8개 언어를 지원하며 기본적으로 시스템 언어를 따릅니다.
 
-> [!IMPORTANT]
+> [!NOTE]
 > sniplite의 조작 방식은 직관적이고 사용하기 편한 Snipaste에서 많은 영감을 받았습니다. Snipaste 개발자분께 깊은 경의를 표합니다.
+
+> [!IMPORTANT]
+> 이 프로젝트는 [https://github.com/GxDongV/SnipLite](https://github.com/GxDongV/SnipLite)와 무관합니다.
 
 ## 다운로드
 

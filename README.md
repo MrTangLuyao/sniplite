@@ -12,6 +12,7 @@
 
 <a href="https://trendshift.io/repositories/360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/weekly?language=Assembly" alt="Trendshift, Assembly repository of the week" width="250" height="55"></a>
 <a href="https://trendshift.io/repositories/360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/daily?language=Assembly" alt="Trendshift, Assembly repository of the day" width="250" height="55"></a>
+<a href="https://trendshift.io/repositories/360581?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/daily?language=Zig" alt="MrTangLuyao/sniplite | Trendshift" width="250" height="55"/></a>
 
 [**Download**](#download) | [Default shortcuts](#default-shortcuts) | [Changelog](changelog.md)
 
@@ -41,8 +42,11 @@
 - **Command line** Use scripts to take screenshots, read text or record video.
 - **Languages** Choose from eight languages or follow the system setting.
 
-> [!IMPORTANT]
+> [!NOTE]
 > Many of sniplite’s interactions were inspired by Snipaste. Thanks to its developer for making screen capture feel so natural.
+
+> [!IMPORTANT]
+> This project is not affiliated with [https://github.com/GxDongV/SnipLite](https://github.com/GxDongV/SnipLite).
 
 ## Download
 

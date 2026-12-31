@@ -12,6 +12,7 @@
 
 <a href="https://trendshift.io/repositories/360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/weekly?language=Assembly" alt="Trendshift Assembly 週間ランキング" width="250" height="55"></a>
 <a href="https://trendshift.io/repositories/360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/daily?language=Assembly" alt="Trendshift Assembly 日間ランキング" width="250" height="55"></a>
+<a href="https://trendshift.io/repositories/360581?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/daily?language=Zig" alt="MrTangLuyao/sniplite | Trendshift" width="250" height="55"/></a>
 
 [**ダウンロード**](#ダウンロード) | [基本ショートカット](#基本ショートカット) | [変更履歴](../changelog.md)
 
@@ -41,8 +42,11 @@
 - **コマンドライン**　スクリプトで画面のキャプチャや文字認識、録画をまとめて実行できます。
 - **多言語対応**　8 言語に対応し、既定ではシステムの言語に合わせます。
 
-> [!IMPORTANT]
+> [!NOTE]
 > sniplite の操作は、直感的で使いやすい Snipaste をお手本にしています。Snipaste の開発者に敬意を表します。
+
+> [!IMPORTANT]
+> このプロジェクトは [https://github.com/GxDongV/SnipLite](https://github.com/GxDongV/SnipLite) とは無関係です。
 
 ## ダウンロード
 

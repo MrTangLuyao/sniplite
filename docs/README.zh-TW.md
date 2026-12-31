@@ -12,6 +12,7 @@
 
 <a href="https://trendshift.io/repositories/360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/weekly?language=Assembly" alt="Trendshift, Assembly 週榜" width="250" height="55"></a>
 <a href="https://trendshift.io/repositories/360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/daily?language=Assembly" alt="Trendshift, Assembly 日榜" width="250" height="55"></a>
+<a href="https://trendshift.io/repositories/360581?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/daily?language=Zig" alt="MrTangLuyao/sniplite | Trendshift" width="250" height="55"/></a>
 
 [**下載**](#下載) | [預設快速鍵](#預設快速鍵) | [更新日誌](../chagelog_cn.md)
 
@@ -41,8 +42,11 @@
 - **命令列**　用指令碼截圖、辨識文字或錄影。
 - **多語言**　內建 8 種語言，預設跟隨系統。
 
-> [!IMPORTANT]
+> [!NOTE]
 > sniplite 的許多操作都受到 Snipaste 啟發。感謝它的開發者把截圖體驗做得如此順手。
+
+> [!IMPORTANT]
+> 本專案與 [https://github.com/GxDongV/SnipLite](https://github.com/GxDongV/SnipLite) 無關
 
 ## 下載
 

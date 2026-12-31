@@ -12,6 +12,7 @@
 
 <a href="https://trendshift.io/repositories/360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/weekly?language=Assembly" alt="Trendshift, Classement hebdomadaire Assembly" width="250" height="55"></a>
 <a href="https://trendshift.io/repositories/360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/daily?language=Assembly" alt="Trendshift, Classement quotidien Assembly" width="250" height="55"></a>
+<a href="https://trendshift.io/repositories/360581?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/daily?language=Zig" alt="MrTangLuyao/sniplite | Trendshift" width="250" height="55"/></a>
 
 [**Télécharger**](#télécharger) | [Raccourcis par défaut](#raccourcis-par-défaut) | [Journal des modifications](../changelog.md)
 
@@ -41,8 +42,11 @@
 - **Ligne de commande** Automatisez par lots les captures, la reconnaissance de texte et l’enregistrement vidéo à l’aide de scripts.
 - **Langues** L’interface propose huit langues et suit par défaut celle du système.
 
-> [!IMPORTANT]
+> [!NOTE]
 > De nombreuses interactions s’inspirent de Snipaste. Merci à son développeur pour le soin apporté à l’ergonomie.
+
+> [!IMPORTANT]
+> Ce projet n’est pas lié à [https://github.com/GxDongV/SnipLite](https://github.com/GxDongV/SnipLite).
 
 ## Télécharger
 

@@ -12,6 +12,7 @@
 
 <a href="https://trendshift.io/repositories/360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/weekly?language=Assembly" alt="Trendshift, Clasificación semanal de Assembly" width="250" height="55"></a>
 <a href="https://trendshift.io/repositories/360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/daily?language=Assembly" alt="Trendshift, Clasificación diaria de Assembly" width="250" height="55"></a>
+<a href="https://trendshift.io/repositories/360581?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/daily?language=Zig" alt="MrTangLuyao/sniplite | Trendshift" width="250" height="55"/></a>
 
 [**Descargar**](#descargar) | [Atajos predeterminados](#atajos-predeterminados) | [Historial de cambios](../changelog.md)
 
@@ -41,8 +42,11 @@
 - **Línea de comandos** Usa scripts para automatizar por lotes las capturas, el reconocimiento de texto y las grabaciones.
 - **Idiomas** La interfaz ofrece ocho idiomas y usa el del sistema de forma predeterminada.
 
-> [!IMPORTANT]
+> [!NOTE]
 > Muchas de las interacciones de sniplite se inspiran en Snipaste. Gracias a su desarrollador por cuidar tanto la experiencia de uso.
+
+> [!IMPORTANT]
+> Este proyecto no tiene relación con [https://github.com/GxDongV/SnipLite](https://github.com/GxDongV/SnipLite).
 
 ## Descargar
 
