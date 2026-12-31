@@ -2,6 +2,10 @@
 
 **English** | [简体中文](chagelog_cn.md)
 
+## [2.0.1]
+
+- Remember the caption font between captures and allow turning off the shadow without a frame. (@TheCryGirl, #194)
+
 ## [2.0]
 
 ### Added

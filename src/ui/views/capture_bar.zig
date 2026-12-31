@@ -307,6 +307,7 @@ pub const PropBarState = struct {
             .bring_front => !self.can_front,
             .send_back => !self.can_back,
             .caption_tail => !self.caption_frame,
+            .text_shadow => self.tool == .number and self.caption_frame,
             .color_sampler => self.color_index >= types.PALETTE_SIZE,
             else => false,
         };
@@ -581,7 +582,10 @@ pub const ToolbarLayout = struct {
                     row.action(.text_italic, 1);
                     row.action(.text_shadow, 1);
                     row.action(.text_outline, 1);
-                } else row.action(.caption_tail, 1);
+                } else {
+                    row.action(.caption_tail, 1);
+                    row.action(.text_shadow, 1);
+                }
                 row.action(.caption_frame, 1);
                 row.separate();
             }
