@@ -53,6 +53,7 @@ pub const Locale = struct {
             .spot => self.tr(.spotlight),
             .lens => self.tr(.magnifier),
             .color => self.tr(.copy_color),
+            .trans => self.tr(.translate_picture),
         };
     }
 };

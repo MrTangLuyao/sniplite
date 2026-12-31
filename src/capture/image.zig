@@ -12,6 +12,7 @@ const draw = @import("../graphics/draw.zig");
 const AnnotationList = @import("../editor/history.zig").AnnotationList;
 const annotation = @import("../editor/annotation.zig");
 const Rotation = @import("rotation.zig").Rotation;
+const translate = @import("translate.zig");
 const Rect = types.Rect;
 const Point = types.Point;
 
@@ -24,6 +25,11 @@ pub const Scene = struct {
     selection: Rect,
     rotation: Rotation,
     view: ?*desktop.View = null,
+    translation: ?*const translate.State = null,
+
+    fn hasTranslation(self: Scene) bool {
+        return if (self.translation) |t| t.hasLines() else false;
+    }
 
     // Render scaled pins once at source resolution. Never resample the
     // preview into the saved image or change the editor's undo snapshots.
@@ -79,7 +85,7 @@ pub const Scene = struct {
         // The Mac host can also render rotations and marks in display-linear
         // RGB, then map the final crop once for the compatibility image.
         const native = @import("builtin").os.tag == .macos and (disp.is_hdr or self.view != null);
-        if (!native and (self.rotation.radians != 0 or disp.pixels_bgra != null or self.annotations.items.items.len != 0)) return null;
+        if (!native and (self.rotation.radians != 0 or disp.pixels_bgra != null or self.annotations.items.items.len != 0 or self.hasTranslation())) return null;
         const area = if (self.view) |v| v.global(self.selection) else self.selection;
         if (!desktop.valid(area)) return null;
         const pixels = self.buffer(pixel_count(area), target) orelse return null;
@@ -109,7 +115,8 @@ pub const Scene = struct {
         const pixels = self.buffer(count, target) orelse return null;
         const image = Image{ .pixels = pixels, .width = output.width(), .height = output.height() };
         const marked = self.annotations.items.items.len != 0;
-        if (rotated and !marked and !transparent and self.view == null and disp.hdr_rgba16f == null) {
+        const has_trans = self.hasTranslation();
+        if (rotated and !marked and !has_trans and !transparent and self.view == null and disp.hdr_rgba16f == null) {
             // Sample the frozen desktop directly, even when its rows are padded.
             const stride: usize = @intCast(disp.stride_pixels);
             const start = @as(usize, @intCast(area.top)) * stride + @as(usize, @intCast(area.left));
@@ -136,7 +143,7 @@ pub const Scene = struct {
             desktop.copy_sdr(disp, area, canvas.ptr, w, crop.inspect(disp, area, .{}, false));
         }
 
-        if (marked) {
+        if (marked or has_trans) {
             const bg: ?draw.Surface = if (disp.pixels_bgra) |src| .{ .pixels = @constCast(src), .stride = disp.stride_pixels, .clip = full } else null;
             const source = if (bg) |*image_bg| image_bg else null;
             const dst = draw.Surface{
@@ -147,7 +154,8 @@ pub const Scene = struct {
                 .clip = area,
                 .background = if (transparent) source else null,
             };
-            self.annotations.render_all(null, &dst, source, disp.scale_factor, self.platform, dst.clip);
+            if (marked) self.annotations.render_all(null, &dst, source, disp.scale_factor, self.platform, dst.clip);
+            if (has_trans and !transparent) self.translation.?.render(&dst, source, self.platform);
         }
         if (rotated) self.rotation.crop(self.selection, area, canvas, pixels);
         return image;

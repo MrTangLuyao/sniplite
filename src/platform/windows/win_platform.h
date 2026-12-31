@@ -56,6 +56,7 @@ uint32_t win_system_language(void);
 #define WM_DOWNLOAD_PROGRESS (WM_APP + 42) /* One message per SNIP_DOWNLOAD_* kind. */
 #define WM_OCR_READY (WM_APP + 12)
 #define WM_UPDATE_READY (WM_APP + 14)
+#define WM_HTTP_READY (WM_APP + 43)
 
 /* Retained layer state stored per display on Windows. */
 typedef struct {
@@ -160,6 +161,7 @@ typedef struct {
     HWND prefs_hwnd;
     wchar_t *capture_path; // Selected output of a waiting command, if any.
     struct win_ocr_job *ocr_job;
+    struct win_http_job *http_job;
     bool ocr_downloading, ocr_delivering;
     LARGE_INTEGER qpc_freq;
 } win_context_t;
@@ -314,6 +316,24 @@ bool win_ocr_png(const uint32_t *pixels, int w, int h, BYTE *out, DWORD *capacit
 bool win_ocr_model_download(HWND owner, unsigned model, BYTE *data, DWORD max, DWORD *size);
 bool win_ocr_model_ready(unsigned model);
 bool win_ocr_offline(unsigned model, const uint32_t *pixels, int width, int height, win_ocr_line_t emit, void *ctx);
+bool win_ocr_lines_async(void *ctx,
+                         const uint32_t *px,
+                         int32_t w,
+                         int32_t h,
+                         int32_t stride,
+                         snip_ocr_lines_callback_t callback,
+                         void *user_data);
+bool win_http_post_async(void *ctx,
+                         const char *url,
+                         const char *key_hex,
+                         const uint8_t *body,
+                         size_t len,
+                         snip_http_callback_t callback,
+                         void *user_data);
+void win_http_complete(win_context_t *win);
+void win_notice_utf8(void *ctx, const char *text, size_t len, uint32_t duration_ms);
+bool win_ai_key_seal(const WCHAR *plain, char *hex, size_t capacity);
+void win_ai_dialog(HWND owner);
 bool win_long_capture_start(void *ctx, int32_t display_index, snip_rect_t region);
 typedef struct {
     POINT grab;

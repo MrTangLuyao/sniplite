@@ -343,6 +343,7 @@ fn windows_app(
             "src/platform/windows/win_http.c",
             "src/platform/windows/win_ocr.c",
             "src/platform/windows/win_offline.c",
+            "src/platform/windows/win_ai.c",
             "src/platform/windows/ocr/module.c",
         },
         .flags = flags,
@@ -360,6 +361,7 @@ fn windows_app(
     if (features.ocr) {
         app_mod.linkSystemLibrary("winhttp", .{});
         app_mod.linkSystemLibrary("bcrypt", .{});
+        app_mod.linkSystemLibrary("crypt32", .{});
     }
     app_mod.linkSystemLibrary("user32", .{});
     app_mod.linkSystemLibrary("gdi32", .{});

@@ -705,6 +705,58 @@ pub export fn snip_core_prefs_field_text() callconv(.c) [*:0]const u8 {
     };
 }
 
+// Translation service settings for the native dialog. Field numbers match
+// SNIP_FIELD_AI_* in snip_core.h; the sealed key is never shown back.
+pub export fn snip_core_ai_get(field: u32, out: [*]u8, cap: usize) callconv(.c) usize {
+    const state = &(core_state orelse return 0);
+    if (cap == 0) return 0;
+    const slice = switch (field) {
+        33 => state.cfg.ai_url_slice(),
+        34 => state.cfg.ai_model_slice(),
+        else => "",
+    };
+    const n = @min(slice.len, cap - 1);
+    @memcpy(out[0..n], slice[0..n]);
+    out[n] = 0;
+    return n;
+}
+
+pub export fn snip_core_ai_set(field: u32, value: [*:0]const u8) callconv(.c) bool {
+    const state = &(core_state orelse return false);
+    const previous = state.cfg;
+    const text = std.mem.span(value);
+    const ok = state.cfg.set_ai(switch (field) {
+        33 => .url,
+        34 => .model,
+        else => .key,
+    }, text);
+    if (!ok) return false;
+    if (!app.save_config_file(state)) {
+        state.cfg = previous;
+        return false;
+    }
+    state.baseline = state.cfg;
+    state.session.stream.push(.{ .kind = .preference });
+    return true;
+}
+
+pub export fn snip_core_ai_label(which: u32) callconv(.c) [*:0]const u8 {
+    const state = &(core_state orelse return "");
+    const locale = i18n.Locale{ .language = state.cfg.active_language() };
+    return switch (which) {
+        0 => locale.tr(.translate_service).ptr,
+        1 => locale.tr(.translate_url).ptr,
+        2 => locale.tr(.translate_model).ptr,
+        3 => locale.tr(.translate_key).ptr,
+        4 => locale.tr(.translate_note).ptr,
+        5 => locale.tr(.save).ptr,
+        6 => locale.tr(.ui_cancel).ptr,
+        7 => locale.tr(.ocr_key_clear).ptr,
+        8 => locale.tr(.translate_key_hint).ptr,
+        else => "",
+    };
+}
+
 pub export fn snip_core_last_dir() callconv(.c) [*:0]const u8 {
     const state = &(core_state orelse return "");
     return @ptrCast(&state.cfg.last_dir);

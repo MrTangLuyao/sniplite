@@ -327,6 +327,31 @@ pub const OcrCallback = *const fn (
     user_data: ?*anyopaque,
 ) callconv(.c) void;
 
+pub const OcrBox = extern struct {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    offset: u32,
+    len: u32,
+};
+
+pub const OcrLinesCallback = *const fn (
+    boxes: ?[*]const OcrBox,
+    count: usize,
+    text_utf8: ?[*]const u8,
+    ok: bool,
+    user_data: ?*anyopaque,
+) callconv(.c) void;
+
+pub const HttpCallback = *const fn (
+    body: [*]const u8,
+    len: usize,
+    status: u32,
+    ok: bool,
+    user_data: ?*anyopaque,
+) callconv(.c) void;
+
 pub const ExitSource = enum(c_int) { esc, right, close };
 
 // Virtual table matching snip_platform_t in snip_platform.h.
@@ -475,6 +500,26 @@ pub const Platform = extern struct {
     history: ?*const fn (ctx: ?*anyopaque, cmd: i32, pixels: ?[*]const u32, w: i32, h: i32) callconv(.c) bool = null,
     pin_close_all: ?*const fn (ctx: ?*anyopaque) callconv(.c) void = null,
     quick_save: ?*const fn (window_only: bool) callconv(.c) void = null,
+
+    ocr_lines_async: ?*const fn (
+        ctx: ?*anyopaque,
+        pixels_bgra: [*]const u32,
+        width: i32,
+        height: i32,
+        stride_pixels: i32,
+        callback: OcrLinesCallback,
+        user_data: ?*anyopaque,
+    ) callconv(.c) bool = null,
+    http_post_async: ?*const fn (
+        ctx: ?*anyopaque,
+        url: [*:0]const u8,
+        key_hex: [*:0]const u8,
+        body: [*]const u8,
+        len: usize,
+        callback: HttpCallback,
+        user_data: ?*anyopaque,
+    ) callconv(.c) bool = null,
+    notice: ?*const fn (ctx: ?*anyopaque, text_utf8: [*]const u8, text_len: usize, duration_ms: u32) callconv(.c) void = null,
 
     pub fn can_record(self: *const Platform) bool {
         if (!@import("features").record or self.record_start == null) return false;

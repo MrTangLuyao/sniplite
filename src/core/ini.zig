@@ -102,6 +102,9 @@ const Key = enum(u8) {
     tool_text_shadow,
     tool_text_outline,
     tool_text_outline_color,
+    ai_url,
+    ai_model,
+    ai_key,
 };
 const flags = [_]struct { Key, Text }{
     .{ .tray, "show_tray_icon" },                     .{ .autostart, "autostart" },                      .{ .auto_update, "auto_update" },
@@ -271,6 +274,14 @@ fn apply(cfg: *Config, id: u8, value: Text, preview: bool) void {
         cfg.umi_ocr_address = config.UmiAddress.parse(value) orelse .{};
         return;
     }
+    if (key == .ai_url or key == .ai_model or key == .ai_key) {
+        _ = cfg.set_ai(switch (key) {
+            .ai_url => .url,
+            .ai_model => .model,
+            else => .key,
+        }, value);
+        return;
+    }
     if (value.len == 0 or value.len >= 64) return;
     inline for (flags) |flag| if (key == flag[0]) {
         @field(cfg, flag[1]) = boolean(value, preview);
@@ -412,6 +423,9 @@ fn render(cfg: *const Config, id: usize, buf: *[32]u8) ?Text {
         .tool_arrow_pattern => if (cfg.stroke_choice >= 3) patterns[cfg.stroke_choice % 3] else null,
         .tool_arrow_head => if (cfg.arrow_uniform()) "uniform" else "tapered",
         .tool_text_bold, .tool_text_italic, .tool_text_shadow, .tool_text_outline => if (cfg.text_style & style_bit(key) != 0) "on" else "off",
+        .ai_url => cfg.ai_url_slice(),
+        .ai_model => cfg.ai_model_slice(),
+        .ai_key => cfg.ai_key_slice(),
         else => unreachable,
     };
 }

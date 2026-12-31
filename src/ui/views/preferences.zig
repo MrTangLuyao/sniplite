@@ -47,6 +47,7 @@ pub const HostAction = enum(u32) {
     ocr_space_key = 30,
     ocr_vision_key = 31,
     clear_ocr_key = 32,
+    translate_settings = 40,
 };
 
 // Quantize before requesting a repaint. The status text remains visible
@@ -173,6 +174,7 @@ const WidgetId = enum(u16) {
     ocr_accurate,
     ocr_model,
     clear_ocr_key,
+    translate_settings,
     // Hotkeys
     hk_slot_0 = 700,
     hk_slot_1 = 701,
@@ -211,6 +213,7 @@ const WidgetId = enum(u16) {
     hk_spot,
     hk_lens,
     hk_color,
+    hk_trans,
     hk_fullscreen = 740,
     field_apply,
     hk_priority,
@@ -266,6 +269,7 @@ pub const PrefsUi = struct {
     drag_offset: i32 = 0,
     version_label: [96]u8 = undefined,
     umi_notice: [128]u8 = undefined,
+    ai_notice: [288]u8 = undefined,
     choice_labels: [24][]const u8 = undefined,
     choice_count: usize = 0,
     editing_rate: bool = false,
@@ -583,6 +587,15 @@ pub const PrefsUi = struct {
                         const vision = &[_][]const u8{ "Text", "Document" };
                         self.add_combo(x0, &y, split, field_w, row_h, gap, .ocr_model, locale.tr(.ocr_model), if (engine == 5) space else vision, @intFromBool(cfg.ocr_accurate));
                     }
+                }
+                if (platform.http_post_async != null) {
+                    y += dip(scale, 8);
+                    self.add_button(x0, &y, btn_w, row_h, gap, .translate_settings, locale.tr(.translate_service));
+                    if (cfg.ai_url_len != 0 and cfg.ai_model_len != 0) {
+                        const shown = std.fmt.bufPrint(&self.ai_notice, "{s}  {s}", .{ cfg.ai_model_slice(), cfg.ai_url_slice() }) catch cfg.ai_model_slice();
+                        self.add_text(x0, &y, pane_w, scale, shown);
+                    }
+                    self.add_text(x0, &y, pane_w, scale, locale.tr(.translate_note));
                 }
                 if (builtin.os.tag == .macos or self.ocr_state == 1 or self.ocr_state == 4) {
                     y += dip(scale, 6);
@@ -1305,6 +1318,7 @@ pub const PrefsUi = struct {
             .mcp_copy_config => return .mcp_copy_config,
             .clear_history => return .clear_history,
             .clear_ocr_key => return .clear_ocr_key,
+            .translate_settings => return .translate_settings,
             .field_apply => return .apply_field,
             .restore_defaults => {
                 cfg.restore_page_defaults(self.active_page);

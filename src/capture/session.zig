@@ -22,6 +22,7 @@ const capture_image = @import("image.zig");
 const hdr_png = @import("../graphics/hdr.zig");
 const desktop = @import("desktop.zig");
 const config = @import("../core/config.zig");
+const i18n = @import("../core/i18n.zig");
 
 const rotation_ui = @import("rotation.zig");
 const Rotation = rotation_ui.Rotation;
@@ -53,6 +54,7 @@ const ResizeHandle = selection_ui.ResizeHandle;
 const magnifier = @import("magnifier.zig");
 
 const recognition = @import("recognition.zig");
+const translate = @import("translate.zig");
 const output_types = @import("output.zig");
 pub const CaptureSink = output_types.CaptureSink;
 const CaptureReply = output_types.CaptureReply;
@@ -74,6 +76,8 @@ pub const OverlaySession = struct {
     // Only completed module installations are exposed to the editor.
     modules: struct { ocr: bool = false } = .{},
     ocr: recognition.Panel = .{},
+    translate: translate.State = .{ .allocator = undefined },
+    trans_stale: Rect = .{},
     sampling_color: bool = false,
 
     displays: types.DisplayList = .{},
@@ -207,6 +211,7 @@ pub const OverlaySession = struct {
             .allocator = allocator,
             .platform = platform,
             .cfg = cfg,
+            .translate = translate.State.init(allocator),
         };
     }
 
@@ -229,6 +234,7 @@ pub const OverlaySession = struct {
     pub fn deinit(self: *OverlaySession) void {
         self.set_hover(.{}, false);
         self.dismiss_ocr(true);
+        self.translate.deinit();
         self.clear_live_anno();
         self.clear_edit_snapshot();
         self.annotations.deinit(self.allocator);
@@ -678,6 +684,11 @@ pub const OverlaySession = struct {
         if (self.phase == .idle) return;
         self.set_hover(.{}, false);
         self.dismiss_ocr(true);
+        self.translate.clearLines();
+        self.translate.clearRequest();
+        self.translate.busy = false;
+        self.translate.token +%= 1;
+        self.trans_stale = .{};
         self.emit(.end, 0);
         self.phase = .idle;
         self.intent = .edit;
@@ -2891,6 +2902,7 @@ pub const OverlaySession = struct {
             .action_save => self.finish_save(),
             .action_ocr => self.run_selection(.ocr_show),
             .action_ocr_copy => self.run_selection(.ocr_copy),
+            .action_trans => self.start_translate(),
             .action_rec => self.run_selection(.record),
             .action_long => self.run_selection(.long),
             .action_close => self.leave(.close),
@@ -2972,6 +2984,7 @@ pub const OverlaySession = struct {
             .view = self.view,
             .selection = self.selection,
             .rotation = self.rotation,
+            .translation = &self.translate,
         };
     }
 
@@ -3306,6 +3319,228 @@ pub const OverlaySession = struct {
         if (!start(self.platform.context, index, sel)) self.finish_scroll(.cancel);
     }
 
+    // Translate the text read from the selection and paint the answer over
+    // the picture. Clicking again removes the translation. The button is
+    // enabled only when the host can recognize lines and POST a request.
+    fn start_translate(self: *OverlaySession) void {
+        if (!self.has_ocr() or self.phase != .editing) return;
+        if (self.translate.hasLines() and self.translate.area.equals(self.selection)) {
+            self.trans_stale = self.translate.bounds();
+            self.translate.clearLines();
+            self.dirty_canvas = true;
+            self.dirty_layers = true;
+            self.flush_layers();
+            return;
+        }
+        if (self.translate.busy) return;
+        const locale = i18n.Locale{ .language = self.cfg.active_language() };
+        if (self.rotation.radians != 0 or self.pin_edit or self.stitch_canvas.len != 0 or self.selection.is_empty()) {
+            self.showNotice(locale.tr(.translate_failed), 2200);
+            return;
+        }
+        if (self.cfg.ocr_engine > 2) {
+            self.showNotice(locale.tr(.translate_need_offline), 2600);
+            return;
+        }
+        if (self.cfg.ai_url_len == 0 or self.cfg.ai_model_len == 0) {
+            self.showNotice(locale.tr(.translate_no_service), 2600);
+            return;
+        }
+        const recognize = self.platform.ocr_lines_async orelse return;
+        if (self.platform.http_post_async == null) return;
+        const img = self.build_output_image() orelse return;
+        defer self.allocator.free(img.pixels);
+        if (self.translate.hasLines()) self.trans_stale = self.trans_stale.unite(self.translate.bounds());
+        self.translate.clearLines();
+        self.translate.clearRequest();
+        self.translate.session = self.stream.session;
+        self.translate.revision = self.revision;
+        self.translate.origin = .{ .x = self.selection.left, .y = self.selection.top };
+        self.translate.area = self.selection;
+        self.translate.busy = true;
+        self.translate.token +%= 1;
+        const lines_ctx = self.allocator.create(TranslateCtx) catch {
+            self.translate.busy = false;
+            return;
+        };
+        lines_ctx.* = .{ .owner = self, .token = self.translate.token };
+        self.showNotice(locale.tr(.translate_working), 1500);
+        if (!recognize(self.platform.context, img.pixels.ptr, img.width, img.height, img.width, translateLines, lines_ctx)) {
+            self.allocator.destroy(lines_ctx);
+            self.translate.busy = false;
+            self.showNotice(locale.tr(.translate_need_offline), 2600);
+            self.dirty_canvas = true;
+            self.dirty_layers = true;
+            self.flush_layers();
+        }
+    }
+
+    fn showNotice(self: *const OverlaySession, message: []const u8, ms: u32) void {
+        if (self.platform.notice) |show| show(self.platform.context, message.ptr, message.len, ms);
+    }
+
+    fn tr(self: *const OverlaySession, id: i18n.StringId) []const u8 {
+        return (i18n.Locale{ .language = self.cfg.active_language() }).tr(id);
+    }
+
+    const TranslateCtx = struct { owner: *OverlaySession, token: u64 };
+
+    fn translateLines(boxes: ?[*]const types.OcrBox, count: usize, blob: ?[*]const u8, ok: bool, ctx: ?*anyopaque) callconv(.c) void {
+        const req: *TranslateCtx = @ptrCast(@alignCast(ctx orelse return));
+        const self = req.owner;
+        const token = req.token;
+        self.allocator.destroy(req);
+        const state = &self.translate;
+        if (!state.busy or token != state.token) return;
+        var keep_busy = false;
+        defer {
+            if (!keep_busy) state.busy = false;
+        }
+        const locale = i18n.Locale{ .language = self.cfg.active_language() };
+        const stale = state.session != self.stream.session or !state.area.equals(self.selection) or self.phase != .editing;
+        if (stale) return;
+        if (!ok or boxes == null or count == 0) {
+            self.showNotice(locale.tr(if (ok) .translate_no_text else .translate_failed), 2200);
+            return;
+        }
+        const raw_boxes = boxes.?;
+        // Keep only lines that carry text; the request and the answer use
+        // this compacted order.
+        var used: usize = 0;
+        for (raw_boxes[0..count]) |box| {
+            if (box.len == 0) continue;
+            used += 1;
+        }
+        if (used == 0) {
+            self.showNotice(locale.tr(.translate_no_text), 2200);
+            return;
+        }
+        var max_end: usize = 0;
+        for (raw_boxes[0..count]) |box| {
+            if (box.len == 0) continue;
+            const end = @as(usize, box.offset) + @as(usize, box.len);
+            if (end > max_end) max_end = end;
+        }
+        if (blob == null or max_end > (16 * 1024 * 1024)) {
+            self.showNotice(locale.tr(.translate_failed), 2200);
+            return;
+        }
+        const source = blob.?[0..max_end];
+        const kept_boxes = self.allocator.alloc(types.OcrBox, used) catch {
+            self.showNotice(locale.tr(.translate_failed), 2200);
+            return;
+        };
+        const kept_text = self.allocator.dupe(u8, source) catch {
+            self.allocator.free(kept_boxes);
+            self.showNotice(locale.tr(.translate_failed), 2200);
+            return;
+        };
+        var n: usize = 0;
+        for (raw_boxes[0..count]) |box| {
+            if (box.offset > source.len or box.len > source.len - box.offset) continue;
+            const text = std.mem.trim(u8, source[box.offset .. box.offset + box.len], " \t\r\n");
+            if (text.len == 0) continue;
+            kept_boxes[n] = box;
+            n += 1;
+        }
+        if (n != used) {
+            self.allocator.free(kept_boxes);
+            self.allocator.free(kept_text);
+            self.showNotice(locale.tr(.translate_no_text), 2200);
+            return;
+        }
+        state.boxes = kept_boxes;
+        state.texts = kept_text;
+        state.box_count = n;
+        const request = translate.buildRequest(self.allocator, self.cfg, locale, state.boxes, state.texts) catch {
+            state.clearRequest();
+            self.showNotice(locale.tr(.translate_failed), 2200);
+            return;
+        };
+        if (request.asked == 0) {
+            if (request.body.len != 0) self.allocator.free(request.body);
+            state.clearRequest();
+            self.showNotice(locale.tr(.translate_no_text), 2200);
+            return;
+        }
+        state.body = request.body;
+        state.asked = request.asked;
+        const post = self.platform.http_post_async orelse {
+            state.clearRequest();
+            return;
+        };
+        const http_ctx = self.allocator.create(TranslateCtx) catch {
+            state.clearRequest();
+            return;
+        };
+        http_ctx.* = .{ .owner = self, .token = token };
+        keep_busy = true;
+        if (!post(
+            self.platform.context,
+            @ptrCast(&self.cfg.ai_url),
+            @ptrCast(&self.cfg.ai_key),
+            state.body.ptr,
+            state.body.len,
+            translate_http,
+            http_ctx,
+        )) {
+            self.allocator.destroy(http_ctx);
+            keep_busy = false;
+            state.clearRequest();
+            self.showNotice(locale.tr(.translate_failed), 2200);
+        }
+    }
+
+    fn translate_http(body: ?[*]const u8, len: usize, status: u32, ok: bool, ctx: ?*anyopaque) callconv(.c) void {
+        const req: *TranslateCtx = @ptrCast(@alignCast(ctx orelse return));
+        const self = req.owner;
+        const token = req.token;
+        self.allocator.destroy(req);
+        const state = &self.translate;
+        if (token != state.token) return;
+        state.busy = false;
+        defer state.clearRequest();
+        const locale = i18n.Locale{ .language = self.cfg.active_language() };
+        if (state.session != self.stream.session or !state.area.equals(self.selection) or self.phase != .editing) return;
+        var detail: ?[]u8 = null;
+        defer if (detail) |text| self.allocator.free(text);
+        if (!ok or status != 200 or body == null or len == 0) {
+            if (body != null and len != 0) detail = translate.extractError(self.allocator, body.?[0..len]);
+            self.failedNotice(locale, status, detail);
+            return;
+        }
+        const content = translate.extractContent(self.allocator, body.?[0..len]) orelse {
+            detail = translate.extractError(self.allocator, body.?[0..len]);
+            self.failedNotice(locale, status, detail);
+            return;
+        };
+        defer self.allocator.free(content);
+        translate.applyAnswer(self.allocator, state, content) catch {
+            self.showNotice(locale.tr(.translate_failed), 2200);
+            return;
+        };
+        if (!state.hasLines()) {
+            self.showNotice(locale.tr(.translate_failed), 2200);
+            return;
+        }
+        self.dirty_canvas = true;
+        self.dirty_layers = true;
+        self.flush_layers();
+    }
+
+    fn failedNotice(self: *const OverlaySession, locale: i18n.Locale, status: u32, detail: ?[]const u8) void {
+        var buf: [512]u8 = undefined;
+        const base = locale.tr(.translate_failed);
+        const message = if (detail) |text| blk: {
+            const trimmed = std.mem.trim(u8, text, " \t\r\n");
+            if (trimmed.len == 0) break :blk base;
+            break :blk std.fmt.bufPrint(&buf, "{s} — {s}", .{ base, trimmed[0..@min(trimmed.len, 240)] }) catch base;
+        } else if (status != 0 and status != 200) blk: {
+            break :blk std.fmt.bufPrint(&buf, "{s} — HTTP {d}", .{ base, status }) catch base;
+        } else base;
+        self.showNotice(message, 3000);
+    }
+
     // Run local OCR on the selected region and either show panel or copy directly.
     fn finish_ocr(self: *OverlaySession, copy_only: bool) void {
         if (!self.has_ocr()) return;
@@ -3586,6 +3821,14 @@ pub const OverlaySession = struct {
         // display coordinates. Only the four dim layers need to follow it.
         const crop_changed = !sel.equals(self.canvas_area);
         if (crop_changed) {
+            if (self.translate.hasLines() or self.translate.busy) {
+                self.trans_stale = self.trans_stale.unite(self.translate.bounds());
+                self.translate.clearLines();
+                self.translate.clearRequest();
+                self.translate.busy = false;
+                self.translate.token +%= 1;
+                self.dirty_canvas = true;
+            }
             if (self.canvas_tracks_selection or self.pin_edit or !has_sel or self.canvas_area.is_empty()) self.dirty_canvas = true;
             if (usable_region(sel) != usable_region(self.canvas_area)) self.dirty_toolbar = true;
             if (!self.dirty_canvas) self.canvas_area = sel;
@@ -3698,6 +3941,15 @@ pub const OverlaySession = struct {
             area = preview.bounds;
             self.canvas_tracks_selection = preview.tracks_selection;
         }
+        // Translation covers part of the picture even without annotations, and
+        // removing it must repaint the place it used to occupy.
+        if (self.dirty_canvas and has_sel) {
+            if (self.translate.hasLines()) area = area.unite(self.translate.bounds().intersect(limit));
+            if (!self.trans_stale.is_empty()) {
+                area = area.unite(self.trans_stale.intersect(limit));
+                self.trans_stale = .{};
+            }
+        }
         // Reuse the canvas while an object shrinks or grows. Repacking a
         // large stroke at every grid boundary introduces periodic stalls.
         if (self.damage != null and sel.equals(self.canvas_area) and !area.is_empty()) {
@@ -3732,7 +3984,7 @@ pub const OverlaySession = struct {
                     };
                     var bg_surf_val: draw.Surface = undefined;
                     var bg_ptr: ?*const draw.Surface = null;
-                    const source = if (disp.pixels_bgra != null or still.needs_background(live_ptr))
+                    const source = if (disp.pixels_bgra != null or self.translate.hasLines() or still.needs_background(live_ptr))
                         self.ensure_cpu_pixels()
                     else
                         null;
@@ -3754,6 +4006,7 @@ pub const OverlaySession = struct {
                         if (clip.is_empty()) continue;
                         surf.clip = clip;
                         still.render_all(live_ptr, &surf, bg_ptr, s, self.platform, sel);
+                        self.translate.render(&surf, bg_ptr, self.platform);
                         if (self.picked_anno) |p_idx| {
                             if (p_idx < still.items.items.len) {
                                 const picked = &still.items.items[p_idx];
