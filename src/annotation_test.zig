@@ -309,6 +309,92 @@ test "drag the foreground once per texture while keeping older marks in their or
     try equal(1, host.drag_uploads);
 }
 
+fn click_property(s: *Session, action: @import("ui/views/capture_bar.zig").PropActionId) !void {
+    const r = s.tb_layout.action_rect(action);
+    try expect(!r.is_empty());
+    drag(s, r.left + 2, r.top + 2, 0, 0, 0);
+}
+
+test "number caption shadow follows its own toolbar setting while the frame is off" {
+    const shadow = @import("editor/annotation.zig").TEXT_SHADOW;
+    var cfg = config.Config{};
+    var s = editor(&cfg, .number);
+    defer s.deinit();
+    var host = PreviewHost{};
+    const platform = host.platform();
+    s.platform = &platform;
+    drag(&s, 200, 250, 0, 0, 0);
+    s.on_text_input("first");
+    const marks = &s.annotations.items;
+    try equal(1, marks.items.len);
+    try expect(marks.items[0].caption_frame);
+    try click_property(&s, .text_shadow);
+    try expect(marks.items[0].text_style & shadow != 0);
+    try click_property(&s, .caption_frame);
+    try expect(!marks.items[0].caption_frame and marks.items[0].text_style & shadow != 0);
+    try click_property(&s, .text_shadow);
+    try expect(marks.items[0].text_style & shadow == 0);
+    try expect(s.text_style & shadow != 0 and cfg.text_style & shadow != 0);
+
+    drag(&s, 500, 350, 0, 0, 0);
+    s.on_text_input("second");
+    try equal(2, marks.items.len);
+    try expect(!marks.items[1].caption_frame and marks.items[1].text_style & shadow == 0);
+    try click_property(&s, .text_shadow);
+    try expect(marks.items[1].text_style & shadow != 0 and marks.items[0].text_style & shadow == 0);
+}
+
+test "remember the selected caption font for the next capture" {
+    const Fonts = struct {
+        fn list(add: *const fn (?*anyopaque, [*:0]const u8) callconv(.c) void, ctx: ?*anyopaque) callconv(.c) void {
+            add(ctx, "Test Sans");
+        }
+
+        fn capture(_: ?*anyopaque, out: *types.DisplayList) callconv(.c) bool {
+            out.count = 1;
+            out.displays[0] = .{ .bounds = .{ .right = 1200, .bottom = 900 }, .pixel_width = 1200, .pixel_height = 900 };
+            return true;
+        }
+    };
+    var cfg = config.Config{};
+    var s = editor(&cfg, .number);
+    defer s.deinit();
+    var host = PreviewHost{};
+    var platform = host.platform();
+    platform.list_fonts = Fonts.list;
+    platform.capture_begin = Fonts.capture;
+    s.platform = &platform;
+    drag(&s, 200, 250, 0, 0, 0);
+    s.on_text_input("first");
+    try click_property(&s, .select_font);
+    try equal(2, s.popup.count);
+    const row = s.popup.item(1);
+    drag(&s, row.left + 2, row.top + 2, 0, 0, 0);
+    const marks = &s.annotations.items;
+    try expect(marks.items[0].family != null);
+    drag(&s, 500, 350, 0, 0, 0);
+    try equal(2, marks.items.len);
+    try expect(marks.items[1].family == marks.items[0].family);
+
+    const box = s.selection;
+    s.cancel();
+    try expect(s.begin_region(box));
+    s.active_tool = .number;
+    drag(&s, 200, 250, 0, 0, 0);
+    try equal(1, marks.items.len);
+    try expect(marks.items[0].family != null);
+    try std.testing.expectEqualStrings("Test Sans", std.mem.span(marks.items[0].family.?));
+    try click_property(&s, .select_font);
+    try equal(1, s.popup.selected);
+
+    cfg.remember_tools = false;
+    s.cancel();
+    try expect(s.begin_region(box));
+    s.active_tool = .number;
+    drag(&s, 200, 250, 0, 0, 0);
+    try expect(marks.items[0].family == null);
+}
+
 test "the eyedropper exposes the toolbar area and restores both bars on cancel" {
     var cfg = config.Config{};
     var s = editor(&cfg, .rect);

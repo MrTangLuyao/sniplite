@@ -153,6 +153,7 @@ pub const OverlaySession = struct {
     typing_text: bool = false,
     ime_active: bool = false,
     text_cursor: TextCursor = .{},
+    caption_style: u8 = annotation.TEXT_SHADOW,
     caption_frame: bool = true,
     caption_tail: bool = true,
     text_background: bool = true,
@@ -164,6 +165,7 @@ pub const OverlaySession = struct {
     // Snapshots borrow the face name for the lifetime of this capture.
     families: std.ArrayList([:0]const u8) = .empty,
     family: ?[*:0]const u8 = null,
+    retained_family: ?[:0]const u8 = null,
     grab_part: annotation.GrabPart = .body,
     edit_snapshot: ?annotation.Annotation = null,
     live_anno: ?annotation.Annotation = null,
@@ -207,9 +209,17 @@ pub const OverlaySession = struct {
         };
     }
 
-    fn clear_families(self: *OverlaySession) void {
-        self.family = null;
-        for (self.families.items) |name| self.allocator.free(name);
+    // After releasing the snapshots, keep only the selected name. A new
+    // capture can enumerate a fresh list without invalidating that name.
+    fn clear_families(self: *OverlaySession, keep_selection: bool) void {
+        if (!keep_selection) self.family = null;
+        if (self.retained_family) |name| {
+            if (name.ptr != self.family) self.allocator.free(name);
+        }
+        for (self.families.items) |name| {
+            if (name.ptr != self.family) self.allocator.free(name);
+        }
+        self.retained_family = if (self.family) |name| std.mem.span(name) else null;
         self.families.deinit(self.allocator);
         self.families = .empty;
     }
@@ -221,7 +231,7 @@ pub const OverlaySession = struct {
         self.clear_live_anno();
         self.clear_edit_snapshot();
         self.annotations.deinit(self.allocator);
-        self.clear_families();
+        self.clear_families(false);
         self.release_surfaces();
     }
 
@@ -307,6 +317,10 @@ pub const OverlaySession = struct {
         self.flush_layers();
     }
 
+    fn style_for(self: *const OverlaySession, tool: ToolKind) u8 {
+        return if (tool == .number) self.caption_style else self.text_style;
+    }
+
     // Build current PropBarState reflecting either a picked annotation or active tool defaults.
     fn current_prop_state(self: *const OverlaySession) toolbar.PropBarState {
         if (self.picked_anno) |idx| {
@@ -355,7 +369,7 @@ pub const OverlaySession = struct {
             .uniform_arrow = self.cfg.uniform_arrow,
             .random_mosaic = self.random_mosaic,
             .marker_alpha = self.marker_alpha,
-            .text_style = self.text_style,
+            .text_style = self.style_for(self.active_tool),
             .family = self.family,
             .caption_frame = if (self.active_tool == .number) self.caption_frame else self.text_background,
             .caption_tail = self.caption_tail,
@@ -438,6 +452,7 @@ pub const OverlaySession = struct {
         self.canvas_tracks_selection = false;
         self.damage = null;
         self.custom_sizes = @splat(0);
+        if (!self.cfg.remember_tools) self.caption_style = annotation.TEXT_SHADOW;
         self.text_style = if (self.cfg.remember_tools) self.cfg.text_style else annotation.TEXT_SHADOW;
         self.cursor = .{};
         self.alt_held = false;
@@ -458,7 +473,7 @@ pub const OverlaySession = struct {
         self.clear_live_anno();
         self.clear_edit_snapshot();
         self.annotations.clear(self.allocator);
-        self.clear_families();
+        self.clear_families(self.cfg.remember_tools);
         self.last_badge_w = -1;
         self.last_badge_h = -1;
 
@@ -675,7 +690,7 @@ pub const OverlaySession = struct {
         self.clear_live_anno();
         self.clear_edit_snapshot();
         self.annotations.clear(self.allocator);
-        self.clear_families();
+        self.clear_families(self.cfg.remember_tools);
         if (self.platform.capture_end) |end_fn| {
             end_fn(self.platform.context);
         }
@@ -2617,8 +2632,14 @@ pub const OverlaySession = struct {
         const current = self.current_prop_state().family;
         const names = self.families.items;
         var menu = toolbar.Popup{ .families = names, .count = @intCast(names.len) };
-        for (names, 0..) |name, i| {
-            if (name.ptr == current) menu.selected = @intCast(i);
+        if (current) |family| {
+            const face = std.mem.span(family);
+            for (names[1..], 1..) |name, i| {
+                if (std.mem.eql(u8, name, face)) {
+                    menu.selected = @intCast(i);
+                    break;
+                }
+            }
         }
         const bar = &self.tb_layout;
         self.popup = bar.place_popup(self.control_bounds(), self.selection, bar.action_rect(.select_font).left, bar.button * 10, menu);
@@ -2662,8 +2683,12 @@ pub const OverlaySession = struct {
                     .text_outline => annotation.TEXT_OUTLINE,
                     else => annotation.TEXT_SHADOW,
                 };
-                self.text_style = state.text_style ^ flag;
-                if (self.cfg.remember_tools) self.cfg.text_style = self.text_style;
+                if (state.tool == .number) {
+                    self.caption_style = state.text_style ^ flag;
+                } else {
+                    self.text_style = state.text_style ^ flag;
+                    if (self.cfg.remember_tools) self.cfg.text_style = self.text_style;
+                }
             },
             .outline, .solid, .bordered => {
                 const bordered = state.fill_style == .bordered;
@@ -2696,7 +2721,7 @@ pub const OverlaySession = struct {
                     if (self.fill_style == .bordered) a.stroke_color_rgb = self.stroke_color;
                 },
                 .text_bold, .text_italic, .text_shadow, .text_outline => {
-                    a.text_style = self.text_style;
+                    a.text_style = self.style_for(state.tool);
                     self.measure_text(a);
                 },
                 .random_mosaic => {
@@ -2770,7 +2795,7 @@ pub const OverlaySession = struct {
             .fill_style = self.fill_style,
             .line_style = self.line_style,
             .uniform_arrow = self.cfg.uniform_arrow,
-            .text_style = if (self.active_tool == .number) annotation.TEXT_SHADOW else self.text_style,
+            .text_style = self.style_for(self.active_tool),
             .caption_frame = if (self.active_tool == .number) self.caption_frame else self.text_background,
             .caption_tail = self.caption_tail,
             .family = self.family,
