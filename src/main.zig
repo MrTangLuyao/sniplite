@@ -1532,6 +1532,11 @@ const record_exports = struct {
         return .{ .width = snip_core_record_bar(bar, scale, -1, -1, null), .height = record_view.total_height(bar, scale) };
     }
 
+    pub export fn snip_core_record_caption(bar: *const record.Bar, scale: f32, pixels: ?[*]u32) callconv(.c) types.Size {
+        const state = &(core_state orelse return .{ .width = 0, .height = 0 });
+        return record_view.caption(bar, scale, pixels, &state.platform, &state.cfg);
+    }
+
     pub export fn snip_core_record_bar(bar: *const record.Bar, scale: f32, x: i32, y: i32, pixels: ?[*]u32) callconv(.c) i32 {
         const state = &(core_state orelse return 0);
         return record_view.layout(bar, scale, x, y, pixels, &state.platform, &state.cfg, state.prefs.click_effects_available, null);

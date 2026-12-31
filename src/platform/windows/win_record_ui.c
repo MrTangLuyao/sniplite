@@ -127,7 +127,7 @@ static POINT bar_position(int w, int h) {
 
 static bool stop_available;
 
-static void rec_layout(void) {
+static void rec_layout(bool resizing) {
     if (g_rec.bar.live && !g_rec.show_toolbar) {
         ShowWindow(g_rec.popup, SW_HIDE);
         ShowWindow(g_rec.bar_hwnd, SW_HIDE);
@@ -137,10 +137,19 @@ static void rec_layout(void) {
     int w = extent.width, h = extent.height;
     POINT p = bar_position(w, h);
     RECT last;
-    bool resized = !GetClientRect(g_rec.bar_hwnd, &last) || last.right != w || last.bottom != h;
-    UINT flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
-    if (g_rec.edges && !resized) flags |= SWP_NOZORDER | SWP_NOSIZE;
-    SetWindowPos(g_rec.bar_hwnd, HWND_TOPMOST, p.x, p.y, w, h, flags);
+    bool resized = !GetWindowRect(g_rec.bar_hwnd, &last) || last.right - last.left != w || last.bottom - last.top != h;
+    if (resizing && !resized && IsWindowVisible(g_rec.bar_hwnd)) {
+        if (last.left != p.x || last.top != p.y)
+            SetWindowPos(g_rec.bar_hwnd, NULL, p.x, p.y, 0, 0, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE);
+        snip_size_t size = snip_core_record_caption(&g_rec.bar, g_rec.params.scale, NULL);
+        if (size.width) {
+            RECT caption = {0, 0, size.width, size.height};
+            InvalidateRect(g_rec.bar_hwnd, &caption, FALSE);
+            return;
+        }
+    } else {
+        SetWindowPos(g_rec.bar_hwnd, HWND_TOPMOST, p.x, p.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
     InvalidateRect(g_rec.bar_hwnd, NULL, FALSE);
     if (resized) UpdateWindow(g_rec.bar_hwnd);
 }
@@ -150,7 +159,7 @@ void win_record_stop_available(bool available) {
     stop_available = available;
     if (!available && g_rec.bar.live && !g_rec.show_toolbar && g_rec.bar.phase != SNIP_REC_FINALIZING) {
         g_rec.show_toolbar = true;
-        rec_layout();
+        rec_layout(false);
     }
 }
 
@@ -174,6 +183,10 @@ static HBRUSH stripe_brush(bool paused) {
 
 static int guide_style(void) {
     return snip_core_record_guide(&g_rec.bar, g_rec.border, g_rec.panning);
+}
+
+static int corner_length(int length) {
+    return g_rec.frame_t + MINI(px(SNIP_GUIDE_GRIP), (length - 2 * g_rec.frame_t) / 4);
 }
 
 /* Only reserve extra space during a resize. Leave room in both directions
@@ -204,11 +217,13 @@ static void rec_frame(void) {
     int w = r.right - r.left, h = r.bottom - r.top;
     bool reshape = w != last.right - last.left || h != last.bottom - last.top || t != g_rec.frame_t;
     if (reshape) {
-        HRGN ring = CreateRectRgn(0, 0, w, h);
-        HRGN hole = CreateRectRgn(t, t, w - t, h - t);
-        bool ok = ring && hole && CombineRgn(ring, ring, hole, RGN_DIFF) != ERROR && SetWindowRgn(hwnd, ring, FALSE);
-        if (hole) DeleteObject(hole);
-        if (!ok) {
+        /* Build the outer ring in one call, in scan order. */
+        struct { RGNDATAHEADER header; RECT edges[4]; } data = {
+            {sizeof(RGNDATAHEADER), RDH_RECTANGLES, 4, sizeof(RECT) * 4, {0, 0, w, h}},
+            {{0, 0, w, t}, {0, t, t, h - t}, {w - t, t, w, h - t}, {0, h - t, w, h}}
+        };
+        HRGN ring = ExtCreateRegion(NULL, sizeof(data), (RGNDATA *)&data);
+        if (!ring || !SetWindowRgn(hwnd, ring, FALSE)) {
             if (ring) DeleteObject(ring);
             g_rec.frame_style = SNIP_GUIDE_HIDDEN;
             ShowWindow(hwnd, SW_HIDE);
@@ -261,11 +276,11 @@ static void rec_pan_layout(void) {
 
 static int frame_edges(POINT p) {
     RECT r = g_rec.frame;
-    int corner = g_rec.frame_t + px(18);
-    int edges = p.x < r.left + corner ? EDGE_L : p.x >= r.right - corner ? EDGE_R : 0;
-    edges |= p.y < r.top + corner ? EDGE_T : p.y >= r.bottom - corner ? EDGE_B : 0;
-    int third = (r.right - r.left) / 3;
-    return edges == EDGE_T && p.x >= r.left + third && p.x <= r.right - third ? MOVE_FRAME : edges;
+    int x = corner_length(r.right - r.left), y = corner_length(r.bottom - r.top);
+    int edges = p.x < r.left + x ? EDGE_L : p.x >= r.right - x ? EDGE_R : 0;
+    edges |= p.y < r.top + y ? EDGE_T : p.y >= r.bottom - y ? EDGE_B : 0;
+    int third = g_rec.frame_t + (r.right - r.left - 2 * g_rec.frame_t) / 3;
+    return edges == EDGE_T && p.x >= r.left + third && p.x < r.right - third ? MOVE_FRAME : edges;
 }
 
 /* Moving a selection changes no artwork. Keep all surfaces intact and
@@ -308,7 +323,7 @@ static void rec_select(RECT rect, bool dragging) {
     if (moved && guide_style() == g_rec.frame_style && move_region()) return;
 
     rec_frame();
-    if (b->phase != SNIP_REC_COUNTDOWN) rec_layout();
+    if (b->phase != SNIP_REC_COUNTDOWN) rec_layout(dragging && !moved);
     else {
         int side = px(92);
         POINT p = countdown_position(side);
@@ -399,6 +414,7 @@ static LRESULT CALLBACK rec_guide_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
                 g_rec.panning = pan;
                 g_rec.edges = pan ? MOVE_FRAME : frame_edges(g_rec.drag_point);
                 SetCapture(hwnd);
+                if (!pan && g_rec.edges != MOVE_FRAME) ShowWindow(g_rec.pan, SW_HIDE);
             }
             return 0;
         case WM_MOUSEMOVE:
@@ -429,11 +445,13 @@ static LRESULT CALLBACK rec_guide_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             SetDCBrushColor(dc, style == SNIP_GUIDE_RECORDING ? RGB(229,72,77) : RGB(26,140,255));
             FillRect(dc, &r, striped && g_rec.stripe ? g_rec.stripe : GetStockObject(DC_BRUSH));
             if (style == SNIP_GUIDE_EDITABLE) {
-                int len = MINI(px(16), MINI(r.right, r.bottom) / 4);
+                int w = corner_length(r.right), h = corner_length(r.bottom);
+                const unsigned rgb = SNIP_GUIDE_CORNER_RGB;
+                SetDCBrushColor(dc, RGB(rgb >> 16, rgb >> 8, rgb));
                 for (int i = 0; i < 4; ++i) {
-                    int x = i & 1 ? r.right - len : 0, y = i & 2 ? r.bottom - len : 0;
-                    RECT corner = {x, y, x + len, y + len};
-                    FillRect(dc, &corner, GetStockObject(WHITE_BRUSH));
+                    int x = i & 1 ? r.right - w : 0, y = i & 2 ? r.bottom - h : 0;
+                    RECT corner = {x, y, x + w, y + h};
+                    FillRect(dc, &corner, GetStockObject(DC_BRUSH));
                 }
             }
             EndPaint(hwnd, &ps);
@@ -623,7 +641,7 @@ static bool record_begin(bool counted) {
     if (!stop_available) g_rec.show_toolbar = true;
     win_record_shortcuts(true);
     rec_frame();
-    rec_layout();
+    rec_layout(false);
     if (!g_rec.worker) return record_prepare(false);
     SetEvent(g_rec.params.begin);
     return true;
@@ -868,7 +886,7 @@ static LRESULT CALLBACK rec_bar_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 bool available = b->hdr_available;
                 record_hdr_support(g_rec.region);
                 if (available != b->hdr_available) {
-                    rec_layout();
+                    rec_layout(false);
                     rec_tip();
                 }
             }
@@ -893,7 +911,7 @@ static LRESULT CALLBACK rec_bar_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 snip_core_record_audio(b, LOWORD(wp), 0);
             } else if (!snip_core_record_audio(b, (int)lp, (int)wp)) return 0;
             rec_pointer(hwnd, SNIP_POINTER_MOVE, 0);
-            rec_layout();
+            rec_layout(false);
             return 0;
         case WM_TIMER:
             if (!g_rec.dialog && wp == TIMER_RECORD) rec_tick();
@@ -924,7 +942,9 @@ static LRESULT CALLBACK rec_bar_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         case WM_PAINT: {
             PAINTSTRUCT ps;
             HDC dc = BeginPaint(hwnd, &ps);
-            snip_size_t extent = snip_core_record_size(b, g_rec.params.scale);
+            snip_size_t extent = snip_core_record_caption(b, g_rec.params.scale, NULL);
+            bool partial = extent.width && ps.rcPaint.right <= extent.width;
+            if (!partial) extent = snip_core_record_size(b, g_rec.params.scale);
             int w = extent.width, h = extent.height;
             size_t size = (size_t)w * h * 4;
             if (size > g_rec.capacity) {
@@ -935,7 +955,8 @@ static LRESULT CALLBACK rec_bar_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 }
             }
             if (size && size <= g_rec.capacity) {
-                snip_core_record_bar(b, g_rec.params.scale, 0, 0, g_rec.pixels);
+                if (partial) snip_core_record_caption(b, g_rec.params.scale, g_rec.pixels);
+                else snip_core_record_bar(b, g_rec.params.scale, 0, 0, g_rec.pixels);
                 BITMAPINFO bi = {0};
                 bi.bmiHeader = (BITMAPINFOHEADER){sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
                 SetDIBitsToDevice(dc, 0, 0, w, h, 0, 0, 0, h, g_rec.pixels, &bi, DIB_RGB_COLORS);

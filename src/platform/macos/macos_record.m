@@ -77,6 +77,7 @@ typedef struct {
 - (NSRect)frameSelection;
 - (void)dragFrame:(int)edges selection:(NSRect)r dx:(CGFloat)dx dy:(CGFloat)dy;
 - (void)positionBar;
+- (void)positionBarForDrag:(BOOL)drag;
 - (void)updateFrame;
 - (BOOL)wantsPan:(NSEventModifierFlags)flags;
 - (void)checkPan;
@@ -148,6 +149,23 @@ static NSColor *accent(void) {
 
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { (void)event; return YES; }
 
+/* The horizontal panels include both corner squares. Use the same pixel
+ * boundaries for the striped area and the two resize grips. */
+- (NSRect)stripeRect {
+    NSRect r = self.bounds;
+    BOOL horizontal = _side == EdgeTop || _side == EdgeBottom;
+    CGFloat extra = horizontal ? NSHeight(r) : 0;
+    CGFloat length = horizontal ? NSWidth(r) - 2 * extra : NSHeight(r);
+    CGFloat scale = MAX(1, self.window.backingScaleFactor);
+    CGFloat pad = extra + MIN(SNIP_GUIDE_GRIP, floor(length * scale / 4) / scale);
+    return NSInsetRect(r, horizontal ? pad : 0, horizontal ? 0 : pad);
+}
+
+- (NSRect)moveRect {
+    NSRect r = self.bounds;
+    return NSInsetRect(r, NSHeight(r) + (NSWidth(r) - 2 * NSHeight(r)) / 3, 0);
+}
+
 - (void)resetCursorRects {
     if (_side == EdgeMove) {
         [self addCursorRect:self.bounds cursor:_drag ? NSCursor.closedHandCursor : NSCursor.openHandCursor];
@@ -157,7 +175,7 @@ static NSColor *accent(void) {
     BOOL horizontal = _side == EdgeTop || _side == EdgeBottom;
     [self addCursorRect:self.bounds cursor:horizontal ? NSCursor.resizeUpDownCursor : NSCursor.resizeLeftRightCursor];
     if (_side == EdgeTop) {
-        [self addCursorRect:NSInsetRect(self.bounds, NSWidth(self.bounds) / 3, 0) cursor:NSCursor.openHandCursor];
+        [self addCursorRect:[self moveRect] cursor:NSCursor.openHandCursor];
     }
 }
 
@@ -173,13 +191,15 @@ static NSColor *accent(void) {
         [_owner panChanged];
         return;
     }
-    if (_side == EdgeTop && fabs(_start.x - NSMidX(_selection)) <= NSWidth(_selection) / 6) _drag = EdgeMove;
-    else if (_side == EdgeTop || _side == EdgeBottom) {
-        if (_start.x < NSMinX(_selection) + 18) _drag |= EdgeLeft;
-        else if (_start.x >= NSMaxX(_selection) - 18) _drag |= EdgeRight;
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    NSRect stripes = [self stripeRect];
+    if (_side == EdgeTop || _side == EdgeBottom) {
+        if (p.x < NSMinX(stripes)) _drag |= EdgeLeft;
+        else if (p.x >= NSMaxX(stripes)) _drag |= EdgeRight;
+        else if (_side == EdgeTop && NSPointInRect(p, [self moveRect])) _drag = EdgeMove;
     } else {
-        if (_start.y < NSMinY(_selection) + 18) _drag |= EdgeBottom;
-        else if (_start.y >= NSMaxY(_selection) - 18) _drag |= EdgeTop;
+        if (p.y < NSMinY(stripes)) _drag |= EdgeBottom;
+        else if (p.y >= NSMaxY(stripes)) _drag |= EdgeTop;
     }
 }
 
@@ -191,7 +211,7 @@ static NSColor *accent(void) {
 }
 
 - (void)mouseUp:(NSEvent *)event {
-    if (_side == EdgeMove && _drag) [self mouseDragged:event];
+    if (_drag) [self mouseDragged:event];
     _drag = 0;
     if (_side == EdgeMove) {
         [_owner panChanged];
@@ -205,9 +225,18 @@ static NSColor *accent(void) {
     NSRect r = self.bounds;
     BOOL edit = _guideStyle == SNIP_GUIDE_EDITABLE;
     BOOL paused = _guideStyle == SNIP_GUIDE_PAUSED;
-    NSColor *base = edit ? NSColor.whiteColor : [NSColor colorWithWhite:0.23 alpha:1];
-    [base setFill];
-    NSRectFill(r);
+    if (edit) {
+        const unsigned rgb = SNIP_GUIDE_CORNER_RGB;
+        [[NSColor colorWithSRGBRed:(rgb >> 16) / 255.0 green:((rgb >> 8) & 255) / 255.0
+                              blue:(rgb & 255) / 255.0 alpha:1] setFill];
+        NSRectFill(r);
+        NSRectClip([self stripeRect]);
+        [NSColor.whiteColor setFill];
+        NSRectFill(r);
+    } else if (paused) {
+        [[NSColor colorWithWhite:0.23 alpha:1] setFill];
+        NSRectFill(r);
+    }
     NSColor *ink = edit ? accent() : paused ? [NSColor colorWithSRGBRed:0.96 green:0.65 blue:0.14 alpha:1] :
         _guideStyle == SNIP_GUIDE_WAITING ? accent() : [NSColor colorWithSRGBRed:0.90 green:0.28 blue:0.30 alpha:1];
     [ink setFill];
@@ -218,10 +247,6 @@ static NSColor *accent(void) {
     BOOL horizontal = _side == EdgeTop || _side == EdgeBottom;
     CGFloat length = horizontal ? NSWidth(r) : NSHeight(r);
     CGFloat width = horizontal ? NSHeight(r) : NSWidth(r);
-    if (edit) {
-        CGFloat pad = MIN(16, length / 4);
-        NSRectClip(NSInsetRect(r, horizontal ? pad : 0, horizontal ? 0 : pad));
-    }
     NSBezierPath *path = NSBezierPath.bezierPath;
     for (CGFloat i = -16; i < length; i += 16) {
         [path moveToPoint:horizontal ? NSMakePoint(i, 0) : NSMakePoint(0, i)];
@@ -264,21 +289,24 @@ static NSPanel *auxiliary_panel(NSInteger level) {
 
 /* Both native hosts share control geometry and icon rendering. */
 - (void)drawRect:(NSRect)dirty {
-    (void)dirty;
-    snip_size_t size = snip_core_record_size(&_bar, _scale);
+    snip_size_t size = snip_core_record_caption(&_bar, _scale, NULL);
+    BOOL partial = size.width && NSMaxX(dirty) * _scale <= size.width;
+    if (!partial) size = snip_core_record_size(&_bar, _scale);
     int w = size.width, h = size.height;
     if (w <= 0 || h <= 0) return;
     uint32_t *pixels = malloc((size_t)w * h * 4);
     if (!pixels) return;
-    snip_core_record_bar(&_bar, _scale, 0, 0, pixels);
-    CGImageRef image = macos_create_cgimage_from_bgra(pixels, w, h, w);
-    free(pixels);
+    if (partial) snip_core_record_caption(&_bar, _scale, pixels);
+    else snip_core_record_bar(&_bar, _scale, 0, 0, pixels);
+    CGImageRef image = macos_take_bgra(pixels, w, h);
     if (!image) return;
     CGContextRef dc = NSGraphicsContext.currentContext.CGContext;
     CGContextSaveGState(dc);
     CGContextTranslateCTM(dc, 0, self.bounds.size.height);
     CGContextScaleCTM(dc, 1, -1);
-    CGContextDrawImage(dc, self.bounds, image);
+    NSRect target = self.bounds;
+    if (partial) target.size.width = w / _scale;
+    CGContextDrawImage(dc, target, image);
     CGContextRestoreGState(dc);
     CGImageRelease(image);
 }
@@ -412,7 +440,7 @@ static NSPanel *auxiliary_panel(NSInteger level) {
     if (_bar.live && _bar.phase != SNIP_REC_PAUSED) return [self updateSource];
     [self updateFrame];
     if (_bar.phase == SNIP_REC_COUNTDOWN) [self updatePopup];
-    else [self positionBar];
+    else [self positionBarForDrag:YES];
 }
 
 - (void)updateFrame {
@@ -436,17 +464,25 @@ static NSPanel *auxiliary_panel(NSInteger level) {
     };
     for (int i = 0; i < 4; ++i) {
         NSPanel *p = _guide[i];
+        BOOL visible = p.visible;
         if (style == SNIP_GUIDE_HIDDEN) {
-            [p orderOut:nil];
+            if (visible) [p orderOut:nil];
             continue;
         }
         SnipRecordEdge *v = (SnipRecordEdge *)p.contentView;
-        v->_guideStyle = style;
-        p.ignoresMouseEvents = !edit;
-        [p setFrame:edges[i] display:YES];
+        NSRect frame = p.frame;
+        if (visible && v->_guideStyle == style && NSEqualSizes(frame.size, edges[i].size)) {
+            if (!NSEqualPoints(frame.origin, edges[i].origin)) [p setFrameOrigin:edges[i].origin];
+            continue;
+        }
+        if (v->_guideStyle != style) {
+            v->_guideStyle = style;
+            p.ignoresMouseEvents = !edit;
+        }
+        if (!NSEqualRects(frame, edges[i])) [p setFrame:edges[i] display:NO];
         [p invalidateCursorRectsForView:v];
         v.needsDisplay = YES;
-        [p orderFrontRegardless];
+        if (!visible) [p orderFrontRegardless];
     }
 }
 
@@ -507,6 +543,10 @@ static NSPanel *auxiliary_panel(NSInteger level) {
 
 
 - (void)positionBar {
+    [self positionBarForDrag:NO];
+}
+
+- (void)positionBarForDrag:(BOOL)drag {
     snip_size_t size = snip_core_record_size(&_bar, _scale);
     CGFloat w = size.width / _scale, h = size.height / _scale;
     NSRect work = _screen.visibleFrame;
@@ -526,7 +566,15 @@ static NSPanel *auxiliary_panel(NSInteger level) {
     }
     x = fmax(NSMinX(work) + 4, fmin(x, NSMaxX(work) - w - 4));
     y = fmax(NSMinY(work) + 4, fmin(y, NSMaxY(work) - h - 4));
-    [_panel setFrame:NSMakeRect(x, y, w, h) display:YES];
+    NSRect frame = NSMakeRect(x, y, w, h);
+    if (!NSEqualRects(_panel.frame, frame)) [_panel setFrame:frame display:NO];
+    if (drag) {
+        snip_size_t strip = snip_core_record_caption(&_bar, _scale, NULL);
+        if (strip.width) {
+            [self setNeedsDisplayInRect:NSMakeRect(0, 0, strip.width / _scale, h)];
+            return;
+        }
+    }
     self.needsDisplay = YES;
 }
 

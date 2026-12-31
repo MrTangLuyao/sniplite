@@ -127,6 +127,26 @@ pub fn total_height(b: *const Bar, scale: f32) i32 {
     return px(30, scale) + 2 * px(4, scale) + if (b.missing_audio != 0) px(22, scale) else @as(i32, 0);
 }
 
+fn caption_end(b: *const Bar, scale: f32) i32 {
+    return px(4, scale) + px(6, scale) + px(if (b.live) 188 else 76, scale);
+}
+
+// During a resize only the dimensions change. Stop before the first separator
+// and clip the right border so this strip matches a full paint exactly.
+pub fn caption(b: *const Bar, scale: f32, pixels: ?[*]u32, platform: *const types.Platform, cfg: *const config.Config) types.Size {
+    if (b.phase != .idle or b.live or b.missing_audio != 0) return .{ .width = 0, .height = 0 };
+    const w = caption_end(b, scale) + px(4, scale);
+    const h = total_height(b, scale);
+    if (pixels) |out| {
+        const pal = UiPalette.from_theme(cfg.is_dark());
+        const s = draw.Surface{ .pixels = out, .stride = w, .clip = box(0, 0, w, h) };
+        draw.fill_rect(&s, s.clip, pal.bg);
+        draw.draw_frame(&s, box(0, 0, w + 1, h), 1, pal.edge, 255);
+        status(b, &s, platform, scale, @divTrunc(h, 2), "", .{ .language = cfg.active_language() }, pal);
+    }
+    return .{ .width = w, .height = h };
+}
+
 pub fn layout(b: *const Bar, scale: f32, x: i32, y: i32, pixels: ?[*]u32, platform: *const types.Platform, cfg: *const config.Config, click_effects: bool, tip: ?*Hint) i32 {
     const fmt = switch (b.format) {
         .gif => "GIF",
@@ -139,12 +159,11 @@ pub fn layout(b: *const Bar, scale: f32, x: i32, y: i32, pixels: ?[*]u32, platfo
     const side = px(30, scale);
     const pad = px(4, scale);
     const h = side + 2 * pad;
-    const caption = if (b.live) px(188, scale) else px(76, scale);
     var cells: [ready.len]Rect = @splat(.{});
     var sep: [3]i32 = @splat(0);
     var n: usize = 0;
     const l = Locale{ .language = cfg.active_language() };
-    var left = pad + px(6, scale) + caption;
+    var left = caption_end(b, scale);
     for (controls, 0..) |id, i| {
         if (!visible(b, id, click_effects)) continue;
         if (i == 0 or id == .cursor or id == .start or id == .discard) {

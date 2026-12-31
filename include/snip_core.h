@@ -240,6 +240,8 @@ enum {
 enum {
     SNIP_GUIDE_HIDDEN, SNIP_GUIDE_EDITABLE, SNIP_GUIDE_WAITING, SNIP_GUIDE_RECORDING, SNIP_GUIDE_PAUSED
 };
+/* Length along the selection, excluding the thickness of the outer border. */
+enum { SNIP_GUIDE_GRIP = 22, SNIP_GUIDE_CORNER_RGB = 0xFFCC00 };
 int32_t snip_core_record_guide(const snip_record_bar_t *bar, bool border, bool panning);
 /* Top-left physical pixels. Edges L/T/R/B use bits 1/2/4/8, all four move. */
 snip_rect_t snip_core_record_drag(const snip_record_bar_t *bar, snip_rect_t initial,
@@ -278,6 +280,8 @@ enum { SNIP_REC_BUSY = -1, SNIP_REC_CAN_PAUSE = 1, SNIP_REC_CAN_RESUME, SNIP_REC
 int32_t snip_core_record_status(const snip_record_bar_t *bar);
 void snip_core_record_remember(const snip_record_bar_t *bar);
 snip_size_t snip_core_record_size(const snip_record_bar_t *bar, float scale);
+/* Standalone left strip of the idle toolbar. Pass NULL to query the bitmap size. */
+snip_size_t snip_core_record_caption(const snip_record_bar_t *bar, float scale, uint32_t *pixels);
 const char *snip_core_record_hint(const snip_record_bar_t *bar, float scale, bool shortcut, int32_t *center);
 int32_t snip_core_record_bar(const snip_record_bar_t *bar, float scale,
                              int32_t x, int32_t y, uint32_t *pixels);

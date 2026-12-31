@@ -286,3 +286,59 @@ test "macOS keeps recognition available without a local model" {
         try expect(enabled and download == (status != 2));
     }
 }
+
+test "resizing the recording caption matches a full toolbar repaint" {
+    const types = @import("platform/platform.zig");
+    // One mask byte per character makes the dimensions visible without a system font.
+    const Font = struct {
+        fn measure(_: ?*anyopaque, _: *const types.Font, _: [*]const u8, len: usize) callconv(.c) types.Size {
+            return .{ .width = @intCast(len), .height = 1 };
+        }
+        fn raster(_: ?*anyopaque, _: *const types.Font, text: [*]const u8, _: usize, mask: [*]u8, w: i32, _: i32, _: i32) callconv(.c) void {
+            @memcpy(mask[0..@intCast(w)], text[0..@intCast(w)]);
+        }
+    };
+    const platform = types.Platform{ .text_measure = Font.measure, .text_rasterize = Font.raster };
+    const alloc = std.testing.allocator;
+    for ([_]config.Theme{ .light, .dark }) |theme| {
+        const cfg = config.Config{ .theme = theme };
+        var bar: session.Bar = undefined;
+        session.init(&bar, &cfg, false, true);
+        for ([_]f32{ 1, 1.25, 1.5, 2 }) |scale| {
+            const size = toolbar.caption(&bar, scale, null, &platform, &cfg);
+            const width = toolbar.layout(&bar, scale, -1, -1, null, &platform, &cfg, true, null);
+            try expect(size.width > 0 and size.width < width and size.height == toolbar.total_height(&bar, scale));
+            const full = try alloc.alloc(u32, @intCast(width * size.height));
+            defer alloc.free(full);
+            const strip = try alloc.alloc(u32, @intCast(size.width * size.height));
+            defer alloc.free(strip);
+            for ([_]i32{ 3840, 32 }) |side| {
+                bar.width = side;
+                bar.height = side;
+                _ = toolbar.layout(&bar, scale, -1, -1, full.ptr, &platform, &cfg, true, null);
+                try std.testing.expectEqual(size, toolbar.caption(&bar, scale, strip.ptr, &platform, &cfg));
+                const w: usize = @intCast(size.width);
+                for (0..@intCast(size.height)) |y| {
+                    const start = y * @as(usize, @intCast(width));
+                    try std.testing.expectEqualSlices(u32, full[start..][0..w], strip[y * w ..][0..w]);
+                }
+            }
+        }
+    }
+}
+
+test "recording caption skips non-editable and warning layouts" {
+    const cfg = config.Config{};
+    var bar: session.Bar = undefined;
+    session.init(&bar, &cfg, false, true);
+    for ([_]session.Phase{ .countdown, .preparing, .recording, .paused, .recovering, .finalizing }) |phase| {
+        bar.phase = phase;
+        try expect(toolbar.caption(&bar, 1, null, &.{}, &cfg).width == 0);
+    }
+    bar.phase = .idle;
+    bar.live = true;
+    try expect(toolbar.caption(&bar, 1, null, &.{}, &cfg).width == 0);
+    bar.live = false;
+    bar.missing_audio = 1;
+    try expect(toolbar.caption(&bar, 1, null, &.{}, &cfg).width == 0);
+}
