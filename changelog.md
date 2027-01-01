@@ -14,6 +14,7 @@
 - Allow scrolling capture to start in manual mode with `auto_scroll=0`. (@TheCryGirl, #197)
 - Add an optional shortcut to pin a region immediately after selection. (@TheCryGirl, #198)
 - Add a separate quick save shortcut for the current selection. (@TheCryGirl, #199)
+- Allow choosing the quality of saved JPEG images. (@TheCryGirl, #200)
 
 ## [2.0]
 

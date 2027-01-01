@@ -18,6 +18,8 @@ SDR is the default. The host supplies BGRA pixels for the editor and optionally 
 
 Clipboard consumers may select the SDR image even when an HDR PNG is present. A selection spanning displays uses one highlight curve for its SDR rendition. The Mac host maps the composited crop with Core Graphics. Without an HDR source, both file and clipboard output stay SDR. A failed HDR encoding is an error.
 
+For JPEG files, choose JPG in the capture preferences to reveal the quality setting. Auto keeps the platform encoder default. The preset values are 75, 85, 90, 95 and 100 percent. The INI key is `jpeg_quality`, with `0` for Auto. JPEG can lose detail even at the highest setting. Use PNG to preserve the captured pixels.
+
 Pins retain linear highlights independently of the export preference. Color sampling and scrolling captures use SDR. Recording has a separate HDR preference and defaults to SDR. On supported displays and encoders, MP4 can use 10-bit HEVC with BT.2020 primaries and PQ transfer. If HDR cannot start, the recorder retries in SDR without changing the saved preference. Mac HDR capture and recording require the native arm64 build on Apple silicon, macOS 15 or later and an HDR display.
 
 ## Session history

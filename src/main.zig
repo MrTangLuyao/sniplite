@@ -754,6 +754,11 @@ pub export fn snip_core_bgra_to_bgr24(dst: [*]u8, src: [*]const u32, count: usiz
     pixel.bgra_to_rgb24(dst, src, count);
 }
 
+pub export fn snip_core_jpeg_quality() callconv(.c) u8 {
+    const state = &(core_state orelse return 0);
+    return state.cfg.jpeg_quality;
+}
+
 pub export fn snip_core_file_stem(date: *const [6]u16, out: [*]u8, capacity: usize) callconv(.c) bool {
     const state = &(core_state orelse return false);
     if (capacity == 0) return false;

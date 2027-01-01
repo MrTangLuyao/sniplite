@@ -62,6 +62,7 @@ const Key = enum(u8) {
     capture,
     hdr_output,
     image_format,
+    jpeg_quality,
     pin_top,
     pin_text,
     pin_border,
@@ -364,6 +365,10 @@ fn apply(cfg: *Config, id: u8, value: Text, preview: bool) void {
         },
         .detect => cfg.detect_mode = @fromBackingInt(choice(value, detects, preview) orelse return),
         .capture => cfg.capture_gdi = if (preview) boolean(value, true) else eq(value, "gdi"),
+        .jpeg_quality => {
+            const q = std.fmt.parseInt(u8, value, 10) catch return;
+            if (std.mem.indexOfScalar(u8, &config.JPEG_QUALITIES, q) != null) cfg.jpeg_quality = q;
+        },
         .image_format => cfg.default_format = if (eq(value, "jpg") or eq(value, "jpeg") or eq(value, "1")) .jpeg else .png,
         .rec_format => if (features.record) {
             const container = choice(value, formats, preview) orelse return;
@@ -475,6 +480,7 @@ fn render(cfg: *const Config, id: usize, buf: *[32]u8) ?Text {
         .detect => detects.at(@intCast(@backingInt(cfg.detect_mode))),
         .capture => if (cfg.capture_gdi) "gdi" else "dxgi",
         .image_format => if (cfg.default_format == .jpeg) "jpg" else "png",
+        .jpeg_quality => std.fmt.bufPrint(buf, "{d}", .{@as(i32, cfg.jpeg_quality)}) catch unreachable,
         .rec_format => if (features.record) formats.at(@intCast(@backingInt(cfg.rec_format))) else null,
         .rec_audio => if (features.record) audio.at(@intCast(cfg.rec_audio)) else null,
         .rec_quality => if (features.record) quality.at(@intCast(@backingInt(cfg.rec_quality))) else null,

@@ -18,6 +18,7 @@ page_about	About	关于	關於	情報	정보	À propos	Info	Acerca de
 # only ocr
 pref_ocr_enabled	Enable OCR	启动 OCR	啟動 OCR	OCR を有効にする	OCR 사용	Activer l’OCR	OCR aktivieren	Activar OCR
 # only shared
+jpeg_quality	JPEG quality	JPEG 质量	JPEG 品質	JPEG 品質	JPEG 품질	Qualité JPEG	JPEG-Qualität	Calidad JPEG
 pref_image_format	Output format	输出格式	輸出格式	出力形式	출력 형식	Format de sortie	Ausgabeformat	Formato de salida
 # only update
 pref_auto_update	Check for updates automatically	自动检查更新	自動檢查更新	自動で更新を確認	업데이트 자동 확인	Recherche automatique	Automatisch nach Updates suchen	Buscar automáticamente

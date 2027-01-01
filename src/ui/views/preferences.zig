@@ -140,6 +140,7 @@ const WidgetId = enum(u16) {
     hdr_output = 212,
     image_format = 213,
     quick_save_selection = 214,
+    jpeg_quality = 216,
     // Pin
     pin_top = 300,
     pin_text = 301,
@@ -459,6 +460,13 @@ pub const PrefsUi = struct {
                 form.check_help(.quick_save_selection, .quick_save_selection, cfg.quick_save_selection, .quick_save_hint);
                 form.check(.also_save, .also_save_to_file_when, cfg.also_save_on_copy);
                 form.combo(.image_format, .pref_image_format, &image_opts, @intFromBool(cfg.default_format == .jpeg));
+                if (cfg.default_format == .jpeg) {
+                    const choices = self.choice_labels[self.choice_count..][0..config.JPEG_QUALITIES.len];
+                    self.choice_count += choices.len;
+                    inline for (config.JPEG_QUALITIES, 0..) |q, i| choices[i] = if (q == 0) locale.tr(.ui_auto) else std.fmt.comptimePrint("{d}%", .{q});
+                    const index = std.mem.indexOfScalar(u8, &config.JPEG_QUALITIES, cfg.jpeg_quality) orelse 0;
+                    form.combo(.jpeg_quality, .jpeg_quality, choices, index);
+                }
                 form.combo(.hdr_output, .hdr_output_mode, &output_opts, @intFromBool(cfg.hdr_output));
                 y += dip(scale, 12);
                 form.heading(.file_name);
@@ -1352,6 +1360,7 @@ pub const PrefsUi = struct {
             .app_title => cfg.app_title_mode = @intCast(@min(idx, 1)),
             .hdr_output => cfg.hdr_output = idx == 1,
             .image_format => cfg.default_format = if (idx == 1) .jpeg else .png,
+            .jpeg_quality => cfg.jpeg_quality = config.JPEG_QUALITIES[idx],
             .exit_ask => cfg.exit_ask = @fromBackingInt(@intCast(@as(i32, @intCast(@min(idx, 3))))),
             .detect_mode => cfg.detect_mode = @fromBackingInt(@intCast(@as(i32, @intCast(@min(idx, 2))))),
             .rec_format => if (features.record) {
