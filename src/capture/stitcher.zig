@@ -451,7 +451,7 @@ pub const Stitcher = struct {
         const sparse = unchanged * 100 >= total_strips * 98;
         const small = moving <= 256;
         if (!small and !sparse) {
-            if (self.match_strips()) |delta| return self.merge_frame(frame, stride_pixels, delta, top, bottom);
+            if (self.match_strips(frame, stride_pixels, top, bottom)) |delta| return self.merge_frame(frame, stride_pixels, delta, top, bottom);
         }
         // Repeated interiors need four distinct transitions on the same margin.
         // Verify that margin and the interior, allowing a thumb on the opposite side.
@@ -459,7 +459,7 @@ pub const Stitcher = struct {
             if (self.match_boundaries(top, bottom, edge)) |delta| return self.merge_frame(frame, stride_pixels, delta, top, bottom);
         }
         if (small and !sparse) {
-            if (self.match_strips()) |delta| {
+            if (self.match_strips(frame, stride_pixels, top, bottom)) |delta| {
                 if (self.aligned(delta, top, bottom, STRIP_COUNT))
                     return self.merge_frame(frame, stride_pixels, delta, top, bottom);
             }
@@ -487,12 +487,20 @@ pub const Stitcher = struct {
             if (left != 0 or right != STRIP_COUNT) return false;
             const ignored: usize = if (after[0] != before[0]) 0 else STRIP_COUNT - 1;
             if (ignored == edge) return false;
-            // The exposed track around a moving thumb must align somewhere.
-            // Never throw away a wholly different column of labels.
+            // The exposed track normally lines up somewhere. If the two
+            // thumb positions just touch, the whole overlap can instead
+            // switch once between the same two hashes in opposite order.
             if (i == 0) {
+                var swapped = false;
+                var possible = true;
                 for (1..n - shift) |row| {
-                    if (self.frame_hashes[(a + row) * STRIP_COUNT + ignored] == self.prev_hashes[(b + row) * STRIP_COUNT + ignored]) break;
-                } else return false;
+                    const now = self.frame_hashes[(a + row) * STRIP_COUNT + ignored];
+                    const prev = self.prev_hashes[(b + row) * STRIP_COUNT + ignored];
+                    if (now == prev) break;
+                    if (now == before[ignored] and prev == after[ignored]) {
+                        swapped = true;
+                    } else if (swapped or now != after[ignored] or prev != before[ignored]) possible = false;
+                } else if (!possible or !swapped) return false;
             }
             if (ignored == 0) left = 1 else right -= 1;
             if (!std.mem.eql(u32, after[left..right], before[left..right])) return false;
@@ -508,7 +516,7 @@ pub const Stitcher = struct {
         return false;
     }
 
-    fn match_strips(self: *Stitcher) ?i32 {
+    fn match_strips(self: *Stitcher, frame: [*]const u32, stride: usize, top: usize, bottom: usize) ?i32 {
         // Index canvas rows near last_pos in the open-addressed hash table.
         @memset(self.table, .{});
         const h_i32: i32 = @intCast(self.height);
@@ -545,25 +553,66 @@ pub const Stitcher = struct {
             }
         }
 
-        return self.winner();
-    }
-
-    fn winner(self: *const Stitcher) ?i32 {
+        // Keep both leading offsets for a single additional overlap check.
         var best_votes: u32 = 0;
         var second_votes: u32 = 0;
         var best_delta: i32 = 0;
+        var second_delta: i32 = 0;
         for (self.votes, 0..) |v, idx| {
             if (v > best_votes) {
                 second_votes = best_votes;
+                second_delta = best_delta;
                 best_votes = v;
                 best_delta = @as(i32, @intCast(idx)) - @as(i32, @intCast(self.height));
             } else if (v > second_votes) {
                 second_votes = v;
+                second_delta = @as(i32, @intCast(idx)) - @as(i32, @intCast(self.height));
             }
         }
 
         if (best_votes < 4 or best_votes < second_votes * 2) return null;
+        if (second_votes >= 4 and self.thumb_overlap(frame, stride, top, bottom, second_delta)) return null;
         return best_delta;
+    }
+
+    // On a repeating page a moving thumb can outvote the actual scroll.
+    // Require the alternative to agree everywhere except for the same
+    // solid rectangle changing position (at most two bands).
+    fn thumb_overlap(self: *const Stitcher, frame: [*]const u32, stride: usize, top: usize, bottom: usize, delta: i32) bool {
+        if (!self.aligned(delta, top, bottom, STRIP_COUNT)) return false;
+        const shift = @abs(delta);
+        const a = top + if (delta < 0) shift else 0;
+        const b = top + if (delta < 0) 0 else shift;
+        const first: usize = @intCast(self.origin_row + self.last_pos);
+        const Thumb = struct { left: usize, right: usize, low: u32, high: u32 };
+        var thumb: Thumb = undefined;
+        var changes: usize = 0;
+        var bands: usize = 0;
+        var last: usize = 0;
+        for (0..self.height - top - bottom - shift) |i| {
+            for ([_]usize{ 0, STRIP_COUNT - 1 }) |edge| {
+                const before = self.prev_hashes[(b + i) * STRIP_COUNT + edge];
+                if (before == self.frame_hashes[(a + i) * STRIP_COUNT + edge]) continue;
+                if (before != self.canvas_hashes[(first + b + i) * STRIP_COUNT + edge]) return false;
+                const x = if (edge == 0) 0 else self.width - self.strip_width;
+                const old = self.canvas[(first + b + i) * self.width ..][0..self.width];
+                const row = frame[(a + i) * stride ..][0..self.width];
+                var lo = x;
+                var hi = x + self.strip_width;
+                while (lo < hi and old[lo] == row[lo]) lo += 1;
+                if (lo == hi) return false;
+                while (old[hi - 1] == row[hi - 1]) hi -= 1;
+                const part = Thumb{ .left = lo, .right = hi, .low = @min(old[lo], row[lo]), .high = @max(old[lo], row[lo]) };
+                if (changes != 0 and !std.meta.eql(thumb, part)) return false;
+                if (!std.mem.allEqual(u32, old[lo..hi], old[lo]) or !std.mem.allEqual(u32, row[lo..hi], row[lo])) return false;
+                if (changes == 0 or last + 1 != i) bands += 1;
+                if (bands > 2) return false;
+                thumb = part;
+                last = i;
+                changes += 1;
+            }
+        }
+        return changes >= 4;
     }
 
     fn merge_frame(self: *Stitcher, frame: [*]const u32, stride_pixels: usize, best_delta: i32, top: usize, bottom: usize) bool {
