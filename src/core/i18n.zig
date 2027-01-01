@@ -31,6 +31,7 @@ pub const Locale = struct {
             .none => "",
             .copy => self.tr(.copy),
             .save => self.tr(.save),
+            .quick_save => self.tr(.quick_save),
             .pin => self.tr(.page_pin),
             .ocr => self.tr(.recognize_text),
             .ocr_copy => self.tr(.recognize_and_copy),

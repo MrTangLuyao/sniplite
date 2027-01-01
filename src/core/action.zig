@@ -242,12 +242,13 @@ pub const EditorAction = enum(u8) {
     lens,
     color,
     trans,
+    quick_save,
 };
 
 pub const EDITOR_NAMES = [_][]const u8{
-    "copy",      "save",    "pin",  "ocr",   "ocr_copy", "scroll", "record", "gif",  "size",   "undo",      "redo",    "monitor",
-    "rect",      "ellipse", "line", "arrow", "pen",      "marker", "mosaic", "text", "number", "spotlight", "magnify", "color",
-    "translate",
+    "copy",      "save",       "pin",  "ocr",   "ocr_copy", "scroll", "record", "gif",  "size",   "undo",      "redo",    "monitor",
+    "rect",      "ellipse",    "line", "arrow", "pen",      "marker", "mosaic", "text", "number", "spotlight", "magnify", "color",
+    "translate", "quick_save",
 };
 pub const EDITOR_COUNT = EDITOR_NAMES.len;
 
@@ -264,7 +265,7 @@ pub const DEFAULT_EDITOR_KEYS = [EDITOR_COUNT]Hotkey{
     ctrl_shift('R'), ctrl_shift('G'), ctrl('R'), ctrl('Z'), ctrl('Y'),       ctrl('A'),
     ctrl('1'),       ctrl('2'),       ctrl('3'), ctrl('4'), ctrl('5'),       ctrl('6'),
     ctrl('7'),       ctrl('8'),       ctrl('9'), .{},       .{},             .{ .key = 'C' },
-    .{},
+    .{},             .{},
 };
 
 // Keep navigation, IME input and window commands out of the editable set.

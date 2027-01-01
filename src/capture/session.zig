@@ -1370,7 +1370,7 @@ pub const OverlaySession = struct {
                 if (event.key == .enter) self.apply_cut();
                 return self.flush_layers();
             }
-            if (event.key == .enter or action == .copy or action == .save or self.matches(event, .pin)) {
+            if (event.key == .enter or action == .copy or action == .save or action == .quick_save or self.matches(event, .pin)) {
                 self.stop_cut();
             } else return;
         }
@@ -1580,6 +1580,8 @@ pub const OverlaySession = struct {
                     if (!self.accept_preview(true)) return;
                     if (binding == .copy) {
                         self.run_selection(.copy);
+                    } else if (binding == .quick_save) {
+                        _ = self.finish_quick_save();
                     } else if (binding == .gif) {
                         self.run_selection(.gif);
                     } else {

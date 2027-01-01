@@ -224,7 +224,8 @@ const WidgetId = enum(u16) {
     hk_lens,
     hk_color,
     hk_trans,
-    hk_fullscreen = 740,
+    hk_quick_save,
+    hk_fullscreen = 800,
     field_apply,
     hk_priority,
     // Update & About
