@@ -509,6 +509,57 @@ test "a moving scrollbar does not displace the text in a short view" {
     }
 }
 
+test "touching scroll thumb positions may cover the entire overlap" {
+    const w = 80;
+    const h = 160;
+    var frame: [w * h]u32 = undefined;
+    for ([_]usize{ 0, w - 1 }) |edge| {
+        for ([_]bool{ false, true }) |other_column| {
+            var st = try Stitcher.init(std.testing.allocator, w, h);
+            defer st.deinit();
+            for ([_]usize{ 0, 27 }) |pos| {
+                @memset(&frame, 0xffffffff);
+                const first = 85 + pos / 2;
+                for (80..h) |y| {
+                    const row = frame[y * w ..][0..w];
+                    if ((y + pos) % 13 < 6) @memset(row[15..34], @intCast((y + pos) / 13));
+                    if (y >= first and y < first + 40) row[edge] = 0xff00ff00;
+                    if (pos != 0 and other_column) row[edge] = 0xffff0000;
+                }
+                try equal(pos == 0 or !other_column, st.feed_frame(&frame, w));
+            }
+            try equal(if (other_column) @as(usize, h) else h + 27, st.total_rows());
+        }
+    }
+}
+
+test "a moving thumb cannot choose between repeated rows in a tall view" {
+    const w = 80;
+    const h = 320;
+    var frame: [w * h]u32 = undefined;
+    for ([_]usize{ 0, w - 1 }) |edge| {
+        const label = if (edge == 0) @as(usize, 1) else w - 2;
+        for ([_]bool{ false, true }) |unique| {
+            var st = try Stitcher.init(std.testing.allocator, w, h);
+            defer st.deinit();
+            for ([_]usize{ 0, 42 }) |pos| {
+                for (0..h) |y| {
+                    const row = frame[y * w ..][0..w];
+                    @memset(row, 0xffffffff);
+                    const phase = (y + pos) % 100;
+                    if (phase >= 20 and phase < 40) row[label] = @intCast(if (unique) y + pos else phase);
+                    if (phase >= 60 and phase < 62) row[w / 2] = @intCast(phase);
+                    if (y >= 4 + pos / 3 and y < 101 + pos / 3) row[edge] = 0xff777777;
+                }
+                // With identical labels the thumb used to make +42 look like -58.
+                try equal(pos == 0 or unique, st.feed_frame(&frame, w));
+            }
+            try equal(if (unique) @as(i32, 42) else 0, st.last_pos);
+            try equal(if (unique) @as(usize, h + 42) else h, st.total_rows());
+        }
+    }
+}
+
 test "a periodic grid without a unique offset does not extend the image" {
     var st = try Stitcher.init(std.testing.allocator, 32, 128);
     defer st.deinit();
