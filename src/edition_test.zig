@@ -186,6 +186,18 @@ test "Umi-OCR requires an IP literal and a decimal TCP port" {
     }
 }
 
+test "scrolling captures can start manually without changing the default" {
+    var cfg = config.Config{};
+    var buf: [16384]u8 = undefined;
+    ini.parse(&cfg, "[sniplite]\nauto_scroll=0\n");
+    const saved = try ini.format(&cfg, &buf);
+    try expect(std.mem.indexOf(u8, saved, "auto_scroll=0") != null);
+    var copy = config.Config{};
+    ini.parse(&copy, saved);
+    copy.restore_page_defaults(1);
+    try expect(std.mem.indexOf(u8, try ini.format(&copy, &buf), "auto_scroll=1") != null);
+}
+
 test "disk history defaults on independently of legacy persistence and the master switch" {
     var buf: [16384]u8 = undefined;
     for ([_][]const u8{ "0", "1" }) |previous| {

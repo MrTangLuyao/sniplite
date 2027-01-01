@@ -3463,7 +3463,8 @@ bool win_long_capture_start(void *ctx, int32_t display_index, snip_rect_t region
     if (scrolling.preview) ShowWindow(scrolling.preview, SW_SHOWNA);
     ShowWindow(scrolling.panel, SW_SHOWNA);
     long_hotkeys(true);
-    if (scrolling.target && scrolling.target == GetForegroundWindow()) long_command(SNIP_LONG_AUTO);
+    if (scrolling.target && snip_core_settings().auto_scroll && scrolling.target == GetForegroundWindow())
+        long_command(SNIP_LONG_AUTO);
     return true;
 fail:
     win_long_cancel();

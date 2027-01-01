@@ -47,6 +47,7 @@ const Key = enum(u8) {
     quick_save_selection,
     also_save,
     double_click_copy,
+    auto_scroll,
     file_name,
     app_name,
     app_title,
@@ -114,7 +115,7 @@ const flags = [_]struct { Key, Text }{
     .{ .ocr_accurate, "ocr_accurate" },               .{ .ocr_enabled, "ocr_enabled" },                  .{ .hotkey_priority, "hotkey_priority" },
     .{ .ocr_preserve_table, "ocr_preserve_table" },   .{ .mcp_enabled, "mcp_enabled" },                  .{ .cache_history_on_disk, "cache_history_on_disk" },
     .{ .keep_history, "keep_history" },               .{ .block_fullscreen, "yield_hotkey_fullscreen" }, .{ .quick_save_selection, "quick_save_selection" },
-    .{ .rec_hdr, "rec_hdr" },                         .{ .smart_shapes, "smart_shapes" },
+    .{ .rec_hdr, "rec_hdr" },                         .{ .smart_shapes, "smart_shapes" },                .{ .auto_scroll, "auto_scroll" },
 };
 const hk = std.meta.fieldNames(Key).len;
 const bind = hk + hotkeys.len;
