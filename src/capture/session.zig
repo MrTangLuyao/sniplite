@@ -1505,6 +1505,8 @@ pub const OverlaySession = struct {
                     if (!self.accept_preview(true)) return;
                     if (binding == .copy) {
                         self.run_selection(.copy);
+                    } else if (binding == .quick_save) {
+                        _ = self.finish_quick_save();
                     } else if (binding == .gif) {
                         self.run_selection(.gif);
                     } else {

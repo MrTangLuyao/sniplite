@@ -156,6 +156,39 @@ test "CLI notice policy follows the selection and expires with it" {
     s.cancel();
 }
 
+test "the quick save shortcut leaves ordinary save and a failed selection alone" {
+    const Host = struct {
+        fn save(ctx: ?*anyopaque, _: [*:0]const u8, _: t.ImageFormat, _: [*]const u32, w: i32, h: i32, _: i32) callconv(.c) bool {
+            const f = Fixture.get(ctx);
+            f.seen += 1;
+            return f.png and w == mixed.width() and h == mixed.height();
+        }
+        fn dialog(ctx: ?*anyopaque, _: [*:0]const u8, _: [*]const u32, _: i32, _: i32, _: i32) callconv(.c) bool {
+            Fixture.get(ctx).index += 1;
+            return true;
+        }
+    };
+    var f = Fixture{};
+    var platform = f.platform();
+    platform.image_save_file = Host.save;
+    platform.image_save_dialog = Host.dialog;
+    var cfg = Config{};
+    const quick = t.KeyEvent{ .virtual_key = 'S', .modifiers = t.MOD_CTRL | t.MOD_SHIFT, .is_down = true };
+    try expect(cfg.editor_binding(&quick) == .none);
+    @import("core/ini.zig").parse(&cfg, "[sniplite]\nbind_quick_save=Ctrl+Shift+S\n");
+    var s = Session.init(alloc, &platform, &cfg);
+    defer s.deinit();
+    try expect(s.begin_region(mixed));
+    s.on_key(&quick);
+    try expect(s.is_active() and f.seen == 1 and f.index == 0);
+    f.png = true;
+    s.on_key(&quick);
+    try expect(!s.is_active() and f.seen == 2 and f.index == 0);
+    try expect(!cfg.quick_save_selection and s.begin_region(mixed));
+    s.on_key(&.{ .virtual_key = 'S', .modifiers = t.MOD_CTRL, .is_down = true });
+    try expect(!s.is_active() and f.seen == 2 and f.index == 1);
+}
+
 test "direct HDR saves update history and restore the selection only on success" {
     const Host = struct {
         fn save(ctx: ?*anyopaque, png: ?[*]const u8, len: usize, mode: i32, _: ?[*]const u32, _: i32, _: i32) callconv(.c) bool {

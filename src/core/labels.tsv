@@ -82,6 +82,7 @@ copied	Copied	已复制	已複製	コピーしました	복사됨	Copié	Kopiert
 click_to_copy_esc_to	Click to copy / Esc to exit	单击复制 / Esc 退出	點一下複製 / Esc 離開	クリックでコピー / Esc で終了	클릭하여 복사 / Esc 종료	Clic pour copier / Échap quitte	Klick kopiert / Esc beendet	Clic para copiar / Esc para salir
 copy	Copy	复制	複製	コピー	복사	Copier	Kopieren	Copiar
 save	Save	保存	儲存	保存	저장	Enregistrer	Speichern	Guardar
+quick_save	Quick save	快速保存	快速儲存	クイック保存	빠른 저장	Enregistrement rapide	Schnellspeichern	Guardado rápido
 # only ocr
 recognize_text	Recognize text	识别文字	辨識文字	文字を読み取る	텍스트 인식	Reconnaître le texte	Text erkennen	Reconocer texto
 copy_text	Copy text	识别并复制文字	辨識並複製文字	文字をコピー	텍스트 복사	Copier le texte	Text kopieren	Copiar texto
