@@ -376,6 +376,7 @@ const char *snip_core_output_dir(bool recording);
 bool snip_core_set_output_dir(bool recording, const char *path);
 bool snip_core_file_suffix(uint32_t index, char out[5]);
 bool snip_core_file_stem(const uint16_t date[6], char *out, size_t capacity);
+uint8_t snip_core_jpeg_quality(void);
 void snip_core_bgra_to_bgr24(uint8_t *dst, const uint32_t *src, size_t count);
 bool snip_core_override_hotkeys(const char keys[SNIP_HOTKEY_COUNT][32]);
 snip_hotkey_t snip_core_hotkey(uint32_t slot);

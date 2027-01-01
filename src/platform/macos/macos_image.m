@@ -160,9 +160,11 @@ static CGImageRef export_image(CGImageRef img, bool hdr) {
     return result;
 }
 
-static bool encode(CGImageRef img, CGImageDestinationRef dest) {
+static bool encode(CGImageRef img, CGImageDestinationRef dest, snip_image_format_t format) {
     if (!dest) return false;
-    CGImageDestinationAddImage(dest, img, NULL);
+    unsigned quality = format == SNIP_FORMAT_JPEG ? snip_core_jpeg_quality() : 0;
+    NSDictionary *options = quality ? @{(__bridge NSString *)kCGImageDestinationLossyCompressionQuality: @(quality / 100.0)} : nil;
+    CGImageDestinationAddImage(dest, img, (__bridge CFDictionaryRef)options);
     bool ok = CGImageDestinationFinalize(dest);
     CFRelease(dest);
     return ok;
@@ -173,7 +175,7 @@ static bool copy_image(CGImageRef img, NSPasteboard *pb, bool hdr) {
     if (!out) return false;
     NSMutableData *png = [NSMutableData data];
     bool ok = encode(out, CGImageDestinationCreateWithData((__bridge CFMutableDataRef)png,
-            (__bridge CFStringRef)UTTypePNG.identifier, 1, NULL));
+            (__bridge CFStringRef)UTTypePNG.identifier, 1, NULL), SNIP_FORMAT_PNG);
     CGImageRelease(out);
     if (!ok) return false;
     if (hdr) {
@@ -229,7 +231,7 @@ bool macos_encode_fd(macos_context_t *mac, int fd, const uint32_t *px, int w, in
     const CGDataConsumerCallbacks callbacks = {image_write, NULL};
     CGDataConsumerRef sink = CGDataConsumerCreate(&fd, &callbacks);
     bool ok = sink && encode(img, CGImageDestinationCreateWithDataConsumer(sink,
-        (__bridge CFStringRef)image_type(format).identifier, 1, NULL));
+        (__bridge CFStringRef)image_type(format).identifier, 1, NULL), format);
     if (sink) CGDataConsumerRelease(sink);
     CGImageRelease(img);
     return ok && fd >= 0;
@@ -240,7 +242,7 @@ bool macos_save_cgimage(CGImageRef img, NSURL *url, snip_image_format_t format) 
     CGImageRef out = export_image(img, format == SNIP_FORMAT_PNG && snip_core_settings().hdr_output && macos_has_hdr_pixels(img));
     if (!out) return false;
     bool ok = encode(out, CGImageDestinationCreateWithURL((__bridge CFURLRef)url,
-        (__bridge CFStringRef)image_type(format).identifier, 1, NULL));
+        (__bridge CFStringRef)image_type(format).identifier, 1, NULL), format);
     CGImageRelease(out);
     return ok;
 }
@@ -249,7 +251,7 @@ bool macos_save_bgra(const uint32_t *px, int32_t w, int32_t h, int32_t stride, N
     CGImageRef img = for_encoding(px, w, h, stride);
     if (!img) return false;
     bool ok = url && encode(img, CGImageDestinationCreateWithURL((__bridge CFURLRef)url,
-        (__bridge CFStringRef)image_type(format).identifier, 1, NULL));
+        (__bridge CFStringRef)image_type(format).identifier, 1, NULL), format);
     CGImageRelease(img);
     return ok;
 }

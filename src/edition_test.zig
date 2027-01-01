@@ -210,6 +210,20 @@ test "disk history defaults on independently of legacy persistence and the maste
     }
 }
 
+test "JPEG quality survives an INI round trip and resets with capture settings" {
+    var buf: [16384]u8 = undefined;
+    var cfg = config.Config{};
+    ini.parse(&cfg, "[sniplite]\nimage_format=jpg\njpeg_quality=95\n");
+    const saved = try ini.format(&cfg, &buf);
+    try expect(std.mem.indexOf(u8, saved, "jpeg_quality=95") != null);
+    var copy = config.Config{};
+    ini.parse(&copy, saved);
+    try expect(copy.default_format == .jpeg);
+    copy.restore_page_defaults(1);
+    try expect(copy.default_format == .png);
+    try expect(std.mem.indexOf(u8, try ini.format(&copy, &buf), "jpeg_quality=0") != null);
+}
+
 test "smart shapes is opt-in and survives a settings round trip" {
     const original = config.Config{};
     try expect(!original.smart_shapes);

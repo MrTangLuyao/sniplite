@@ -84,6 +84,9 @@ pub const RecQuality = record_settings.RecQuality;
 pub const RECORD_FPS = record_settings.RECORD_FPS;
 pub const FPS_IDS = record_settings.FPS_IDS;
 
+// Zero leaves the JPEG encoder at its platform default.
+pub const JPEG_QUALITIES = [_]u8{ 0, 75, 85, 90, 95, 100 };
+
 const actions = @import("action.zig");
 pub const HOTKEY_COUNT = actions.HOTKEY_COUNT;
 pub const global_available = actions.global_available;
@@ -133,6 +136,7 @@ pub const Config = struct {
     hdr_output: bool = false,
     uniform_arrow: bool = false,
     default_format: types.ImageFormat = .png,
+    jpeg_quality: u8 = 0,
 
     // Pin
     pin_always_on_top: bool = true,
@@ -285,6 +289,7 @@ pub const Config = struct {
                 self.capture_gdi = def.capture_gdi;
                 self.hdr_output = def.hdr_output;
                 self.default_format = def.default_format;
+                self.jpeg_quality = def.jpeg_quality;
                 self.uniform_arrow = def.uniform_arrow;
             },
             2 => {

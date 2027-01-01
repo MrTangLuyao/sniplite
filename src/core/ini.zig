@@ -59,6 +59,7 @@ const Key = enum(u8) {
     capture,
     hdr_output,
     image_format,
+    jpeg_quality,
     pin_top,
     pin_text,
     pin_border,
@@ -294,6 +295,10 @@ fn apply(cfg: *Config, id: u8, value: Text, preview: bool) void {
         .ocr_language => cfg.ocr_language = choice(value, &languages, preview) orelse return,
         .detect => cfg.detect_mode = @fromBackingInt(choice(value, &detects, preview) orelse return),
         .capture => cfg.capture_gdi = if (preview) boolean(value, true) else eq(value, "gdi"),
+        .jpeg_quality => {
+            const q = std.fmt.parseInt(u8, value, 10) catch return;
+            if (std.mem.indexOfScalar(u8, &config.JPEG_QUALITIES, q) != null) cfg.jpeg_quality = q;
+        },
         .image_format => cfg.default_format = if (eq(value, "jpg") or eq(value, "jpeg") or eq(value, "1")) .jpeg else .png,
         .rec_format => {
             const container = choice(value, &formats, preview) orelse return;
@@ -400,7 +405,8 @@ fn render(cfg: *const Config, id: usize, buf: *[32]u8) ?Text {
         .rec_format => formats[@intCast(@backingInt(cfg.rec_format))],
         .rec_audio => audio[@intCast(cfg.rec_audio)],
         .rec_quality => quality[@intCast(@backingInt(cfg.rec_quality))],
-        .rec_fps, .rec_countdown, .rec_kbps => std.fmt.bufPrint(buf, "{d}", .{switch (key) {
+        .jpeg_quality, .rec_fps, .rec_countdown, .rec_kbps => std.fmt.bufPrint(buf, "{d}", .{switch (key) {
+            .jpeg_quality => cfg.jpeg_quality,
             .rec_fps => config.RECORD_FPS[cfg.rec_fps_index],
             .rec_countdown => cfg.rec_countdown,
             else => cfg.rec_kbps,

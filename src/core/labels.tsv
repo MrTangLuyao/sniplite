@@ -38,6 +38,7 @@ pref_record_hint	Screen recording	录屏	錄影	画面録画	화면 녹화	Enreg
 # only update
 pref_update_check	Check for updates on GitHub Releases	检查 GitHub 新版本更新	檢查 GitHub 新版本更新	GitHub で更新を確認	GitHub에서 업데이트 확인	Vérifier sur GitHub	Auf GitHub prüfen	Buscar en GitHub
 # only shared
+jpeg_quality	JPEG quality	JPEG 质量	JPEG 品質	JPEG 品質	JPEG 품질	Qualité JPEG	JPEG-Qualität	Calidad JPEG
 pref_image_format	Output format	输出格式	輸出格式	出力形式	출력 형식	Format de sortie	Ausgabeformat	Formato de salida
 # only update
 pref_auto_update	Check for updates automatically	自动检查更新	自動檢查更新	自動で更新を確認	업데이트 자동 확인	Recherche automatique	Automatisch nach Updates suchen	Buscar automáticamente

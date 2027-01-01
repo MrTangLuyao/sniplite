@@ -135,6 +135,7 @@ const WidgetId = enum(u16) {
     image_format = 213,
     quick_save_selection = 214,
     smart_shapes = 215,
+    jpeg_quality = 216,
     // Pin
     pin_top = 300,
     pin_text = 301,
@@ -426,6 +427,13 @@ pub const PrefsUi = struct {
                 self.add_check_help(platform, x0, &y, pane_w, row_h, gap, scale, .quick_save_selection, locale.tr(.quick_save_selection), cfg.quick_save_selection, locale.tr(.quick_save_hint));
                 self.add_choice(.checkbox, x0, &y, pane_w, row_h, gap, .also_save, locale.tr(.also_save_to_file_when), cfg.also_save_on_copy);
                 self.add_combo(x0, &y, split, field_w, row_h, gap, .image_format, std.mem.span(i18n.text(cfg.active_language(), .pref_image_format)), &image_opts, @intFromBool(cfg.default_format == .jpeg));
+                if (cfg.default_format == .jpeg) {
+                    const choices = self.choice_labels[self.choice_count..][0..config.JPEG_QUALITIES.len];
+                    self.choice_count += choices.len;
+                    inline for (config.JPEG_QUALITIES, 0..) |q, i| choices[i] = if (q == 0) locale.tr(.ui_auto) else std.fmt.comptimePrint("{d}%", .{q});
+                    const index = std.mem.indexOfScalar(u8, &config.JPEG_QUALITIES, cfg.jpeg_quality) orelse 0;
+                    self.add_combo(x0, &y, split, field_w, row_h, gap, .jpeg_quality, locale.tr(.jpeg_quality), choices, index);
+                }
                 self.add_combo(x0, &y, split, field_w, row_h, gap, .hdr_output, locale.tr(.hdr_output_mode), &output_opts, @intFromBool(cfg.hdr_output));
                 y += dip(scale, 12);
                 self.add_heading(x0, &y, pane_w, scale, locale.tr(.file_name));
@@ -1268,6 +1276,7 @@ pub const PrefsUi = struct {
             .app_title => cfg.app_title_mode = @intCast(@min(idx, 1)),
             .hdr_output => cfg.hdr_output = idx == 1,
             .image_format => cfg.default_format = if (idx == 1) .jpeg else .png,
+            .jpeg_quality => cfg.jpeg_quality = config.JPEG_QUALITIES[idx],
             .exit_ask => cfg.exit_ask = @fromBackingInt(@intCast(@as(i32, @intCast(@min(idx, 3))))),
             .detect_mode => cfg.detect_mode = @fromBackingInt(@intCast(@as(i32, @intCast(@min(idx, 2))))),
             .rec_format => cfg.rec_format = config.RecFormat.from_index(idx) orelse return,

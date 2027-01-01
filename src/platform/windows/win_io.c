@@ -366,6 +366,23 @@ bool win_clipboard_write_text(void *ctx, const char *text_utf8, size_t len) {
 }
 
 /* Encode BGRA pixels to PNG or JPEG via lazily loaded Windows Imaging Component. */
+static bool init_wic_frame(IWICBitmapEncoder *encoder, IWICBitmapFrameEncode **frame, const GUID *format) {
+    unsigned quality = IsEqualGUID(format, &kFmtJpeg) ? snip_core_jpeg_quality() : 0;
+    IPropertyBag2 *options = NULL;
+    HRESULT hr = IWICBitmapEncoder_CreateNewFrame(encoder, frame, quality ? &options : NULL);
+    if (SUCCEEDED(hr) && quality) {
+        if (!options) return false;
+        PROPBAG2 property = {.pstrName = L"ImageQuality"};
+        VARIANT value = {0};
+        V_VT(&value) = VT_R4;
+        V_R4(&value) = quality / 100.0f;
+        hr = IPropertyBag2_Write(options, 1, &property, &value);
+    }
+    if (SUCCEEDED(hr)) hr = IWICBitmapFrameEncode_Initialize(*frame, options);
+    if (options) IPropertyBag2_Release(options);
+    return SUCCEEDED(hr);
+}
+
 static bool save_via_wic(const wchar_t *wpath, BYTE *memory, DWORD *capacity,
                          const GUID *container_fmt,
                          const uint32_t *px,
@@ -386,8 +403,7 @@ static bool save_via_wic(const wchar_t *wpath, BYTE *memory, DWORD *capacity,
                                IWICStream_InitializeFromMemory(stream, memory, *capacity)) &&
             SUCCEEDED(IWICImagingFactory_CreateEncoder(factory, container_fmt, NULL, &encoder)) &&
             SUCCEEDED(IWICBitmapEncoder_Initialize(encoder, (IStream *)stream, WICBitmapEncoderNoCache)) &&
-            SUCCEEDED(IWICBitmapEncoder_CreateNewFrame(encoder, &frame, NULL)) &&
-            SUCCEEDED(IWICBitmapFrameEncode_Initialize(frame, NULL)) &&
+            init_wic_frame(encoder, &frame, container_fmt) &&
             SUCCEEDED(IWICBitmapFrameEncode_SetSize(frame, (UINT)w, (UINT)h))) {
             WICPixelFormatGUID pix_fmt = kPix32Bgra;
             if (SUCCEEDED(IWICBitmapFrameEncode_SetPixelFormat(frame, &pix_fmt))) {
