@@ -848,7 +848,8 @@ static void rec_tick(void) {
         return;
     }
     int tick = snip_core_record_tick(b, GetTickCount64());
-    if (tick == SNIP_TICK_BEGIN) rec_action(SNIP_REC_START);
+    if (tick == SNIP_TICK_STOP) rec_action(SNIP_REC_STOP);
+    else if (tick == SNIP_TICK_BEGIN) rec_action(SNIP_REC_START);
     else if (b->phase == SNIP_REC_COUNTDOWN) {
         SetTimer(g_rec.bar_hwnd, TIMER_RECORD, b->clock.next_ms, NULL);
         if (tick == SNIP_TICK_REDRAW) InvalidateRect(g_rec.popup, NULL, FALSE);
@@ -993,6 +994,7 @@ static void present_record(win_context_t *win, RECT area, float scale, bool as_g
     if (automated) {
         g_rec.automated = true;
         g_rec.bar.countdown = 0;
+        g_rec.bar.limit_seconds = 0;
         if (!as_gif && g_rec.bar.format == REC_FORMAT_GIF) g_rec.bar.fps = g_rec.bar.other_fps;
         g_rec.bar.format = as_gif ? REC_FORMAT_GIF : REC_FORMAT_MP4;
     }

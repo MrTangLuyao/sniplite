@@ -79,6 +79,7 @@ const Key = enum(u8) {
     rec_quality,
     rec_kbps,
     rec_countdown,
+    rec_limit_minutes,
     rec_border,
     rec_cursor,
     rec_audio,
@@ -264,7 +265,7 @@ fn available(id: usize) bool {
     const key: Key = @fromBackingInt(@intCast(id));
     if (providerField(key) != null) return features.ocr;
     return switch (key) {
-        .rec_dir, .rec_previous, .rec_format, .rec_hdr, .rec_fps, .rec_quality, .rec_kbps, .rec_countdown, .rec_border, .rec_cursor, .rec_audio, .rec_click_fx, .rec_toolbar, .rec_include_toolbar => features.record,
+        .rec_dir, .rec_previous, .rec_format, .rec_hdr, .rec_fps, .rec_quality, .rec_kbps, .rec_countdown, .rec_limit_minutes, .rec_border, .rec_cursor, .rec_audio, .rec_click_fx, .rec_toolbar, .rec_include_toolbar => features.record,
         .ocr_engine, .umi_ocr_address, .ocr_accurate, .ocr_language, .ocr_enabled, .ocr_preserve_table, .ocr_live, .translate_enabled, .translate_target, .translate_provider, .ai_url, .ai_model, .ai_key => features.ocr,
         .mcp_enabled => features.mcp,
         .auto_update => features.update,
@@ -389,6 +390,10 @@ fn apply(cfg: *Config, id: u8, value: Text, preview: bool) void {
             else
                 std.mem.indexOfScalar(i32, &config.RECORD_FPS, @intCast(n)) orelse return;
         },
+        .rec_limit_minutes => if (features.record) {
+            const n = decimal(value) orelse return;
+            cfg.rec_limit_index = std.mem.indexOfScalar(u32, &config.RECORD_LIMIT_MINUTES, n) orelse return;
+        },
         .rec_countdown => if (features.record) {
             const n = decimal(value) orelse return;
             if (n <= 9) cfg.rec_countdown = @intCast(n);
@@ -485,9 +490,10 @@ fn render(cfg: *const Config, id: usize, buf: *[32]u8) ?Text {
         .rec_format => if (features.record) formats.at(@intCast(@backingInt(cfg.rec_format))) else null,
         .rec_audio => if (features.record) audio.at(@intCast(cfg.rec_audio)) else null,
         .rec_quality => if (features.record) quality.at(@intCast(@backingInt(cfg.rec_quality))) else null,
-        .rec_fps, .rec_countdown, .rec_kbps => if (!features.record) null else std.fmt.bufPrint(buf, "{d}", .{switch (key) {
+        .rec_fps, .rec_countdown, .rec_limit_minutes, .rec_kbps => if (!features.record) null else std.fmt.bufPrint(buf, "{d}", .{switch (key) {
             .rec_fps => config.RECORD_FPS[cfg.rec_fps_index],
             .rec_countdown => cfg.rec_countdown,
+            .rec_limit_minutes => @as(i32, @intCast(config.RECORD_LIMIT_MINUTES[cfg.rec_limit_index])),
             else => cfg.rec_kbps,
         }}) catch unreachable,
         .tool_shape => shapes.at(std.mem.indexOfScalar(u8, &shape_ids, cfg.shape_tool) orelse 0),

@@ -10,6 +10,80 @@ const equal = std.testing.expectEqualStrings;
 const record = @backingInt(config.HotkeySlot.record);
 const pick = @backingInt(config.HotkeySlot.color_pick);
 
+test "recording limits persist in minutes and reset independently of the start countdown" {
+    var cfg = config.Config{};
+    ini.parse(&cfg, "[sniplite]\nrec_limit_minutes=90\nrec_countdown=7\n");
+    try expect(cfg.rec_limit_index == 0);
+    var ui = Prefs{ .active_page = 3 };
+    ui.layout(&cfg, &.{}, 900, 1200, 1);
+    for (ui.widgets[0..ui.widget_count]) |widget| {
+        if (widget.id != .rec_limit) continue;
+        try expect(widget.enabled and widget.choices.len == config.RECORD_LIMIT_MINUTES.len);
+        var changed = false;
+        const x = widget.rect.left + 10;
+        _ = ui.on_mouse(&cfg, .down, x, widget.rect.top + 10, 0, 0, &changed);
+        _ = ui.on_mouse(&cfg, .down, x, widget.rect.bottom + 105, 0, 0, &changed);
+        try expect(changed and cfg.rec_limit_index == 3);
+        break;
+    } else return error.MissingRecordingLimit;
+    var buf: [8192]u8 = undefined;
+    const text = try ini.format(&cfg, &buf);
+    try expect(std.mem.indexOf(u8, text, "rec_limit_minutes=120") != null);
+    var saved = config.Config{};
+    ini.parse(&saved, text);
+    try expect(saved.rec_limit_index == 3 and saved.rec_countdown == 7);
+    saved.restore_page_defaults(3);
+    try expect(saved.rec_limit_index == 0);
+}
+
+test "time limit starts on frame one, pauses with the stream and uses the normal save action" {
+    const cfg = config.Config{ .rec_countdown = 3, .rec_limit_index = 3 };
+    var bar: session.Bar = undefined;
+    session.init(&bar, &cfg, false, true);
+    var stream = Stream{};
+    var buf: [32]u8 = undefined;
+    const start = @backingInt(session.Control.start);
+    const pause = @backingInt(session.Control.pause);
+    try expect(session.dispatch(&bar, start, 2000, true, &stream) == .countdown);
+    try expect(session.tick(&bar, 5000) == .begin);
+    try expect(session.dispatch(&bar, start, 5000, true, &stream) == .start_counted);
+    try expect(session.started(&bar, 8000));
+    try equal("-2:00:00", toolbar.clock_text(&buf, &bar));
+    try expect(session.tick(&bar, 9000) == .measure);
+    try equal("-1:59:59", toolbar.clock_text(&buf, &bar));
+    try expect(session.dispatch(&bar, pause, 9000, true, &stream) == .pause_stream);
+    try expect(session.acknowledge(&bar, true, 9000, &stream));
+    const resume_at = 9_009_000;
+    try expect(session.tick(&bar, resume_at) == .idle);
+    try expect(session.dispatch(&bar, pause, resume_at, true, &stream) == .resume_stream);
+    try expect(session.acknowledge(&bar, true, resume_at, &stream));
+    const end = resume_at + 7_199_000;
+    try expect(session.tick(&bar, end - 1) == .measure);
+    try equal("-00:01", toolbar.clock_text(&buf, &bar));
+    try expect(session.tick(&bar, end) == .stop);
+    try expect(session.dispatch(&bar, @backingInt(session.Control.stop), end, true, &stream) == .save);
+    try expect(session.finish(&bar));
+    try expect(session.tick(&bar, end + 100) == .idle);
+}
+
+test "unlimited recording counts up and a late tick still stops a recovering timed recording" {
+    for (config.RECORD_LIMIT_MINUTES, 0..) |minutes, i| {
+        const cfg = config.Config{ .rec_limit_index = i };
+        var bar: session.Bar = undefined;
+        session.init(&bar, &cfg, true, true);
+        bar.phase = .preparing;
+        try expect(session.started(&bar, 100));
+        if (minutes == 0) {
+            var buf: [32]u8 = undefined;
+            try expect(session.tick(&bar, 7_201_100) == .measure);
+            try equal("2:00:01", toolbar.clock_text(&buf, &bar));
+        } else {
+            try expect(session.recovering(&bar, true));
+            try expect(session.tick(&bar, 100 + @as(u64, minutes) * 60_000 + 250) == .stop);
+        }
+    }
+}
+
 test "HDR toolbar uses the painted hit region and changes only this recording" {
     const id = @backingInt(session.Control.hdr);
     var cfg = config.Config{ .rec_click_fx = true };

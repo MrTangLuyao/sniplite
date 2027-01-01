@@ -1308,7 +1308,8 @@ static NSPanel *auxiliary_panel(NSInteger level) {
     [self checkPan];
     int tick = snip_core_record_tick(&_bar, (uint64_t)(CACurrentMediaTime() * 1000));
     if (tick == SNIP_TICK_IDLE) return;
-    if (tick == SNIP_TICK_BEGIN) [self performAction:SNIP_REC_START];
+    if (tick == SNIP_TICK_STOP) [self performAction:SNIP_REC_STOP];
+    else if (tick == SNIP_TICK_BEGIN) [self performAction:SNIP_REC_START];
     else if (_bar.phase == SNIP_REC_COUNTDOWN) [self updatePopup];
     else {
         if (tick == SNIP_TICK_MEASURE) {
@@ -1465,6 +1466,7 @@ static NSPanel *auxiliary_panel(NSInteger level) {
 - (void)startCommand:(NSString *)path gif:(BOOL)gif {
     _automated = YES;
     _bar.countdown = 0;
+    _bar.limit_seconds = 0;
     if (!gif && _bar.format == REC_FORMAT_GIF) _bar.fps = _bar.other_fps;
     _bar.format = gif ? REC_FORMAT_GIF : REC_FORMAT_MP4;
     snip_core_record_set_hdr_support(&_bar, _bar.hdr_available);

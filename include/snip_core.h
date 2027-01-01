@@ -222,6 +222,7 @@ typedef struct {
     int32_t other_fps, saved_countdown;
     bool format_changed, hdr, hdr_available, hdr_requested;
     int32_t quality, kbps;
+    uint32_t limit_seconds;
     struct {
         uint64_t origin, paused_at, deadline;
         int32_t remaining;
@@ -256,7 +257,7 @@ enum {
     SNIP_FX_MUTE, SNIP_FX_COUNTDOWN, SNIP_FX_START, SNIP_FX_START_COUNTED,
     SNIP_FX_PAUSE_STREAM, SNIP_FX_RESUME_STREAM, SNIP_FX_DISCARD, SNIP_FX_SAVE
 };
-enum { SNIP_TICK_IDLE, SNIP_TICK_REDRAW, SNIP_TICK_MEASURE, SNIP_TICK_BEGIN };
+enum { SNIP_TICK_IDLE, SNIP_TICK_REDRAW, SNIP_TICK_MEASURE, SNIP_TICK_BEGIN, SNIP_TICK_STOP };
 bool snip_core_record_audio(snip_record_bar_t *bar, int32_t active, int32_t interrupted);
 /* A zero hit means background. Release on zero to cancel a press. */
 typedef struct {

@@ -92,6 +92,8 @@ Open **Preferences > Hotkeys** from the Windows system tray or the Mac menu bar 
 
 <img src="pics/ui/en.png" alt="sniplite preferences" width="66%">
 
+For timed recording, open **Preferences > Recording > Stop after** and choose 30 minutes, 1 hour or 2 hours. The toolbar counts down from the first frame, excluding pauses. At zero the recording uses the usual stop and save action. The limit is off by default and does not apply to direct `record start` commands.
+
 ## History
 
 At the start of a capture, press `R` to restore the last selection or `PgUp` to open history.

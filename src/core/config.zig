@@ -138,6 +138,7 @@ const record_settings = @import("../record/settings.zig");
 pub const RecFormat = record_settings.RecFormat;
 pub const RecQuality = record_settings.RecQuality;
 pub const RECORD_FPS = record_settings.RECORD_FPS;
+pub const RECORD_LIMIT_MINUTES = [_]u32{ 0, 30, 60, 120 };
 pub const FPS_IDS = record_settings.FPS_IDS;
 
 // Zero leaves the JPEG encoder at its platform default.
@@ -220,6 +221,7 @@ pub const Config = struct {
     rec_quality: RecQuality = .auto,
     rec_kbps: i32 = 8000,
     rec_countdown: i32 = 3,
+    rec_limit_index: usize = 0,
     rec_border: bool = true,
     rec_cursor: bool = true,
     rec_click_fx: bool = false,
@@ -388,6 +390,7 @@ pub const Config = struct {
                 self.rec_quality = def.rec_quality;
                 self.rec_kbps = def.rec_kbps;
                 self.rec_countdown = def.rec_countdown;
+                self.rec_limit_index = def.rec_limit_index;
                 self.rec_border = def.rec_border;
                 self.rec_cursor = def.rec_cursor;
                 self.rec_click_fx = def.rec_click_fx;

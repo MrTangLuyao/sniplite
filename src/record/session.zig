@@ -22,6 +22,7 @@ pub fn init(bar: *Bar, cfg: *const config.Config, as_gif: bool, click_effects: b
     bar.clicks = click_effects and cfg.rec_click_fx;
     bar.countdown = cfg.rec_countdown;
     bar.saved_countdown = cfg.rec_countdown;
+    bar.limit_seconds = config.RECORD_LIMIT_MINUTES[cfg.rec_limit_index] * 60;
 }
 
 // The bar overrides only this recording. Keep the request across display
@@ -231,6 +232,7 @@ pub const Bar = extern struct {
     hdr_requested: bool = false,
     quality: settings.RecQuality,
     kbps: i32,
+    limit_seconds: u32 = 0,
     clock: Timeline,
 };
 
@@ -317,7 +319,7 @@ pub fn audio_changed(b: *Bar, active: i32, interrupted: i32) bool {
     return true;
 }
 
-pub const Tick = enum(i32) { idle, redraw, measure, begin };
+pub const Tick = enum(i32) { idle, redraw, measure, begin, stop };
 
 pub fn tick(b: *Bar, now: u64) Tick {
     if (b.phase == .countdown) {
@@ -326,6 +328,8 @@ pub fn tick(b: *Bar, now: u64) Tick {
     }
     if (b.phase != .recording and b.phase != .recovering) return .idle;
     const elapsed = now -| b.clock.origin;
+    // The origin starts at frame one and advances by each acknowledged pause.
+    if (b.limit_seconds != 0 and elapsed / 1000 >= b.limit_seconds) return .stop;
     const seconds: i32 = @intCast(elapsed / 1000);
     const dim = elapsed % 1000 >= 500;
     const measure = b.seconds != seconds;
