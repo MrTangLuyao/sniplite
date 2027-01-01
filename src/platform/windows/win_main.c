@@ -789,6 +789,10 @@ static LRESULT CALLBACK daemon_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPAR
         win_ocr_complete(&g_win_ctx);
         return 0;
     }
+    if (msg == WM_HTTP_READY) {
+        win_http_complete(&g_win_ctx);
+        return 0;
+    }
 #endif
     if (msg == WM_TIMER && wparam == TIMER_MENU_CAPTURE) {
         tray_capture(hwnd);
@@ -922,6 +926,9 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR cmdline, int show) 
     plat.ocr_recognize_async = win_ocr_recognize_async;
     plat.ocr_show_result = win_ocr_show_result;
     plat.ocr_panel = win_ocr_panel;
+    plat.ocr_lines_async = win_ocr_lines_async;
+    plat.http_post_async = win_http_post_async;
+    plat.notice = win_notice_utf8;
 #endif
     plat.long_capture_start = win_long_capture_start;
 #if SNIP_HAS_RECORD

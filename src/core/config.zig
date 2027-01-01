@@ -161,6 +161,14 @@ pub const Config = struct {
     picker_hex_default: bool = true,
     picker_live: bool = false,
 
+    // Translation settings include the chat endpoint, model and sealed key.
+    ai_url: [192]u8 = @splat(0),
+    ai_url_len: usize = 0,
+    ai_model: [64]u8 = @splat(0),
+    ai_model_len: usize = 0,
+    ai_key: [1152]u8 = @splat(0),
+    ai_key_len: usize = 0,
+
     // OCR
     ocr_engine: u8 = 0,
     umi_ocr_address: UmiAddress = .{},
@@ -320,6 +328,12 @@ pub const Config = struct {
                 self.ocr_accurate = def.ocr_accurate;
                 self.ocr_enabled = def.ocr_enabled;
                 self.ocr_preserve_table = def.ocr_preserve_table;
+                self.ai_url = def.ai_url;
+                self.ai_url_len = def.ai_url_len;
+                self.ai_model = def.ai_model;
+                self.ai_model_len = def.ai_model_len;
+                self.ai_key = def.ai_key;
+                self.ai_key_len = def.ai_key_len;
             },
             6 => {
                 self.hotkey_priority = def.hotkey_priority;
@@ -332,6 +346,42 @@ pub const Config = struct {
             8 => self.auto_update = def.auto_update,
             else => {},
         }
+    }
+
+    pub fn ai_url_slice(self: *const Config) []const u8 {
+        return self.ai_url[0..self.ai_url_len];
+    }
+
+    pub fn ai_model_slice(self: *const Config) []const u8 {
+        return self.ai_model[0..self.ai_model_len];
+    }
+
+    pub fn ai_key_slice(self: *const Config) []const u8 {
+        return self.ai_key[0..self.ai_key_len];
+    }
+
+    pub fn ai_configured(self: *const Config) bool {
+        return self.ai_url_len != 0 and self.ai_model_len != 0 and self.ai_key_len != 0;
+    }
+
+    // Trim and store one of the translation fields. "" clears it.
+    pub fn set_ai(self: *Config, field: enum { url, model, key }, value: []const u8) bool {
+        const text = std.mem.trim(u8, value, " \t\r\n");
+        const dest = switch (field) {
+            .url => &self.ai_url,
+            .model => &self.ai_model,
+            .key => &self.ai_key,
+        };
+        const len_ptr = switch (field) {
+            .url => &self.ai_url_len,
+            .model => &self.ai_model_len,
+            .key => &self.ai_key_len,
+        };
+        if (text.len >= dest.len or !std.unicode.utf8ValidateSlice(text) or std.mem.indexOfAny(u8, text, "\x00\r\n") != null) return false;
+        @memset(dest, 0);
+        @memcpy(dest[0..text.len], text);
+        len_ptr.* = text.len;
+        return true;
     }
 
     // Reject overlong UTF-8 paths instead of storing a partial folder name.

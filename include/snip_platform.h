@@ -25,6 +25,29 @@ typedef void (*snip_ocr_callback_t)(const char *text_utf8,
                                     bool ok,
                                     void *user_data);
 
+/* One recognized line: its place in the picture and its UTF-8 text, as an
+ * offset and length into the text blob that arrives with the callback. */
+typedef struct {
+    int32_t left, top, right, bottom;
+    uint32_t offset, len;
+} snip_ocr_box_t;
+
+/* Async callback delivering recognized OCR lines with their places. All
+ * memory is borrowed for the duration of the call. */
+typedef void (*snip_ocr_lines_callback_t)(const snip_ocr_box_t *boxes,
+                                          size_t count,
+                                          const char *text_utf8,
+                                          bool ok,
+                                          void *user_data);
+
+/* Async callback delivering the answer of an HTTPS POST. The body is borrowed
+ * for the duration of the call; status is the HTTP status, 0 when none came. */
+typedef void (*snip_http_callback_t)(const uint8_t *body,
+                                     size_t len,
+                                     uint32_t status,
+                                     bool ok,
+                                     void *user_data);
+
 typedef enum {
     SNIP_EXIT_ESC,
     SNIP_EXIT_RIGHT,
@@ -217,6 +240,15 @@ typedef struct {
     bool (*history)(void *context, int cmd, const uint32_t *pixels, int w, int h);
     void (*pin_close_all)(void *context);
     void (*quick_save)(bool window_only);
+    /* OCR with line places, for the translation over the picture. */
+    bool (*ocr_lines_async)(void *context, const uint32_t *pixels_bgra, int32_t width, int32_t height,
+                            int32_t stride_pixels, snip_ocr_lines_callback_t callback, void *user_data);
+    /* POST a JSON body to the user's translation service. key_hex is the DPAPI
+       blob from sniplite.ini; the host unseals it to form the Authorization header. */
+    bool (*http_post_async)(void *context, const char *url, const char *key_hex, const uint8_t *body, size_t len,
+                            snip_http_callback_t callback, void *user_data);
+    /* Show a short UTF-8 message on the overlay, as the OCR worker does. */
+    void (*notice)(void *context, const char *text_utf8, size_t text_len, uint32_t duration_ms);
 } snip_platform_t;
 
 #ifdef __cplusplus

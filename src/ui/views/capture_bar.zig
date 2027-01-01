@@ -54,6 +54,7 @@ pub const ToolbarButtonId = enum(u8) {
     action_close,
     action_ok,
     action_cut,
+    action_trans,
 };
 
 // Visibility changes the layout. Disabled commands keep their place but
@@ -72,7 +73,7 @@ pub const Actions = struct {
             .none => false,
             .action_long => !pin,
             .action_rec => !pin and @import("features").record,
-            .action_ocr, .action_ocr_copy => ocr and @import("features").ocr,
+            .action_ocr, .action_ocr_copy, .action_trans => ocr and @import("features").ocr,
             else => true,
         };
     }
@@ -86,6 +87,7 @@ pub const Actions = struct {
             .action_redo => self.redo,
             .action_rec => self.capture_region and self.platform.can_record(),
             .action_long => self.capture_region and self.platform.long_capture_start != null,
+            .action_trans => self.capture_region and self.platform.http_post_async != null and self.platform.ocr_lines_async != null,
             else => true,
         };
     }
@@ -113,9 +115,9 @@ pub const PropActionId = enum(u8) {
 };
 
 // The command dispatcher and the localized hints share the same bindings.
-pub const button_keys = [@backingInt(ToolbarButtonId.action_cut) + 1]config.EditorAction{
+pub const button_keys = [@backingInt(ToolbarButtonId.action_trans) + 1]config.EditorAction{
     .none, .rect, .ellipse, .line, .arrow,    .pen,    .marker, .mosaic, .text, .number, .spot, .lens, .none,
-    .undo, .redo, .long,    .ocr,  .ocr_copy, .record, .pin,    .save,   .none, .copy,   .none,
+    .undo, .redo, .long,    .ocr,  .ocr_copy, .record, .pin,    .save,   .none, .copy,   .none, .trans,
 };
 
 // A stationary control keeps its timer even when the pointer moves within it.
@@ -489,6 +491,7 @@ fn button_icon(btn: ToolbarButtonId) icons.IconKind {
         .action_rec => .rec,
         .action_ocr => .ocr,
         .action_ocr_copy => .ocr_copy,
+        .action_trans => .trans,
         .action_pin => .pin,
         .action_save => .save,
         .action_close => .close,
@@ -503,8 +506,8 @@ fn button_icon(btn: ToolbarButtonId) icons.IconKind {
 pub const ToolbarLayout = struct {
     bar_rect: Rect = .{},
     prop_rect: Rect = .{},
-    buttons: [19]ToolbarButtonId = @splat(.none),
-    button_rects: [19]Rect = @splat(.{}),
+    buttons: [20]ToolbarButtonId = @splat(.none),
+    button_rects: [20]Rect = @splat(.{}),
     sep_rects: [6]Rect = @splat(.{}),
     sep_count: usize = 0,
     size_rects: [3]Rect = @splat(.{}),
@@ -610,7 +613,7 @@ pub const ToolbarLayout = struct {
         const gap = px(6, scale);
         const count: i32 = 15 + @as(i32, @intFromBool(Actions.visible(.action_long, state.pin_edit, state.show_ocr))) +
             @as(i32, @intFromBool(Actions.visible(.action_rec, state.pin_edit, state.show_ocr))) +
-            2 * @as(i32, @intFromBool(Actions.visible(.action_ocr, state.pin_edit, state.show_ocr)));
+            3 * @as(i32, @intFromBool(Actions.visible(.action_ocr, state.pin_edit, state.show_ocr)));
         const split = count * px(30, scale) + 2 * (px(9, scale) + px(4, scale)) > bounds.width();
         var bs = @min(px(30, scale), 255);
         var tw: i32 = 0;
@@ -659,8 +662,8 @@ pub const ToolbarLayout = struct {
             .tool_spot,                      .tool_lens,                                    .action_undo,
             .action_redo,                    .action_cut,                                   .action_long,
             .action_rec,                     .action_ocr,                                   .action_ocr_copy,
-            .action_pin,                     .action_save,                                  .action_close,
-            .action_ok,
+            .action_trans,                   .action_pin,                                   .action_save,
+            .action_close,                   .action_ok,
         };
         var n: usize = 0;
         for (order, 0..) |id, i| {
@@ -693,7 +696,7 @@ pub const ToolbarLayout = struct {
     pub fn more(self: *const ToolbarLayout, bounds: Rect, sel: Rect, state: PropBarState, actions: Actions, cfg: *const config.Config, host: *const types.Platform) Popup {
         const ids = [_]ToolbarButtonId{
             .tool_ellipse, .tool_line,  .tool_marker,     .tool_number, .tool_spot,  .tool_lens,
-            .action_redo,  .action_ocr, .action_ocr_copy, .action_long, .action_rec,
+            .action_redo,  .action_ocr, .action_ocr_copy, .action_trans, .action_long, .action_rec,
         };
         var menu = Popup{ .hover = 0 };
         var width = self.button * 6;

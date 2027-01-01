@@ -367,9 +367,14 @@ bool snip_core_set_block_apps(const char *text);
 bool snip_core_disable_exit_ask(snip_exit_source_t source);
 snip_rect_t snip_core_prefs_field_rect(void);
 /* The visible native text field uses the host action for its setting. */
-enum { SNIP_FIELD_SAVE = 9, SNIP_FIELD_RECORD = 10, SNIP_FIELD_APPS = 16, SNIP_FIELD_SPACE = 30, SNIP_FIELD_VISION = 31 };
+enum { SNIP_FIELD_SAVE = 9, SNIP_FIELD_RECORD = 10, SNIP_FIELD_APPS = 16, SNIP_FIELD_SPACE = 30, SNIP_FIELD_VISION = 31,
+       SNIP_FIELD_AI_URL = 33, SNIP_FIELD_AI_MODEL = 34, SNIP_FIELD_AI_KEY = 35 };
 uint32_t snip_core_prefs_field(void);
 const char *snip_core_prefs_field_text(void);
+/* Translation service settings: UTF-8 in and out. The key is stored sealed. */
+size_t snip_core_ai_get(uint32_t field, char *out, size_t capacity);
+bool snip_core_ai_set(uint32_t field, const char *value);
+const char *snip_core_ai_label(uint32_t which);
 const char *snip_core_last_dir(void);
 void snip_core_set_last_dir(const char *path);
 const char *snip_core_output_dir(bool recording);

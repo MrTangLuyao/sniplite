@@ -304,6 +304,20 @@ void win_notice(const WCHAR *text, UINT duration_ms) {
     win_notice_at(capture_anchor(), text, duration_ms);
 }
 
+/* UTF-8 messages from the shared core, such as the translation status. */
+void win_notice_utf8(void *ctx, const char *text, size_t len, uint32_t duration_ms) {
+    (void)ctx;
+    if (!text || !len) {
+        win_notice(NULL, 0);
+        return;
+    }
+    WCHAR wide[512];
+    int n = MultiByteToWideChar(CP_UTF8, 0, text, (int)len, wide, ARRAYSIZE(wide) - 1);
+    if (n <= 0) return;
+    wide[n] = 0;
+    win_notice(wide, duration_ms);
+}
+
 void win_ocr_notice(const WCHAR *text, UINT duration_ms) {
     win_notice_at(ocr_anchor, text, duration_ms);
 }

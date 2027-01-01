@@ -52,6 +52,7 @@ pub const IconKind = enum(u8) {
     mic,
     mic_off,
     scissors,
+    trans,
 };
 
 const OpKind = enum(u3) {
@@ -300,6 +301,14 @@ const PROG_MIC = [_]IconOp{
     .{ .kind = .polyline, .pts = &.{ 6.8, 17.5, 13.2, 17.5 } },
 };
 
+// the translation icon: the "A" of a language and a turning mark beside it
+const PROG_TRANS = [_]IconOp{
+    .{ .kind = .polyline, .pts = &.{ 5.0, 15.0, 8.0, 5.0, 11.0, 15.0 } },
+    .{ .kind = .polyline, .pts = &.{ 6.25, 11.25, 9.75, 11.25 } },
+    .{ .kind = .polyline, .pts = &.{ 13.0, 10.0, 17.5, 10.0 } },
+    .{ .kind = .polyline, .pts = &.{ 15.5, 8.0, 17.5, 10.0, 15.5, 12.0 } },
+};
+
 const PROG_MIC_OFF = [_]IconOp{
     .{ .kind = .polyline, .pts = &.{ 7.6, 5.2, 8.4, 3.2, 11.6, 3.2, 12.4, 5.2, 12.4, 9.8, 11.6, 11.8, 8.4, 11.8, 7.6, 9.8, 7.6, 5.2 } },
     .{ .kind = .polyline, .pts = &.{ 5.0, 9.5, 5.5, 12.4, 7.6, 14.2, 10.0, 14.5, 12.4, 14.2, 14.5, 12.4, 15.0, 9.5 } },
@@ -357,6 +366,7 @@ fn program_for(kind: IconKind) []const IconOp {
         .volume_off => &PROG_VOLUME_OFF,
         .mic => &PROG_MIC,
         .mic_off => &PROG_MIC_OFF,
+        .trans => &PROG_TRANS,
         .mosaic => &.{},
     };
 }

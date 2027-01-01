@@ -264,6 +264,10 @@ static void win_prefs_handle_action(uint32_t act) {
                 field_notice(ok ? WL_SAVED : WL_SAVE_FAILED, 1600);
             }
             break;
+        case 40:
+            win_ai_dialog(g_prefs.win->prefs_hwnd);
+            InvalidateRect(g_prefs.win->prefs_hwnd, NULL, FALSE);
+            break;
         case 14:
         case 15:
             win_ocr_manage(g_prefs.win, act == 14);
