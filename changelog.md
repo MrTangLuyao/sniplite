@@ -10,6 +10,7 @@
 - Merge pins in rows, columns or grids from the pin menu, CLI or MCP, preserving HDR highlights. (@skylineneon, #184)
 - Cut horizontal or vertical strips from a capture and undo or redo each cut. (@skylineneon, #183)
 - Translate text directly on the captured image. (@lanmachong, #195)
+- Improve short scrolling captures with a moving scrollbar. (@TheCryGirl, #196)
 
 ## [2.0]
 

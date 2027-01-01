@@ -331,9 +331,16 @@ pub const Stitcher = struct {
     fn boundary(hashes: []const u32, y: usize) ?u32 {
         const start = (y - 1) * STRIP_COUNT;
         const pair = hashes[start..][0 .. STRIP_COUNT * 2];
-        if (std.mem.eql(u32, pair[0..STRIP_COUNT], pair[STRIP_COUNT..])) return null;
+        const before = pair[0..STRIP_COUNT];
+        const after = pair[STRIP_COUNT..];
+        if (std.mem.eql(u32, before, after)) return null;
+        // A moving scrollbar can hide a matching boundary or make a repeated
+        // one look unique. Use interior changes when available and let aligned
+        // verify the overlap. Keep both edges for content confined to a margin.
+        const trim: usize = @intFromBool(!std.mem.eql(u32, before[1 .. STRIP_COUNT - 1], after[1 .. STRIP_COUNT - 1]));
         var key: u32 = 0;
-        for (pair) |value| key = (key ^ value) *% 16777619;
+        for (before[trim .. STRIP_COUNT - trim]) |value| key = (key ^ value) *% 16777619;
+        for (after[trim .. STRIP_COUNT - trim]) |value| key = (key ^ value) *% 16777619;
         return key;
     }
 
