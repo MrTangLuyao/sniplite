@@ -757,3 +757,29 @@ test "edited scrolls remember the marked full page without replacing the last de
         }
     }
 }
+
+test "a desktop crop inside one HDR panel borrows padded rows and releases the previous composite" {
+    var f = Fixture{};
+    var cfg = Config{};
+    const platform = f.platform();
+    var s = Session.init(alloc, &platform, &cfg);
+    defer s.deinit();
+    try expect(s.begin_region(mixed));
+    const v = s.view.?;
+    _ = try v.linear(s.selection, null);
+    try expect(v.native.len != 0);
+    const area = Rect{ .left = 135, .top = 37, .right = 185, .bottom = 81 };
+    const frame = try v.linear(area, .{ .rect = area });
+    try expect(v.native.len == 0 and v.native_area.is_empty());
+    try equal(132, frame.hdr_stride_pixels);
+    try equal(@as([*]const u16, @ptrCast(&f.raw[5 * 132 + 7])), frame.hdr_rgba16f.?);
+    const hdr = @import("graphics/hdr.zig");
+    const reference = try hdr.encode(alloc, &v.list.displays[1], @import("capture/desktop.zig").move(area, -128, -32), .{}, null);
+    defer alloc.free(reference);
+    const png = try hdr.encode(alloc, &frame, .{ .right = area.width(), .bottom = area.height() }, .{}, null);
+    defer alloc.free(png);
+    try std.testing.expectEqualSlices(u8, reference, png);
+    _ = try v.linear(s.selection, null);
+    try expect(v.native.len != 0);
+    s.cancel();
+}

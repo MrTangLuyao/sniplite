@@ -45,9 +45,27 @@ pub export fn snip_gif_palette(colors: *Colors, samples: u32, map: *Map) callcon
         colors[count] = @intCast(0xff000000 | ((i * 255 + (space + 1) / 2) / (space + 1)) * 0x10101);
         count += 1;
     }
-    for (0..32768) |i| {
-        const v: i32 = @intCast(i);
-        map[i] = nearest(colors, (v >> 10) * 8 + 4, ((v >> 5) & 31) * 8 + 4, (v & 31) * 8 + 4);
+    // Score all blue levels together. The cube guarantees a color
+    // within half a step (rounded up) on each axis.
+    const radius: i32 = @intCast(255 / (2 * steps) + 1);
+    for (0..1024) |rg| {
+        const v: i32 = @intCast(rg);
+        const r = (v >> 5) * 8 + 4;
+        const g = (v & 31) * 8 + 4;
+        var best: [32]i32 = @splat(std.math.maxInt(i32));
+        for (colors, 0..) |rgb, i| {
+            const dr = r - component(rgb, 16);
+            const dg = g - component(rgb, 8);
+            const partial = dr * dr + dg * dg;
+            if (partial > 3 * radius * radius) continue;
+            const blue = component(rgb, 0);
+            for (&best, 0..) |*score, b| {
+                const db = @as(i32, @intCast(b)) * 8 + 4 - blue;
+                // The low byte breaks ties in original palette order.
+                score.* = @min(score.*, (partial + db * db) * 256 + @as(i32, @intCast(i)));
+            }
+        }
+        for (best, 0..) |score, b| map[rg * 32 + b] = @intCast(score & 255);
     }
     for (0..256) |i| {
         const v: i32 = @intCast(i);

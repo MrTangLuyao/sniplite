@@ -342,3 +342,34 @@ test "recording caption skips non-editable and warning layouts" {
     bar.missing_audio = 1;
     try expect(toolbar.caption(&bar, 1, null, &.{}, &cfg).width == 0);
 }
+
+test "GIF palette map preserves nearest colors and first index on ties" {
+    const palette = @import("record/palette.zig");
+    var colors: [256]u32 = undefined;
+    var map: [32768 + 256]u8 = undefined;
+    for ([_]u32{ 0, 8, 9, 108 }) |count| {
+        for (&colors, 0..) |*c, i| c.* = 0xff000000 | ((@as(u32, @intCast(i)) *% 2654435761) & 0xffffff);
+        colors[1] = colors[0];
+        palette.snip_gif_palette(&colors, count, &map);
+        for (map, 0..) |actual, i| {
+            const v: i32 = @intCast(i);
+            const gray = v - 32768;
+            const r = if (gray >= 0) gray else (v >> 10) * 8 + 4;
+            const g = if (gray >= 0) gray else ((v >> 5) & 31) * 8 + 4;
+            const b = if (gray >= 0) gray else (v & 31) * 8 + 4;
+            var closest: i32 = std.math.maxInt(i32);
+            var index: usize = 0;
+            for (colors, 0..) |c, j| {
+                const dr = r - @as(i32, @intCast((c >> 16) & 255));
+                const dg = g - @as(i32, @intCast((c >> 8) & 255));
+                const db = b - @as(i32, @intCast(c & 255));
+                const dist = dr * dr + dg * dg + db * db;
+                if (dist < closest) {
+                    closest = dist;
+                    index = j;
+                }
+            }
+            try std.testing.expectEqual(index, actual);
+        }
+    }
+}

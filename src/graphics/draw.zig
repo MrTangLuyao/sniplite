@@ -1300,9 +1300,28 @@ pub fn draw_spotlight(surf: *const Surface, holes: anytype) void {
                     bottom = @min(bottom, hole.bottom);
                 }
             }
-            while (y < bottom) : (y += 1) {
-                pixel.blend_mask_span(surf.pixel_ptr(x, y), &mask, n, 0, spotlight_alpha);
+            // All rows in this band share the same binary mask. Blend
+            // each solid span directly and leave holes untouched.
+            var runs: usize = 0;
+            var i: usize = 0;
+            while (i < n) : (runs += 1) {
+                // Limit per-row calls for fragmented masks. Blend only the
+                // untouched suffix so no pixel gets dimmed twice.
+                if (bottom - y <= 2 or runs == 8) {
+                    var row = y;
+                    while (row < bottom) : (row += 1)
+                        pixel.blend_mask_span(surf.pixel_ptr(x + @as(i32, @intCast(i)), row), mask[i..].ptr, n - i, 0, spotlight_alpha);
+                    break;
+                }
+                while (i < n and mask[i] == 0) i += 1;
+                const start = i;
+                while (i < n and mask[i] != 0) i += 1;
+                if (i == start) break;
+                var row = y;
+                while (row < bottom) : (row += 1)
+                    pixel.blend_solid_span(surf.pixel_ptr(x + @as(i32, @intCast(start)), row), i - start, 0, spotlight_alpha);
             }
+            y = bottom;
         }
         x = right;
     }

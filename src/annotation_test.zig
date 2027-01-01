@@ -1164,3 +1164,99 @@ test "Ctrl drags a fresh shaft and Alt keeps the next stroke separate" {
     try equal(3, s.annotations.items.items.len);
     try equal(Tool.line, s.annotations.items.items[1].tool);
 }
+
+test "quarter turn crops match the sampler with padding, clipping and partial output" {
+    const Rotation = @import("graphics/transform.zig").Rotation;
+    const move = @import("capture/desktop.zig").move;
+    const full = types.Rect{ .right = 48, .bottom = 43 };
+    var input: [48 * 43]u32 = undefined;
+    for (&input, 0..) |*v, i| v.* = @intCast(i);
+    var out: [43 * 43]u32 = undefined;
+    for ([_]f32{ std.math.pi / 2.0, -std.math.pi / 2.0 }) |angle| {
+        const rotation = Rotation.from_angle(angle, .{});
+        for ([_]i32{ 1, 3, 4, 31, 32, 39 }) |width| {
+            const left = 24 - @divTrunc(width, 2);
+            for ([_]types.Rect{ full, .{ .right = 36, .bottom = 43 }, move(full, -100, -100) }) |bounds| {
+                const rect = move(.{ .left = left, .top = 4, .right = left + width, .bottom = 39 }, bounds.left, bounds.top);
+                const area = rotation.bounds(rect, bounds);
+                for ([_]usize{ 0, 1 }) |skip| {
+                    const pixels = out[0 .. @as(usize, @intCast(width * 35)) - skip];
+                    rotation.crop_rows(rect, area, &input, 48, pixels);
+                    for (pixels, 0..) |v, i| {
+                        const w: usize = @intCast(width);
+                        const p = rotation.sample(rect, area, @intCast(i % w), @intCast(i / w));
+                        try equal(input[p.indices(48)[0]], v);
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "overlapping spotlight holes preserve padded rows and premultiplied alpha" {
+    const draw = @import("graphics/draw.zig");
+    const Holes = struct {
+        i: usize = 0,
+        pub fn next(self: *@This()) ?types.Rect {
+            const holes = [_]types.Rect{
+                .{ .left = -4, .right = 23, .top = 4, .bottom = 8 },
+                .{ .left = 15, .right = 32, .top = 5, .bottom = 10 },
+                .{ .left = 36, .right = 40, .top = 5, .bottom = 9 },
+            };
+            if (self.i == holes.len) return null;
+            defer self.i += 1;
+            return holes[self.i];
+        }
+    };
+    var pixels: [64 * 12]u32 = @splat(0x7f654321);
+    const clip = types.Rect{ .left = 1, .top = 2, .right = 60, .bottom = 11 };
+    draw.draw_spotlight(&.{ .pixels = &pixels, .stride = 64, .clip = clip }, Holes{});
+    var blended = [1]u32{0x7f654321};
+    @import("graphics/cpu.zig").snip_scalar_blend_mask_span(&blended, &.{255}, 1, 0, draw.spotlight_alpha);
+    for (pixels, 0..) |v, i| {
+        const x: i32 = @intCast(i % 64);
+        const y: i32 = @intCast(i / 64);
+        var dim = clip.contains(x, y);
+        var it = Holes{};
+        while (it.next()) |hole| {
+            if (hole.contains(x, y)) dim = false;
+        }
+        try equal(if (dim) blended[0] else @as(u32, 0x7f654321), v);
+    }
+}
+
+test "fragmented spotlight rows dim every exposed pixel exactly once" {
+    const draw = @import("graphics/draw.zig");
+    const Stripes = struct {
+        x: i32 = 1,
+        pub fn next(self: *@This()) ?types.Rect {
+            if (self.x >= 64) return null;
+            defer self.x += 2;
+            return .{ .left = self.x, .right = self.x + 1, .bottom = 5 };
+        }
+    };
+    var pixels: [64 * 5]u32 = @splat(0xffffffff);
+    draw.draw_spotlight(&.{ .pixels = &pixels, .stride = 64, .clip = .{ .right = 64, .bottom = 5 } }, Stripes{});
+    var dim = [1]u32{0xffffffff};
+    @import("graphics/cpu.zig").snip_scalar_blend_mask_span(&dim, &.{255}, 1, 0, draw.spotlight_alpha);
+    for (pixels, 0..) |v, i| try equal(if (i % 2 == 0) dim[0] else @as(u32, 0xffffffff), v);
+}
+
+test "HDR Sub filter matches per-pixel encoding across flat runs, changes and row padding" {
+    const hdr = @import("graphics/hdr.zig");
+    var raw: [3 * 76 + 1]u16 = undefined;
+    for (raw[1..], 0..) |*v, i| {
+        const x = i / 4 % 19;
+        const y = i / 76;
+        v.* = if (i % 4 != y) 0x3c00 else if (x < 12 or x % 2 == 0) 0x4000 else 0x4400;
+    }
+    const d = types.Display{ .pixel_width = 17, .pixel_height = 3, .hdr_stride_pixels = 19, .hdr_white = 2, .hdr_rgba16f = raw[1..].ptr };
+    const rect = types.Rect{ .right = 17, .bottom = 3 };
+    const alloc = std.testing.allocator;
+    const plain = try hdr.encode(alloc, &d, rect, .{}, null);
+    defer alloc.free(plain);
+    const transparent: [17 * 3]u32 = @splat(0);
+    const layered = try hdr.encode(alloc, &d, rect, .{}, &transparent);
+    defer alloc.free(layered);
+    try std.testing.expectEqualSlices(u8, plain, layered);
+}

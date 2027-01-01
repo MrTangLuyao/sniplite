@@ -118,7 +118,18 @@ pub const Rotation = struct {
 
     pub fn crop_rows(self: Rotation, rect: Rect, area: Rect, input: []const u32, stride: usize, output: []u32) void {
         const w: usize = @intCast(rect.width());
-        if (w == 0) return;
+        if (w == 0 or output.len == 0) return;
+        // Only transpose a complete footprint. At negative half coordinates
+        // sample_at rounds away from zero, which can duplicate edge pixels.
+        if (self.c == 0 and area.left >= 0 and area.top >= 0 and
+            area.width() == rect.height() and area.height() == rect.width() and
+            output.len == w * @as(usize, @intCast(rect.height())) and area.equals(self.bounds(rect, area)))
+        {
+            const width: usize = @intCast(area.width());
+            std.debug.assert(stride >= width and input.len >= (w - 1) * stride + width);
+            rotate_quarter(output.ptr, input.ptr, width, w, stride, self.s < 0);
+            return;
+        }
         const V = @Vector(4, f32);
         var pos: usize = 0;
         var y: i32 = 0;
@@ -170,3 +181,65 @@ pub const Sample = struct {
         return t + (b - t) * p.fy;
     }
 };
+
+const Row = @Vector(4, u32);
+
+fn load(src: [*]const u32) Row {
+    return src[0..4].*;
+}
+
+fn store(dst: [*]u32, row: Row) void {
+    dst[0..4].* = row;
+}
+
+// Transpose 4x4 blocks in registers. Tile the larger surface to keep both
+// read and write streams local, then handle any final rows and columns.
+pub fn rotate_quarter(dst: [*]u32, src: [*]const u32, w: usize, h: usize, stride: usize, clockwise: bool) void {
+    var top: usize = 0;
+    while (top < h) : (top += 32) {
+        var left: usize = 0;
+        while (left < w) : (left += 32) {
+            const bottom = @min(top + 32, h);
+            const right = @min(left + 32, w);
+            var y = top;
+            while (y + 4 <= bottom) : (y += 4) {
+                var x = left;
+                while (x + 4 <= right) : (x += 4) {
+                    const a = load(src + y * stride + x);
+                    const b = load(src + (y + 1) * stride + x);
+                    const c = load(src + (y + 2) * stride + x);
+                    const d = load(src + (y + 3) * stride + x);
+                    const ab = @shuffle(u32, a, b, [4]i32{ 0, -1, 1, -2 });
+                    const cd = @shuffle(u32, c, d, [4]i32{ 0, -1, 1, -2 });
+                    const ef = @shuffle(u32, a, b, [4]i32{ 2, -3, 3, -4 });
+                    const gh = @shuffle(u32, c, d, [4]i32{ 2, -3, 3, -4 });
+                    if (clockwise) {
+                        const out = dst + x * h + (h - 4 - y);
+                        store(out, @shuffle(u32, ab, cd, [4]i32{ -2, -1, 1, 0 }));
+                        store(out + h, @shuffle(u32, ab, cd, [4]i32{ -4, -3, 3, 2 }));
+                        store(out + h * 2, @shuffle(u32, ef, gh, [4]i32{ -2, -1, 1, 0 }));
+                        store(out + h * 3, @shuffle(u32, ef, gh, [4]i32{ -4, -3, 3, 2 }));
+                    } else {
+                        const out = dst + (w - 4 - x) * h + y;
+                        store(out + h * 3, @shuffle(u32, ab, cd, [4]i32{ 0, 1, -1, -2 }));
+                        store(out + h * 2, @shuffle(u32, ab, cd, [4]i32{ 2, 3, -3, -4 }));
+                        store(out + h, @shuffle(u32, ef, gh, [4]i32{ 0, 1, -1, -2 }));
+                        store(out, @shuffle(u32, ef, gh, [4]i32{ 2, 3, -3, -4 }));
+                    }
+                }
+                for (x..right) |xx| {
+                    for (y..y + 4) |yy| {
+                        const i = if (clockwise) xx * h + (h - 1 - yy) else (w - 1 - xx) * h + yy;
+                        dst[i] = src[yy * stride + xx];
+                    }
+                }
+            }
+            for (y..bottom) |yy| {
+                for (left..right) |xx| {
+                    const i = if (clockwise) xx * h + (h - 1 - yy) else (w - 1 - xx) * h + yy;
+                    dst[i] = src[yy * stride + xx];
+                }
+            }
+        }
+    }
+}

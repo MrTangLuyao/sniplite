@@ -227,6 +227,7 @@ pub const View = struct {
         if (!valid(area)) return error.InvalidCrop;
         const w: usize = @intCast(area.width());
         const h: usize = @intCast(area.height());
+        var single: ?struct { pixels: [*]const u16, stride: i32 } = null;
         var white: f32 = 0;
         if (!self.native_area.equals(area) or pin != null) {
             var extended = false;
@@ -237,7 +238,14 @@ pub const View = struct {
                 if (part.is_empty()) continue;
                 const r = move(part, -b.left, -b.top);
                 const d = self.map(i, r, true) orelse return error.NoPixels;
-                if (d.hdr_rgba16f == null) continue;
+                // A later overlapping display overwrites the earlier tile.
+                single = null;
+                const src = d.hdr_rgba16f orelse continue;
+                if (part.equals(area)) {
+                    const pitch: usize = @intCast(d.hdr_stride_pixels);
+                    const first = @as(usize, @intCast(r.top)) * pitch + @as(usize, @intCast(r.left));
+                    single = .{ .pixels = src + first * 4, .stride = d.hdr_stride_pixels };
+                }
                 if (white == 0) white = d.hdr_white else if (white != d.hdr_white) white = hdr.reference_white;
                 if (pin != null and !extended) extended = pin.?.inspect(d, r, b, true) != .ordinary;
             }
@@ -247,6 +255,16 @@ pub const View = struct {
             self.allocator.free(self.native);
             self.native = &.{};
             self.native_area = .{};
+            // The frozen panel remains mapped for the session. Consumers
+            // accept its original pitch, so a single tile needs no staging.
+            if (single) |tile| return .{
+                .pixel_width = area.width(),
+                .pixel_height = area.height(),
+                .is_hdr = true,
+                .hdr_rgba16f = tile.pixels,
+                .hdr_stride_pixels = tile.stride,
+                .hdr_white = white,
+            };
             const raw = try self.allocator.alloc(u16, w * h * 4);
             errdefer self.allocator.free(raw);
             const black = [4]u16{ 0, 0, 0, 0x3c00 };

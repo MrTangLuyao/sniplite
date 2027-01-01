@@ -460,13 +460,23 @@ pub fn encode(alloc: std.mem.Allocator, disp: *const types.Display, rect: types.
     for (0..height) |y| {
         const src = if (rotation.radians == 0) pixels[(first + y * pitch) * 4 ..] else pixels;
         var previous: [6]u8 = @splat(0);
-        for (0..width) |x| {
+        var x: usize = 0;
+        while (x < width) {
             const rgb = sample_rgb(pixels, src, pitch, rect, full, rotation, overlay, white, x, y);
             const wide = convert(rgb);
             var sample: [6]u8 = undefined;
             inline for (0..3) |c| std.mem.writeInt(u16, sample[2 * c ..][0..2], table.encode(wide[c]), .big);
             inline for (0..6) |c| row[1 + x * 6 + c] = sample[c] -% previous[c];
             previous = sample;
+            x += 1;
+            // Identical source texels produce zero Sub bytes. Skip PQ and
+            // color conversion for flat UI runs without crossing rows.
+            if (rotation.radians == 0 and overlay == null) {
+                const texels: [*]align(2) const u64 = @ptrCast(src);
+                const start = x;
+                while (x < width and texels[x] == texels[start - 1]) x += 1;
+                if (x != start) @memset(row[1 + start * 6 .. 1 + x * 6], 0);
+            }
         }
         try compressor.write(row);
     }
