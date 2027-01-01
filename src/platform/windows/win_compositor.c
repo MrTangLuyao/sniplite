@@ -184,7 +184,8 @@ static void composite_rect(win_display_slot_t *slot, snip_rect_t dirty, uint32_t
     if (width == stride && width == pitch) { span *= rows; rows = 1; }
     for (size_t i = 0; i < rows; i++) {
         uint32_t *dst = output + i * pitch;
-        if (first == SNIP_LAYER_FRAME_TOP) snip_core_dim_row(dst, base + i * stride, span);
+        if (slot->editor_dib && !slot->layers[SNIP_LAYER_BACKGROUND].visible) memset(dst, 0, span * sizeof(uint32_t));
+        else if (first == SNIP_LAYER_FRAME_TOP) snip_core_dim_row(dst, base + i * stride, span);
         else memcpy(dst, base + i * stride, span * sizeof(uint32_t));
     }
 

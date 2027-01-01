@@ -8,6 +8,7 @@
 - Improve scrolling capture in older Windows apps at high DPI and keep completed rows available when the source disappears. (@takenroot, #181)
 - Optionally recognize hand-drawn shapes and two-stroke arrows while preserving the one-second drawing interval. (@skylineneon, #182)
 - Merge pins in rows, columns or grids from the pin menu, CLI or MCP, preserving HDR highlights. (@skylineneon, #184)
+- Cut horizontal or vertical strips from a capture and undo or redo each cut. (@skylineneon, #183)
 
 ## [2.0]
 
