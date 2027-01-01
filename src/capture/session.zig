@@ -38,7 +38,7 @@ const DIM_PREMUL_BGRA: u32 = 0x70000000;
 
 // An entry point chooses one purpose before the host presents frame one.
 // Committing a selection consumes it. Interrupting a drag keeps it.
-pub const Intent = enum { edit, picker, copy, record, gif, long, ocr_show, ocr_copy };
+pub const Intent = enum { edit, picker, copy, pin, record, gif, long, ocr_show, ocr_copy };
 
 const Phase = enum {
     idle,
@@ -1104,6 +1104,7 @@ pub const OverlaySession = struct {
         switch (intent) {
             .edit, .picker => {},
             .copy => self.finish_copy(.interactive),
+            .pin => self.finish_pin(),
             .gif, .record => self.finish_record(intent == .gif or self.cfg.rec_format == .gif),
             .long => self.finish_long_capture(),
             .ocr_show, .ocr_copy => self.finish_ocr(intent == .ocr_copy),

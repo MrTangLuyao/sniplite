@@ -177,7 +177,7 @@ static NSString *cli_version(void) {
 
 static NSDictionary *cli_status(void) {
     static const char *names[] = {"capture", "copy", "quick", "pin", "toggle_pins", "picker", "record",
-                                  "ocr", "ocr_copy", "long", "window", "size", "restore"};
+                                  "ocr", "ocr_copy", "long", "window", "size", "restore", "capture_pin"};
     NSMutableDictionary *keys = [NSMutableDictionary dictionary];
     bool released = g_hotkeys_disabled || g_yielding || snip_core_is_capturing() || cli_once ||
                     snip_core_prefs_recording_key();

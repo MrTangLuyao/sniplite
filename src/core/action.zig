@@ -23,6 +23,7 @@ pub const Action = enum(c_int) {
     close_pins = 15,
     size_capture = 16,
     restore_pin = 17,
+    capture_pin = 18,
 };
 
 // Shared by the capture overlay and both native history windows.
@@ -40,7 +41,7 @@ pub fn history_direction(key: u32, modifiers: u32) i32 {
     };
 }
 
-pub const HOTKEY_COUNT = 13;
+pub const HOTKEY_COUNT = 14;
 pub const TemporaryKeys = [HOTKEY_COUNT][32]u8;
 
 pub const HotkeySlot = enum(usize) {
@@ -57,6 +58,7 @@ pub const HotkeySlot = enum(usize) {
     save_window = 10,
     size_capture = 11,
     restore_pin = 12,
+    capture_pin = 13,
 
     // Editor shortcuts follow the global slots and remain optional.
     pub fn required(index: usize) bool {
@@ -108,6 +110,7 @@ pub const DEFAULT_HOTKEYS: [HOTKEY_COUNT][]const u8 = .{
     "Ctrl+Shift+R",
     "F4",
     "Shift+F4",
+    "None",
     "None",
     "None",
     "None",
@@ -337,5 +340,6 @@ pub fn command(slot: HotkeySlot) Action {
         .save_window => .save_window,
         .size_capture => .size_capture,
         .restore_pin => .restore_pin,
+        .capture_pin => .capture_pin,
     };
 }

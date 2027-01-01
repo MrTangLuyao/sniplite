@@ -49,10 +49,10 @@ const verbs = [std.meta.fieldNames(Verb).len][]const u8{
 };
 const pages = [_][]const u8{ "general", "capture", "pin", if (features.record) "record" else "", "picker", if (features.ocr) "ocr" else "", "hotkeys", "permissions", if (features.update) "update" else "", "about", if (features.ocr) "ocr-install" else "" };
 const keys = [_][]const u8{
-    "--hotkey",                                    "--copy-hotkey", "--quick-hotkey",                               "--pin-hotkey",
-    "--toggle-hotkey",                             "--pick-hotkey", if (features.record) "--record-hotkey" else "", if (features.ocr) "--ocr-hotkey" else "",
-    if (features.ocr) "--ocr-copy-hotkey" else "", "--long-hotkey", "--window-hotkey",                              "--size-hotkey",
-    "--restore-hotkey",
+    "--hotkey",                                    "--copy-hotkey",        "--quick-hotkey",                               "--pin-hotkey",
+    "--toggle-hotkey",                             "--pick-hotkey",        if (features.record) "--record-hotkey" else "", if (features.ocr) "--ocr-hotkey" else "",
+    if (features.ocr) "--ocr-copy-hotkey" else "", "--long-hotkey",        "--window-hotkey",                              "--size-hotkey",
+    "--restore-hotkey",                            "--capture-pin-hotkey",
 };
 
 pub const Draw = extern struct {

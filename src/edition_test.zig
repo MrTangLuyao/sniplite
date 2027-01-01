@@ -75,6 +75,21 @@ test "unavailable components have no settings, editor bindings or global hotkeys
     try expect(config.HotkeySlot.required(@backingInt(config.HotkeySlot.record)) == features.record);
 }
 
+test "capture and pin has an optional binding separate from pinning the clipboard" {
+    const cli = @import("core/cli.zig");
+    var req: cli.Request = undefined;
+    const args: []const [*:0]const u8 = &.{ "sniplite", "start", "--capture-pin-hotkey", "Alt+F3" };
+    inline for (.{ false, true }) |windows| {
+        try expect(cli.parse(windows, args, &req));
+        const slot = std.mem.indexOfScalar(i32, &req.keys, 3) orelse return error.MissingHotkey;
+        var cfg = config.Config{};
+        try equal("None", cfg.effective_key(null, slot));
+        ini.parse(&cfg, "[sniplite]\ncapture_pin_hotkey=Alt+F3\n");
+        try equal("Alt+F3", cfg.effective_key(null, slot));
+        try equal("F3", cfg.effective_key(null, @backingInt(config.HotkeySlot.pin)));
+    }
+}
+
 test "CLI notifications are opt-in and independent of the destination" {
     const cli = @import("core/cli.zig");
     var req: cli.Request = undefined;

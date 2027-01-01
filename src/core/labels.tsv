@@ -45,6 +45,7 @@ system_audio	System	系统音	系統音	システム	시스템	Système	System	S
 microphone	Mic	麦克风	麥克風	マイク	마이크	Micro	Mikro	Micro
 system_and_microphone	System and microphone	系统声音和麦克风	系統音訊和麥克風	システム音声とマイク	시스템 소리 및 마이크	Système et micro	System und Mikrofon	Sistema y micrófono
 # only shared
+capture_and_pin	Capture and pin	截屏并自动贴图	截圖並自動貼圖	キャプチャしてピン留め	캡처 후 자동 고정	Capturer et épingler	Aufnehmen und anheften	Capturar y fijar
 capture_and_copy	Capture and copy	截屏并自动复制	截圖並自動複製	キャプチャしてコピー	캡처 후 자동 복사	Capturer et copier	Aufnahme kopieren	Capturar y copiar
 save_full_screen	Quick capture	快速截屏	快速截圖	クイック撮影	빠른 캡처	Capture rapide	Schnellaufnahme	Captura rápida
 pin_clipboard	Pin	贴图	貼圖	ピン留め	고정	Épingler	Anheften	Fijar

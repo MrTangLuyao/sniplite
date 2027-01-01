@@ -13,7 +13,7 @@
 extern "C" {
 #endif
 
-#define SNIP_HOTKEY_COUNT 13
+#define SNIP_HOTKEY_COUNT 14
 int32_t snip_core_history_direction(uint32_t key, uint32_t modifiers);
 unsigned snip_core_history_mode(void);
 bool snip_core_mcp_enabled(void);
@@ -337,6 +337,7 @@ bool snip_core_pin_ocr(const uint32_t *pixels, int32_t width, int32_t height);
 #define SNIP_HOTKEY_WINDOW 10
 #define SNIP_HOTKEY_SIZE 11
 #define SNIP_HOTKEY_RESTORE 12
+#define SNIP_HOTKEY_CAPTURE_PIN 13
 typedef struct {
     uint32_t key;
     uint32_t modifiers;

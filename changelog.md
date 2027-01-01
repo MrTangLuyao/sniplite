@@ -12,6 +12,7 @@
 - Translate text directly on the captured image. (@lanmachong, #195)
 - Improve short scrolling captures with a moving scrollbar. (@TheCryGirl, #196)
 - Allow scrolling capture to start in manual mode with `auto_scroll=0`. (@TheCryGirl, #197)
+- Add an optional shortcut to pin a region immediately after selection. (@TheCryGirl, #198)
 
 ## [2.0]
 

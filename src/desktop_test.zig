@@ -655,6 +655,32 @@ test "mixed pins retain native highlights, SDR color, white gaps and source orde
     try std.testing.expectEqualSlices(u16, &native, raw[4..8]);
 }
 
+test "capture and pin waits for the selection and leaves cancellation alone" {
+    const app = @import("core/app.zig");
+    const Host = struct {
+        fn pin(ctx: ?*anyopaque, index: i32, box: Rect, _: [*]const u32, _: i32, _: i32, _: i32) callconv(.c) bool {
+            Fixture.record(ctx, index, box, false);
+            return true;
+        }
+    };
+    var f = Fixture{};
+    var state = app.CoreState{ .platform = f.platform(), .cfg = .{}, .schema_builder = .{}, .prefs = undefined, .session = undefined };
+    state.platform.pin_create = Host.pin;
+    state.session = Session.init(alloc, &state.platform, &state.cfg);
+    defer state.session.deinit();
+    const slot = 13;
+    app.hotkey(&state, slot);
+    try expect(state.session.is_active() and f.seen == 0);
+    state.session.cancel();
+    try expect(!state.session.is_active() and f.seen == 0);
+    app.hotkey(&state, slot);
+    pointer(&state.session, 0, .down, 48, 42);
+    try expect(f.seen == 0);
+    pointer(&state.session, 1, .up, 79, 89);
+    try expect(!state.session.is_active() and f.seen == 1);
+    try expect(f.box.equals(mixed));
+}
+
 test "only a successfully created pin marks its screenshot as the source" {
     const Host = struct {
         fn pin(ctx: ?*anyopaque, _: i32, _: Rect, _: [*]const u32, _: i32, _: i32, _: i32) callconv(.c) bool {

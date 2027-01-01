@@ -32,9 +32,9 @@ const filenames = Words.init(&.{
     "yyyyMMddHHmmss",
 });
 const hotkeys = [config.HOTKEY_COUNT]Text{
-    "hotkey",        "copy_hotkey",   "quick_hotkey",   "pin_hotkey",      "toggle_hotkey",
-    "pick_hotkey",   "record_hotkey", "ocr_hotkey",     "ocr_copy_hotkey", "long_hotkey",
-    "window_hotkey", "size_hotkey",   "restore_hotkey",
+    "hotkey",        "copy_hotkey",   "quick_hotkey",   "pin_hotkey",         "toggle_hotkey",
+    "pick_hotkey",   "record_hotkey", "ocr_hotkey",     "ocr_copy_hotkey",    "long_hotkey",
+    "window_hotkey", "size_hotkey",   "restore_hotkey", "capture_pin_hotkey",
 };
 
 const Key = enum(u8) {
