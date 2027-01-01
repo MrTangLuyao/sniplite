@@ -51,7 +51,7 @@ fn drag(s: *Session, x: i32, y: i32, dx: i32, dy: i32, mods: u32) void {
 }
 
 test "drag an older line with another tool, undo once, then draw across the same line" {
-    var cfg = config.Config{};
+    var cfg = config.Config{ .smart_shapes = false };
     var s = editor(&cfg, .line);
     defer s.deinit();
     drag(&s, 100, 200, 250, 0, 0);
@@ -171,7 +171,7 @@ test "Alt selects text instead of moving it, switches caret and creates text onl
 
 test "all drawing tools grab an existing object by default and bypass it with Alt" {
     for ([_]Tool{ .rect, .ellipse, .star, .line, .arrow, .pen, .marker, .spot, .mosaic, .lens, .number }) |tool| {
-        var cfg = config.Config{};
+        var cfg = config.Config{ .smart_shapes = false };
         var s = editor(&cfg, .line);
         defer s.deinit();
         drag(&s, 160, 220, 300, 0, 0);

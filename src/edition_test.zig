@@ -210,14 +210,14 @@ test "disk history defaults on independently of legacy persistence and the maste
     }
 }
 
-test "smart shapes is opt-in and survives a settings round trip" {
+test "smart shapes starts enabled and saves an explicit opt-out" {
     const original = config.Config{};
-    try expect(!original.smart_shapes);
+    try expect(original.smart_shapes);
     var cfg = original;
-    cfg.smart_shapes = true;
+    cfg.smart_shapes = false;
     var bytes: [8192]u8 = undefined;
     const output = try ini.merge(&cfg, &original, "", &bytes);
     var loaded = config.Config{};
     ini.parse(&loaded, output);
-    try expect(loaded.smart_shapes);
+    try expect(!loaded.smart_shapes);
 }
