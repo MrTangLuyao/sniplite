@@ -109,10 +109,10 @@ fn read_table(io: Io, arena: mem.Allocator, path: []const u8, keyed: bool, skipp
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const all = try init.minimal.args.toSlice(arena);
-    if (all.len < 5) return error.ExpectedSharedNativeAndOutputPaths;
-    var n: usize = 5;
+    if (all.len < 6) return error.ExpectedSharedNativeAndOutputPaths;
+    var n: usize = 6;
     while (n < all.len and mem.startsWith(u8, all[n], "--without-")) n += 1;
-    const skipped = all[5..n];
+    const skipped = all[6..n];
     const args = all;
     if (all.len > n + 1) return error.ExpectedSharedNativeAndOutputPaths;
     const shared = try read_table(init.io, arena, args[1], true, skipped);
@@ -173,6 +173,16 @@ pub fn main(init: std.process.Init) !void {
         \\pub const packed_text = @embedFile("labels.zlib");
         \\
     , .{ shared.len, shared.len + native.len, size });
+    // Keep optional C schema strings separate. Native hosts that draw their
+    // own settings can discard the entire snapshot with its translations.
+    const schema = try read_table(init.io, arena, args[5], true, skipped);
+    try output.writer.writeAll("pub const schema = struct {\n");
+    for (schema) |row| {
+        try output.writer.print("pub const {s} = [_][*:0]const u8{{", .{row.key});
+        for (row.text) |value| try output.writer.print("\"{f}\",", .{std.zig.fmtString(value)});
+        try output.writer.writeAll("};\n");
+    }
+    try output.writer.writeAll("};\n");
     try Io.Dir.cwd().writeFile(init.io, .{ .sub_path = args[3], .data = output.written() });
     try Io.Dir.cwd().writeFile(init.io, .{ .sub_path = args[4], .data = compressed.written() });
 }

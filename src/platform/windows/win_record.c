@@ -77,7 +77,6 @@ static const GUID k_iid_mmdev = {0xa95664d2, 0x9614, 0x4f35, {0xa7, 0x46, 0xde, 
 static const GUID k_iid_ac = {0x1cb9ad4c, 0xdbfa, 0x4c32, {0xb1, 0x78, 0xc2, 0xf5, 0x68, 0xa7, 0x03, 0xb2}};
 static const GUID k_iid_acc = {0xc8adbd64, 0xe71e, 0x48a0, {0xa4, 0xde, 0x18, 0x5c, 0x39, 0x5c, 0xd3, 0x17}};
 static const GUID k_sub_float = {0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
-static const GUID k_sub_pcm = {0x00000001, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
 
 static const GUID k_clsid_wic = {0xcacaf262, 0x9370, 0x4615, {0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a}};
 static const GUID k_iid_wic = {0xec5ec8a9, 0xc395, 0x4314, {0x9c, 0x77, 0x54, 0xd7, 0xa9, 0x35, 0xff, 0x70}};
@@ -1094,7 +1093,7 @@ static bool rec_aud_src_open(Rec *r, RecAudSrc *s, IMMDeviceEnumerator *en, bool
         if (!memcmp(&ex->SubFormat, &k_sub_float, sizeof(GUID)) && wf->wBitsPerSample == 32) {
             s->is_float = true;
             fmt_ok = true;
-        } else if (!memcmp(&ex->SubFormat, &k_sub_pcm, sizeof(GUID)) && wf->wBitsPerSample == 16) {
+        } else if (!memcmp(&ex->SubFormat, &k_fmt_pcm, sizeof(GUID)) && wf->wBitsPerSample == 16) {
             s->is_float = false;
             fmt_ok = true;
         }
@@ -1471,10 +1470,37 @@ static HRESULT rec_hdr_type(IMFMediaType *type, bool encoded)
     return hr;
 }
 
+/* The input and output of the encoder share a frame layout and colour space. */
+static HRESULT rec_video_type(Rec *r, IMFMediaType *type, bool encoded, UINT32 bitrate)
+{
+    const GUID *subtype;
+    if (encoded)
+        subtype = r->hdr ? &k_fmt_hevc : r->format == REC_FORMAT_WMV ? &k_fmt_wmv3 : &k_fmt_h264;
+    else
+        subtype = r->hdr ? &k_fmt_p010 : &k_fmt_nv12;
+    IMFMediaType_SetGUID(type, &k_mt_major, &k_mt_video);
+    IMFMediaType_SetGUID(type, &k_mt_subtype, subtype);
+    if (encoded) {
+        HRESULT hr = IMFMediaType_SetUINT32(type, &k_mt_bitrate, bitrate);
+        if (FAILED(hr)) return hr;
+    }
+    IMFMediaType_SetUINT32(type, &k_mt_interlace, 2);
+    if (!encoded) {
+        IMFMediaType_SetUINT32(type, &k_mt_stride, (UINT32)r->out_w * (r->hdr ? 2 : 1));
+        IMFMediaType_SetUINT32(type, &k_mt_indep, 1);
+        IMFMediaType_SetUINT32(type, &k_mt_fixed, 1);
+    }
+    const UINT32 matrix = r->hdr ? MFVideoTransferMatrix_BT2020_10 : rec_matrix(r)->id;
+    IMFMediaType_SetUINT64(type, &k_mt_frame_size, ((UINT64)r->out_w << 32) | (UINT32)r->out_h);
+    IMFMediaType_SetUINT64(type, &k_mt_frame_rate, ((UINT64)r->fps << 32) | 1);
+    IMFMediaType_SetUINT64(type, &k_mt_par, (1ULL << 32) | 1);
+    IMFMediaType_SetUINT32(type, &k_mt_yuv_matrix, matrix);
+    IMFMediaType_SetUINT32(type, &k_mt_nominal_range, MFNominalRange_16_235);
+    return r->hdr ? rec_hdr_type(type, encoded) : S_OK;
+}
+
 static HRESULT rec_prepare_video(Rec *r, const WCHAR *path, RecOptions options)
 {
-    int fps = r->fps;
-    const UINT32 matrix = r->hdr ? MFVideoTransferMatrix_BT2020_10 : rec_matrix(r)->id;
     IMFAttributes *attrs = NULL;
     IMFMediaType *vout = NULL, *vin = NULL;
     if (r->create_attributes && SUCCEEDED(r->create_attributes(&attrs, 2))) {
@@ -1491,18 +1517,8 @@ static HRESULT rec_prepare_video(Rec *r, const WCHAR *path, RecOptions options)
     hr = r->create_media_type(&vout);
     if (FAILED(hr))
         goto done;
-    IMFMediaType_SetGUID(vout, &k_mt_major, &k_mt_video);
-    IMFMediaType_SetGUID(vout, &k_mt_subtype, r->hdr ? &k_fmt_hevc : r->format == REC_FORMAT_WMV ? &k_fmt_wmv3 : &k_fmt_h264);
-    hr = IMFMediaType_SetUINT32(vout, &k_mt_bitrate, options.bitrate);
-    if (FAILED(hr))
-        goto done;
-    IMFMediaType_SetUINT32(vout, &k_mt_interlace, 2);
-    IMFMediaType_SetUINT64(vout, &k_mt_frame_size, ((UINT64)r->out_w << 32) | (UINT32)r->out_h);
-    IMFMediaType_SetUINT64(vout, &k_mt_frame_rate, ((UINT64)fps << 32) | 1);
-    IMFMediaType_SetUINT64(vout, &k_mt_par, (1ULL << 32) | 1);
-    IMFMediaType_SetUINT32(vout, &k_mt_yuv_matrix, matrix);
-    IMFMediaType_SetUINT32(vout, &k_mt_nominal_range, MFNominalRange_16_235);
-    if (r->hdr && FAILED(hr = rec_hdr_type(vout, true))) goto done;
+    hr = rec_video_type(r, vout, true, options.bitrate);
+    if (FAILED(hr)) goto done;
     hr = IMFSinkWriter_AddStream(r->writer, vout, &r->vstream);
     if (FAILED(hr))
         goto done;
@@ -1510,24 +1526,23 @@ static HRESULT rec_prepare_video(Rec *r, const WCHAR *path, RecOptions options)
     hr = r->create_media_type(&vin);
     if (FAILED(hr))
         goto done;
-    IMFMediaType_SetGUID(vin, &k_mt_major, &k_mt_video);
-    IMFMediaType_SetGUID(vin, &k_mt_subtype, r->hdr ? &k_fmt_p010 : &k_fmt_nv12);
-    IMFMediaType_SetUINT32(vin, &k_mt_interlace, 2);
-    IMFMediaType_SetUINT32(vin, &k_mt_stride, (UINT32)r->out_w * (r->hdr ? 2 : 1));
-    IMFMediaType_SetUINT32(vin, &k_mt_indep, 1);
-    IMFMediaType_SetUINT32(vin, &k_mt_fixed, 1);
-    IMFMediaType_SetUINT64(vin, &k_mt_frame_size, ((UINT64)r->out_w << 32) | (UINT32)r->out_h);
-    IMFMediaType_SetUINT64(vin, &k_mt_frame_rate, ((UINT64)fps << 32) | 1);
-    IMFMediaType_SetUINT64(vin, &k_mt_par, (1ULL << 32) | 1);
-    IMFMediaType_SetUINT32(vin, &k_mt_yuv_matrix, matrix);
-    IMFMediaType_SetUINT32(vin, &k_mt_nominal_range, MFNominalRange_16_235);
-    if (r->hdr && FAILED(hr = rec_hdr_type(vin, false))) goto done;
+    hr = rec_video_type(r, vin, false, 0);
+    if (FAILED(hr)) goto done;
     hr = rec_set_video_input(r, vin);
 done:
     if (vin) IMFMediaType_Release(vin);
     if (vout) IMFMediaType_Release(vout);
     if (FAILED(hr)) rec_release_writer(r);
     return hr;
+}
+
+static void rec_audio_type(IMFMediaType *type, const GUID *subtype)
+{
+    IMFMediaType_SetGUID(type, &k_mt_major, &k_mt_audio);
+    IMFMediaType_SetGUID(type, &k_mt_subtype, subtype);
+    IMFMediaType_SetUINT32(type, &k_mt_aud_ch, 2);
+    IMFMediaType_SetUINT32(type, &k_mt_aud_rate, REC_AUD_RATE);
+    IMFMediaType_SetUINT32(type, &k_mt_aud_bits, 16);
 }
 
 static HRESULT rec_open_writer_try(Rec *r, const WCHAR *path, RecOptions options, bool with_audio)
@@ -1539,11 +1554,7 @@ static HRESULT rec_open_writer_try(Rec *r, const WCHAR *path, RecOptions options
         hr = r->create_media_type(&aout);
         if (FAILED(hr))
             goto done;
-        IMFMediaType_SetGUID(aout, &k_mt_major, &k_mt_audio);
-        IMFMediaType_SetGUID(aout, &k_mt_subtype, &k_fmt_aac);
-        IMFMediaType_SetUINT32(aout, &k_mt_aud_ch, 2);
-        IMFMediaType_SetUINT32(aout, &k_mt_aud_rate, REC_AUD_RATE);
-        IMFMediaType_SetUINT32(aout, &k_mt_aud_bits, 16);
+        rec_audio_type(aout, &k_fmt_aac);
         IMFMediaType_SetUINT32(aout, &k_mt_aud_avg, 24000); /* 192 kbps */
         IMFMediaType_SetUINT32(aout, &k_mt_aac_pt, 0);
         hr = IMFSinkWriter_AddStream(r->writer, aout, &r->astream);
@@ -1553,11 +1564,7 @@ static HRESULT rec_open_writer_try(Rec *r, const WCHAR *path, RecOptions options
         hr = r->create_media_type(&ain);
         if (FAILED(hr))
             goto done;
-        IMFMediaType_SetGUID(ain, &k_mt_major, &k_mt_audio);
-        IMFMediaType_SetGUID(ain, &k_mt_subtype, &k_fmt_pcm);
-        IMFMediaType_SetUINT32(ain, &k_mt_aud_ch, 2);
-        IMFMediaType_SetUINT32(ain, &k_mt_aud_rate, REC_AUD_RATE);
-        IMFMediaType_SetUINT32(ain, &k_mt_aud_bits, 16);
+        rec_audio_type(ain, &k_fmt_pcm);
         IMFMediaType_SetUINT32(ain, &k_mt_aud_align, 4);
         IMFMediaType_SetUINT32(ain, &k_mt_aud_avg, REC_AUD_RATE * 4);
         hr = IMFSinkWriter_SetInputMediaType(r->writer, r->astream, ain, NULL);
@@ -1938,6 +1945,7 @@ static bool rec_probe_hdr(Rec *r, const WCHAR *path, RecOptions options)
     return true;
 }
 
+/* Final teardown. No fields of this recording are reused after closing. */
 static HRESULT rec_close(Rec *r, const WCHAR *path)
 {
     HRESULT result = S_OK;
@@ -1960,10 +1968,9 @@ static HRESULT rec_close(Rec *r, const WCHAR *path)
             }
         }
         IWICBitmapEncoder_Release(r->genc);
-        r->genc = NULL;
     }
-    if (r->gstream) { IWICStream_Release(r->gstream); r->gstream = NULL; }
-    if (r->wic) { IWICImagingFactory_Release(r->wic); r->wic = NULL; }
+    if (r->gstream) IWICStream_Release(r->gstream);
+    if (r->wic) IWICImagingFactory_Release(r->wic);
     rec_aud_src_close(&r->aud_sys);
     rec_aud_src_close(&r->aud_mic);
     rec_release_display(r);
@@ -1975,18 +1982,12 @@ static HRESULT rec_close(Rec *r, const WCHAR *path)
     mem_free(r->gif_tile);
     mem_free(r->gif_map);
     if (r->video) IMFMediaBuffer_Release(r->video);
-    r->scratch = r->gif_pending = NULL;
-    r->gif_tile = r->gif_map = NULL;
-    r->gif_tile_cap = 0;
-    r->video = NULL;
     rec_cursor_clear(&r->cur);
     if (r->mf_started && r->mf_shutdown) r->mf_shutdown();
     if (r->com_owned && r->co_uninit) r->co_uninit();
-    if (r->mfreadwrite) FreeLibrary(r->mfreadwrite);
-    if (r->mfplat) FreeLibrary(r->mfplat);
-    if (r->d3d11) FreeLibrary(r->d3d11);
-    if (r->dxgi) FreeLibrary(r->dxgi);
-    if (r->ole32) FreeLibrary(r->ole32);
+    const HMODULE modules[] = {r->mfreadwrite, r->mfplat, r->d3d11, r->dxgi, r->ole32};
+    for (size_t i = 0; i < ARRAYSIZE(modules); ++i)
+        if (modules[i]) FreeLibrary(modules[i]);
     return result;
 }
 

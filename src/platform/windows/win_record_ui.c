@@ -79,11 +79,9 @@ void win_record_sync_pause(bool allowed) {
 }
 
 static void win_rec_cleanup(void) {
-    if (g_rec.worker) CloseHandle(g_rec.worker);
-    if (g_rec.params.begin) CloseHandle(g_rec.params.begin);
-    if (g_rec.stop) CloseHandle(g_rec.stop);
-    if (g_rec.pause) CloseHandle(g_rec.pause);
-    if (g_rec.changed) CloseHandle(g_rec.changed);
+    const HANDLE handles[] = {g_rec.worker, g_rec.params.begin, g_rec.stop, g_rec.pause, g_rec.changed};
+    for (size_t i = 0; i < ARRAYSIZE(handles); ++i)
+        if (handles[i]) CloseHandle(handles[i]);
     if (g_rec.pan) DestroyWindow(g_rec.pan);
     if (g_rec.popup) DestroyWindow(g_rec.popup);
     if (g_rec.guide_hwnd) DestroyWindow(g_rec.guide_hwnd);
@@ -207,10 +205,13 @@ static void rec_frame(void) {
         ShowWindow(hwnd, SW_HIDE);
         return;
     }
-    if (!edit && !(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT)) {
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | WS_EX_TRANSPARENT);
-        if (g_rec.stripe) DeleteObject(g_rec.stripe);
-        g_rec.stripe = NULL;
+    if (!edit) {
+        LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if (!(ex & WS_EX_TRANSPARENT)) {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_TRANSPARENT);
+            if (g_rec.stripe) DeleteObject(g_rec.stripe);
+            g_rec.stripe = NULL;
+        }
     }
     RECT r = g_rec.region, last = g_rec.frame;
     InflateRect(&r, t, t);
@@ -285,21 +286,25 @@ static int frame_edges(POINT p) {
 
 /* Moving a selection changes no artwork. Keep all surfaces intact and
  * submit their origins together, including the interior drag target. */
+static HDWP move_window(HDWP batch, HWND window, int x, int y) {
+    return DeferWindowPos(batch, window, NULL, x, y, 0, 0,
+                          SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER);
+}
+
 static bool move_region(void) {
     RECT r = g_rec.region;
-    UINT flags = SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER;
     HDWP batch = BeginDeferWindowPos(3);
     if (batch && g_rec.frame_style != SNIP_GUIDE_HIDDEN)
-        batch = DeferWindowPos(batch, g_rec.guide_hwnd, NULL, r.left - g_rec.frame_t, r.top - g_rec.frame_t, 0, 0, flags);
+        batch = move_window(batch, g_rec.guide_hwnd, r.left - g_rec.frame_t, r.top - g_rec.frame_t);
     if (batch && IsWindowVisible(g_rec.pan))
-        batch = DeferWindowPos(batch, g_rec.pan, NULL, r.left, r.top, 0, 0, flags);
+        batch = move_window(batch, g_rec.pan, r.left, r.top);
     if (batch && g_rec.bar.phase == SNIP_REC_COUNTDOWN) {
         POINT pos = countdown_position(px(92));
-        batch = DeferWindowPos(batch, g_rec.popup, NULL, pos.x, pos.y, 0, 0, flags);
+        batch = move_window(batch, g_rec.popup, pos.x, pos.y);
     } else if (batch && !g_rec.drag.placed) {
         snip_size_t size = snip_core_record_size(&g_rec.bar, g_rec.params.scale);
         POINT pos = bar_position(size.width, size.height);
-        batch = DeferWindowPos(batch, g_rec.bar_hwnd, NULL, pos.x, pos.y, 0, 0, flags);
+        batch = move_window(batch, g_rec.bar_hwnd, pos.x, pos.y);
     }
     if (!batch || !EndDeferWindowPos(batch)) return false;
     g_rec.frame = r;
@@ -968,6 +973,10 @@ static LRESULT CALLBACK rec_bar_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
+static HWND record_window(HINSTANCE instance, const WCHAR *name, DWORD style) {
+    return win_tool_popup(instance, NULL, name, L"", WS_EX_TOPMOST | WS_EX_NOACTIVATE | style, 0, 0);
+}
+
 static void present_record(win_context_t *win, RECT area, float scale, bool as_gif, bool automated) {
     if (area.right - area.left < 16 || area.bottom - area.top < 16) return;
     snip_settings_t prefs = snip_core_settings();
@@ -991,8 +1000,9 @@ static void present_record(win_context_t *win, RECT area, float scale, bool as_g
 
     static bool registered;
     if (!registered) {
+        HCURSOR arrow = LoadCursorW(NULL, IDC_ARROW);
         WNDCLASSEXW wc = { .cbSize=sizeof(wc), .hInstance=win->instance,
-            .hCursor=LoadCursorW(NULL, IDC_ARROW), .lpfnWndProc=rec_guide_proc,
+            .hCursor=arrow, .lpfnWndProc=rec_guide_proc,
             .lpszClassName=L"sniplite_next.rec_guide" };
         RegisterClassExW(&wc);
         wc.lpszClassName = L"sniplite_next.rec_pan";
@@ -1000,7 +1010,7 @@ static void present_record(win_context_t *win, RECT area, float scale, bool as_g
         wc.hbrBackground = GetStockObject(BLACK_BRUSH);
         RegisterClassExW(&wc);
         wc.hbrBackground = NULL;
-        wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+        wc.hCursor = arrow;
         wc.lpfnWndProc = rec_bar_proc;
         wc.lpszClassName = L"sniplite_next.rec_bar";
         RegisterClassExW(&wc);
@@ -1009,15 +1019,10 @@ static void present_record(win_context_t *win, RECT area, float scale, bool as_g
         RegisterClassExW(&wc);
         registered = true;
     }
-    DWORD ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-    g_rec.guide_hwnd = CreateWindowExW(ex | WS_EX_LAYERED, L"sniplite_next.rec_guide", L"", WS_POPUP,
-        0, 0, 1, 1, NULL, NULL, win->instance, NULL);
-    g_rec.pan = CreateWindowExW(ex | WS_EX_LAYERED, L"sniplite_next.rec_pan", L"", WS_POPUP,
-        0, 0, 1, 1, NULL, NULL, win->instance, NULL);
-    g_rec.bar_hwnd = CreateWindowExW(ex, L"sniplite_next.rec_bar", L"", WS_POPUP,
-        0, 0, 1, 1, NULL, NULL, win->instance, NULL);
-    g_rec.popup = CreateWindowExW(ex | WS_EX_LAYERED, L"sniplite_next.rec_popup", L"", WS_POPUP,
-        0, 0, 1, 1, NULL, NULL, win->instance, NULL);
+    g_rec.guide_hwnd = record_window(win->instance, L"sniplite_next.rec_guide", WS_EX_LAYERED);
+    g_rec.pan = record_window(win->instance, L"sniplite_next.rec_pan", WS_EX_LAYERED);
+    g_rec.bar_hwnd = record_window(win->instance, L"sniplite_next.rec_bar", 0);
+    g_rec.popup = record_window(win->instance, L"sniplite_next.rec_popup", WS_EX_LAYERED);
     if (!g_rec.guide_hwnd || !g_rec.bar_hwnd || !g_rec.popup) {
         win_rec_cleanup();
         return;

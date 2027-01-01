@@ -40,7 +40,20 @@ typedef void (*snip_ocr_lines_callback_t)(const snip_ocr_box_t *boxes,
                                           bool ok,
                                           void *user_data);
 
-/* Async callback delivering the answer of an HTTPS POST. The body is borrowed
+enum {
+    SNIP_HTTP_CHAT = 0, SNIP_HTTP_GOOGLE_WEB, SNIP_HTTP_GOOGLE, SNIP_HTTP_BING_PAGE,
+    SNIP_HTTP_BING_WEB, SNIP_HTTP_AZURE, SNIP_HTTP_DEEPL, SNIP_HTTP_MEMORY
+};
+
+/* Borrowed until dispatch returns. binding identifies the service that owns the sealed key. */
+typedef struct {
+    uint32_t mode;
+    const char *url, *binding, *key_hex, *region;
+    const uint8_t *body;
+    size_t len;
+} snip_http_request_t;
+
+/* Async callback delivering the HTTP response. The body is borrowed
  * for the duration of the call; status is the HTTP status, 0 when none came. */
 typedef void (*snip_http_callback_t)(const uint8_t *body,
                                      size_t len,
@@ -243,12 +256,14 @@ typedef struct {
     /* OCR with line places, for the translation over the picture. */
     bool (*ocr_lines_async)(void *context, const uint32_t *pixels_bgra, int32_t width, int32_t height,
                             int32_t stride_pixels, snip_ocr_lines_callback_t callback, void *user_data);
-    /* POST a JSON body to the user's translation service. key_hex is the DPAPI
-       blob from sniplite.ini; the host unseals it to form the Authorization header. */
-    bool (*http_post_async)(void *context, const char *url, const char *key_hex, const uint8_t *body, size_t len,
+    /* Copy the request before returning. Only the host handles plaintext keys. */
+    bool (*http_post_async)(void *context, const snip_http_request_t *request,
                             snip_http_callback_t callback, void *user_data);
     /* Show a short UTF-8 message on the overlay, as the OCR worker does. */
     void (*notice)(void *context, const char *text_utf8, size_t text_len, uint32_t duration_ms);
+    const uint16_t *(*pin_hdr_pixels)(void *context);
+    /* Cancel only the current translation. Complete its callback exactly once. */
+    void (*cancel_http)(void *context);
 } snip_platform_t;
 
 #ifdef __cplusplus

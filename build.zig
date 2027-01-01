@@ -112,8 +112,11 @@ fn add_edition(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bu
     generate.addFileArg(b.path(if (os_tag == .macos) "src/platform/macos/labels.tsv" else "src/platform/windows/labels.tsv"));
     const labels = b.createModule(.{ .root_source_file = generate.addOutputFileArg2("labels.zig", .{}) });
     _ = generate.addOutputFileArg2("labels.zlib", .{});
+    generate.addFileArg(b.path("src/ui/schema.tsv"));
     inline for (comptime std.meta.fieldNames(Features)) |name|
         if (!@field(features, name)) generate.addArg("--without-" ++ name);
+
+    generate.addArg(if (os_tag == .macos) "--without-windows" else "--without-macos");
 
     // Match the app bundle's deployment target even on newer build hosts.
     var app_target = target;
@@ -191,6 +194,7 @@ fn add_edition(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bu
         link.addFileInput(b.path("src/platform/macos/macos_platform.h"));
         link.addFileInput(b.path("src/platform/recall.h"));
         link.addFileInput(b.path("src/platform/notice.h"));
+        if (features.ocr) link.addFileInput(b.path("src/platform/translation.h"));
         link.addFileInput(b.path("src/platform/macos/macos_cli.m"));
         if (features.mcp) link.addFileInput(b.path("src/automation/stdio.h"));
         link.addArg("-lz");

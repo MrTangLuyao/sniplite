@@ -1,7 +1,7 @@
 #include "win_http.h"
+#include "../translation.h"
 #include <stdlib.h>
 #include <string.h>
-#include <wincrypt.h>
 
 /* An empty buffer requests only the first Location header. Never follow
  * redirects for metadata, and never allow an asset to downgrade to HTTP. */
@@ -90,216 +90,200 @@ bool win_ocr_download(HWND owner, bool base, BYTE *data, DWORD max, DWORD *size)
     return ok;
 }
 
-/* ---- Translation service requests ---------------------------------------- */
-
+/* Each translation has one worker reference and one UI reference.
+ * Replacing or cancelling a request releases the Zig context immediately.
+ * A worker finishing later can only signal the daemon, never the editor. */
 typedef struct win_http_job {
     HWND daemon;
+    HINTERNET session;
     snip_http_callback_t callback;
     void *user_data;
-    char *url;
-    char *key_hex;
-    uint8_t *body;
-    size_t len;
+    LONG refs, done, cancelled;
+    uint32_t mode;
+    char url[SNIP_HTTP_URL_CAP], binding[SNIP_HTTP_BINDING_CAP];
+    char key_hex[SNIP_HTTP_KEY_CAP], region[SNIP_HTTP_REGION_CAP];
+    size_t len, response_len;
     uint8_t *response;
-    size_t response_len;
     uint32_t status;
     bool ok;
-    LONG done;
+    uint8_t body[];
 } win_http_job_t;
 
-static char *dup_text(const char *text) {
-    size_t n = strlen(text);
-    char *copy = (char *)malloc(n + 1);
-    if (copy) memcpy(copy, text, n + 1);
-    return copy;
+static void release_job(win_http_job_t *job) {
+    if (InterlockedDecrement(&job->refs)) return;
+    if (job->session) WinHttpCloseHandle(job->session);
+    if (job->response) SecureZeroMemory(job->response, job->response_len);
+    free(job->response);
+    SecureZeroMemory(job, sizeof(*job) + job->len);
+    free(job);
 }
 
-static int hex_value(char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
+static bool cancelled(win_http_job_t *job) {
+    return InterlockedCompareExchange(&job->cancelled, 0, 0) != 0;
 }
 
-/* The key in sniplite.ini is a DPAPI blob sealed by the settings dialog,
- * bound to this Windows user with the same entropy the 1.x build used. */
-static bool unseal_key(const char *hex, WCHAR *plain, int cap) {
-    size_t n = strlen(hex);
-    if (!n || (n & 1) || n / 2 > 1024) return false;
-    BYTE blob[1024];
-    for (size_t i = 0; i < n / 2; i++) {
-        int hi = hex_value(hex[i * 2]), lo = hex_value(hex[i * 2 + 1]);
-        if (hi < 0 || lo < 0) return false;
-        blob[i] = (BYTE)(hi << 4 | lo);
-    }
-    DATA_BLOB in = {(DWORD)(n / 2), blob}, out = {0};
-    static const char entropy[] = "sniplite.translate";
-    DATA_BLOB ent = {sizeof(entropy) - 1, (BYTE *)(void *)entropy};
-    if (!CryptUnprotectData(&in, NULL, &ent, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &out)) return false;
-    int w = (int)(out.cbData / sizeof(WCHAR));
-    bool ok = w > 0 && w < cap;
-    if (ok) {
-        memcpy(plain, out.pbData, (size_t)w * sizeof(WCHAR));
-        plain[w] = 0;
-    }
-    SecureZeroMemory(out.pbData, out.cbData);
-    LocalFree(out.pbData);
-    return ok;
-}
-
-static bool prefix_ci(const WCHAR *s, const WCHAR *low) {
-    for (; *low; s++, low++) {
-        WCHAR c = *s;
-        if (c >= L'A' && c <= L'Z') c += L'a' - L'A';
-        if (c != *low) return false;
-    }
-    return true;
-}
-
-/* scheme://host[:port][/path]; a bare service root asks for the standard
- * chat endpoint, as the 1.x dialog allowed. */
-static bool split_url(const WCHAR *url, bool *secure, WCHAR *host, int hcap, INTERNET_PORT *port, WCHAR *path, int pcap) {
-    const WCHAR *p = url;
-    while (*p == L' ') p++;
-    if (prefix_ci(p, L"https://")) {
-        *secure = true;
-        *port = INTERNET_DEFAULT_HTTPS_PORT;
-        p += 8;
-    } else if (prefix_ci(p, L"http://")) {
-        *secure = false;
-        *port = INTERNET_DEFAULT_HTTP_PORT;
-        p += 7;
-    } else {
-        return false;
-    }
-    int n = 0;
-    while (*p && *p != L'/' && *p != L'?' && *p != L'#') {
-        if (*p == L':') {
-            p++;
-            int v = 0;
-            while (*p >= L'0' && *p <= L'9' && v <= 65535) v = v * 10 + (*p++ - L'0');
-            if (v <= 0 || v > 65535) return false;
-            *port = (INTERNET_PORT)v;
-            break;
+/* Never pass a partial page or incomplete JSON to a provider parser. */
+static bool read_response(win_http_job_t *job, HINTERNET req) {
+    const DWORD limit = job->mode == SNIP_HTTP_BING_PAGE ? 2u << 20 : 1u << 20;
+    DWORD cap = 0;
+    ULONGLONG start = GetTickCount64();
+    while (!cancelled(job) && GetTickCount64() - start < 60000) {
+        if (job->response_len == cap) {
+            if (cap == limit) {
+                BYTE extra;
+                DWORD got;
+                return WinHttpReadData(req, &extra, 1, &got) && !got;
+            }
+            cap = cap ? cap * 2 : 16384;
+            uint8_t *p = realloc(job->response, cap);
+            if (!p) return false;
+            job->response = p;
         }
-        if (*p == L' ' || n >= hcap - 1) return false;
-        host[n++] = *p++;
+        DWORD got;
+        if (!WinHttpReadData(req, job->response + job->response_len, cap - (DWORD)job->response_len, &got)) return false;
+        if (!got) return true;
+        job->response_len += got;
     }
-    host[n] = 0;
-    if (!n) return false;
-    if (!*p || (*p == L'/' && (p[1] == 0 || p[1] == L'?' || p[1] == L'#'))) lstrcpynW(path, L"/v1/chat/completions", pcap);
-    else lstrcpynW(path, p, pcap);
-    return true;
+    return false;
 }
 
 static void CALLBACK http_worker(PTP_CALLBACK_INSTANCE instance, void *context) {
     (void)instance;
-    win_http_job_t *job = (win_http_job_t *)context;
-    WCHAR url[1024], host[256], path[1024], key[512] = L"", headers[1024];
-    INTERNET_PORT port = 0;
-    bool secure = false;
-    if (!win_wide(job->url, url, ARRAYSIZE(url))) goto done;
-    if (!split_url(url, &secure, host, ARRAYSIZE(host), &port, path, ARRAYSIZE(path))) goto done;
-    if (job->key_hex && job->key_hex[0]) {
-        /* A sealed blob is the normal case; a plain key typed into the ini by
-         * hand still works. Either way it stays on this machine. */
-        if (!unseal_key(job->key_hex, key, ARRAYSIZE(key)) && !win_wide(job->key_hex, key, ARRAYSIZE(key))) goto done;
-        for (const WCHAR *k = key; *k; k++)
-            if (*k < L' ' || *k == 0x7F) goto done;
+    win_http_job_t *job = context;
+    HINTERNET conn = NULL, req = NULL;
+    WCHAR url[SNIP_HTTP_URL_CAP], host[SNIP_HTTP_BINDING_CAP], path[SNIP_HTTP_URL_CAP];
+    WCHAR key[512] = L"", headers[768] = L"";
+    URL_COMPONENTS parts = {.dwStructSize = sizeof(parts), .lpszHostName = host, .dwHostNameLength = ARRAYSIZE(host),
+                            .lpszUrlPath = path, .dwUrlPathLength = ARRAYSIZE(path)};
+    if (cancelled(job) || !win_wide(job->url, url, ARRAYSIZE(url)) ||
+        !WinHttpCrackUrl(url, 0, ICU_REJECT_USERPWD, &parts)) goto done;
+    bool secure = parts.nScheme == INTERNET_SCHEME_HTTPS;
+    bool local = !lstrcmpiW(host, L"localhost") || !lstrcmpW(host, L"127.0.0.1") ||
+                 !lstrcmpW(host, L"[::1]") || !lstrcmpW(host, L"::1");
+    bool chat = job->mode == SNIP_HTTP_CHAT;
+    bool page = job->mode == SNIP_HTTP_BING_PAGE;
+    bool form = job->mode == SNIP_HTTP_GOOGLE_WEB || job->mode == SNIP_HTTP_BING_WEB || job->mode == SNIP_HTTP_MEMORY;
+    if (!secure && (!chat || !local || parts.nScheme != INTERNET_SCHEME_HTTP)) goto done;
+    if (chat) {
+        if (!local && !job->key_hex[0]) goto done;
+        if (!parts.dwUrlPathLength || !lstrcmpW(path, L"/") || !lstrcmpW(path, L"/v1") || !lstrcmpW(path, L"/v1/"))
+            lstrcpyW(path, L"/v1/chat/completions");
     }
-    if (key[0])
-        wsprintfW(headers, L"Content-Type: application/json\r\nAccept: application/json\r\nAuthorization: Bearer %s\r\n", key);
-    else
-        lstrcpyW(headers, L"Content-Type: application/json\r\nAccept: application/json\r\n");
-    SecureZeroMemory(key, sizeof(key));
-    HINTERNET session = WinHttpOpen(L"sniplite", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, NULL, NULL, 0);
-    if (!session) session = WinHttpOpen(L"sniplite", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, NULL, NULL, 0);
-    if (!session) goto done;
-    WinHttpSetTimeouts(session, 10000, 10000, 20000, 120000);
-    HINTERNET conn = WinHttpConnect(session, host, port, 0);
-    HINTERNET req = conn ? WinHttpOpenRequest(conn, L"POST", path, NULL, WINHTTP_NO_REFERER,
-                                              WINHTTP_DEFAULT_ACCEPT_TYPES, secure ? WINHTTP_FLAG_SECURE : 0) : NULL;
-    if (req &&
-        WinHttpSendRequest(req, headers, (DWORD)-1, job->body, (DWORD)job->len, (DWORD)job->len, 0) &&
-        WinHttpReceiveResponse(req, NULL)) {
-        DWORD status = 0, sz = sizeof(status);
-        if (WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
-                                &status, &sz, WINHTTP_NO_HEADER_INDEX)) {
-            job->status = status;
-            size_t cap = 0, len = 0;
-            uint8_t *buf = NULL;
-            for (;;) {
-                if (len == cap) {
-                    if (cap >= (1u << 20)) break;
-                    size_t next = cap ? cap * 2 : 16384;
-                    if (next > (1u << 20)) next = 1u << 20;
-                    uint8_t *grown = (uint8_t *)realloc(buf, next);
-                    if (!grown) break;
-                    buf = grown;
-                    cap = next;
-                }
-                DWORD got = 0;
-                if (!WinHttpReadData(req, buf + len, (DWORD)(cap - len), &got) || !got) break;
-                len += got;
+    if (!page) lstrcpyW(headers, form ? L"Content-Type: application/x-www-form-urlencoded\r\n" :
+                                        L"Content-Type: application/json\r\nAccept: application/json\r\n");
+    if (job->key_hex[0]) {
+        if (!win_ai_key_open(job->binding, job->key_hex, key, ARRAYSIZE(key))) goto done;
+        const WCHAR *prefix;
+        switch (job->mode) {
+            case SNIP_HTTP_CHAT: prefix = L"Authorization: Bearer "; break;
+            case SNIP_HTTP_GOOGLE: prefix = L"X-Goog-Api-Key: "; break;
+            case SNIP_HTTP_AZURE: prefix = L"Ocp-Apim-Subscription-Key: "; break;
+            case SNIP_HTTP_DEEPL: {
+                prefix = L"Authorization: DeepL-Auth-Key ";
+                size_t n = wcslen(key);
+                if (n >= 3 && !wcscmp(key + n - 3, L":fx")) lstrcpyW(host, L"api-free.deepl.com");
+                break;
             }
-            job->response = buf;
-            job->response_len = len;
-            job->ok = true;
+            default: goto done;
         }
+        lstrcatW(headers, prefix);
+        lstrcatW(headers, key);
+        lstrcatW(headers, L"\r\n");
+        if (job->region[0]) {
+            WCHAR region[SNIP_HTTP_REGION_CAP];
+            if (!win_wide(job->region, region, ARRAYSIZE(region))) goto done;
+            lstrcatW(headers, L"Ocp-Apim-Subscription-Region: ");
+            lstrcatW(headers, region);
+            lstrcatW(headers, L"\r\n");
+        }
+        SecureZeroMemory(key, sizeof(key));
     }
+    if (!job->session) {
+        job->session = WinHttpOpen(L"sniplite", local ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        if (!job->session || !WinHttpSetTimeouts(job->session, 5000, 7000, 10000, chat ? 45000 : 15000)) goto done;
+    }
+    conn = WinHttpConnect(job->session, host, parts.nPort, 0);
+    if (!conn) goto done;
+    req = WinHttpOpenRequest(conn, page ? L"GET" : L"POST", path, NULL, WINHTTP_NO_REFERER,
+                             WINHTTP_DEFAULT_ACCEPT_TYPES, secure ? WINHTTP_FLAG_SECURE : 0);
+    DWORD disabled = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
+    DWORD bytes = sizeof(job->status);
+    if (!req || !WinHttpSetOption(req, WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof(disabled))) goto done;
+    if (page) {
+        DWORD decode = WINHTTP_DECOMPRESSION_FLAG_ALL;
+        WinHttpSetOption(req, WINHTTP_OPTION_DECOMPRESSION, &decode, sizeof(decode));
+    }
+    if (cancelled(job) || !WinHttpSendRequest(req, page ? NULL : headers, page ? 0 : (DWORD)-1,
+                                             page ? NULL : job->body, (DWORD)job->len, (DWORD)job->len, 0) ||
+        cancelled(job) || !WinHttpReceiveResponse(req, NULL) ||
+        !WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                             WINHTTP_HEADER_NAME_BY_INDEX, &job->status, &bytes, WINHTTP_NO_HEADER_INDEX)) goto done;
+    job->ok = job->status == HTTP_STATUS_OK && read_response(job, req);
+done:
+    SecureZeroMemory(headers, sizeof(headers));
+    SecureZeroMemory(key, sizeof(key));
     if (req) WinHttpCloseHandle(req);
     if (conn) WinHttpCloseHandle(conn);
-    WinHttpCloseHandle(session);
-done:
     InterlockedExchange(&job->done, 1);
-    PostMessageW(job->daemon, WM_HTTP_READY, 0, 0);
+    if (!cancelled(job)) PostMessageW(job->daemon, WM_HTTP_READY, 0, 0);
+    release_job(job);
 }
 
-bool win_http_post_async(void *ctx,
-                         const char *url,
-                         const char *key_hex,
-                         const uint8_t *body,
-                         size_t len,
-                         snip_http_callback_t callback,
-                         void *user_data) {
-    win_context_t *win = (win_context_t *)ctx;
-    if (!win || !url || !*url || !callback || win->http_job || len > 0x40000000u) return false;
-    win_http_job_t *job = (win_http_job_t *)calloc(1, sizeof(*job));
+void win_http_cancel(void *ctx) {
+    win_context_t *win = ctx;
+    if (!win) return;
+    win_http_job_t *job = win->http_job;
+    if (!job) return;
+    win->http_job = NULL;
+    InterlockedExchange(&job->cancelled, 1);
+    job->callback((const uint8_t *)"", 0, 0, false, job->user_data);
+    release_job(job);
+}
+
+bool win_http_post_async(void *ctx, const snip_http_request_t *request,
+                         snip_http_callback_t callback, void *user_data) {
+    win_context_t *win = ctx;
+    if (!win || !callback || !snip_http_valid_service(request)) return false;
+    win_http_job_t *job = calloc(1, sizeof(*job) + request->len);
     if (!job) return false;
+    job->refs = 2;
     job->daemon = win->daemon_hwnd;
     job->callback = callback;
     job->user_data = user_data;
-    job->url = dup_text(url);
-    job->key_hex = dup_text(key_hex ? key_hex : "");
-    job->body = (uint8_t *)malloc(len ? len : 1);
-    if (!job->url || !job->key_hex || !job->body) {
-        free(job->url);
-        free(job->key_hex);
-        free(job->body);
-        free(job);
-        return false;
+    job->mode = request->mode;
+    strcpy(job->url, request->url);
+    strcpy(job->binding, request->binding);
+    strcpy(job->key_hex, request->key_hex);
+    strcpy(job->region, request->region);
+    if (request->len) memcpy(job->body, request->body, request->len);
+    job->len = request->len;
+    /* Transfer the connection pool only to a continuation of this request.
+       No idle handle is kept between independent translations. */
+    win_http_job_t *prior = win->http_delivery;
+    if (prior && prior->ok && !strcmp(prior->binding, job->binding) &&
+        (prior->mode == job->mode || (prior->mode == SNIP_HTTP_BING_PAGE && job->mode == SNIP_HTTP_BING_WEB))) {
+        job->session = prior->session;
+        prior->session = NULL;
     }
-    if (len) memcpy(job->body, body, len);
-    job->len = len;
     if (!TrySubmitThreadpoolCallback(http_worker, job, NULL)) {
-        free(job->url);
-        free(job->key_hex);
-        free(job->body);
-        free(job);
+        job->refs = 1;
+        release_job(job);
         return false;
     }
+    win_http_cancel(win);
     win->http_job = job;
     return true;
 }
 
+/* The callback can start the next batch and reuse the current HTTP session. */
 void win_http_complete(win_context_t *win) {
     win_http_job_t *job = win->http_job;
     if (!job || !InterlockedCompareExchange(&job->done, 0, 1)) return;
     win->http_job = NULL;
-    job->callback(job->response ? job->response : (const uint8_t *)"", job->response_len, job->status, job->ok, job->user_data);
-    free(job->response);
-    free(job->body);
-    free(job->url);
-    free(job->key_hex);
-    free(job);
+    win->http_delivery = job;
+    job->callback(job->ok && job->response ? job->response : (const uint8_t *)"",
+                  job->ok ? job->response_len : 0, job->status, job->ok, job->user_data);
+    win->http_delivery = NULL;
+    release_job(job);
 }

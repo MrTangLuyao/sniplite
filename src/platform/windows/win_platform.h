@@ -23,6 +23,8 @@
 /* Null-terminated conversions return units including the terminator, or zero. */
 int win_wide(const char *text, wchar_t *dst, int capacity);
 int win_utf8(const wchar_t *text, char *dst, int capacity);
+/* Explicit lengths preserve embedded zeros. Use -1 for a terminated string. */
+int win_utf8_strict(const WCHAR *text, int units, char *dst, int capacity);
 
 /* The caller keeps the converted text for the duration of the Win32 call.
  * Neither shared translation buffers nor window-owned pointers are retained. */
@@ -161,7 +163,7 @@ typedef struct {
     HWND prefs_hwnd;
     wchar_t *capture_path; // Selected output of a waiting command, if any.
     struct win_ocr_job *ocr_job;
-    struct win_http_job *http_job;
+    struct win_http_job *http_job, *http_delivery;
     bool ocr_downloading, ocr_delivering;
     LARGE_INTEGER qpc_freq;
 } win_context_t;
@@ -200,6 +202,8 @@ void win_snap_query_async(void *ctx,
 /* Overlay window creation and retained layer compositing (win_compositor.c). */
 bool win_exclude_from_capture(HWND hwnd);
 #define OVERLAY_CLASS L"sniplite_next.overlay"
+ATOM win_register_class(HINSTANCE instance, const WCHAR *name, WNDPROC proc, UINT style, HCURSOR cursor, HICON icon);
+HWND win_tool_popup(HINSTANCE instance, HWND owner, const WCHAR *name, const WCHAR *title, DWORD style, int x, int y);
 bool win_overlay_register_class(HINSTANCE instance);
 void win_overlay_prepare(HINSTANCE instance);
 void win_confirm_capture_focus(HWND hwnd, bool opening);
@@ -323,17 +327,15 @@ bool win_ocr_lines_async(void *ctx,
                          int32_t stride,
                          snip_ocr_lines_callback_t callback,
                          void *user_data);
-bool win_http_post_async(void *ctx,
-                         const char *url,
-                         const char *key_hex,
-                         const uint8_t *body,
-                         size_t len,
+bool win_http_post_async(void *ctx, const snip_http_request_t *request,
                          snip_http_callback_t callback,
                          void *user_data);
 void win_http_complete(win_context_t *win);
 void win_notice_utf8(void *ctx, const char *text, size_t len, uint32_t duration_ms);
-bool win_ai_key_seal(const WCHAR *plain, char *hex, size_t capacity);
-void win_ai_dialog(HWND owner);
+bool win_ai_key_open(const char *url, const char *hex, WCHAR *plain, size_t capacity);
+void win_http_cancel(void *ctx);
+void win_ocr_cancel_lines(win_context_t *win);
+bool win_ai_save(HWND parent, bool clear);
 bool win_long_capture_start(void *ctx, int32_t display_index, snip_rect_t region);
 typedef struct {
     POINT grab;

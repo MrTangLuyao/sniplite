@@ -25,6 +25,7 @@ pub const PREF_ID_AUTO_UPDATE: u32 = 114;
 pub const PREF_ID_PIN_BORDER: u32 = 115;
 pub const PREF_ID_PIN_SHADOW: u32 = 116;
 pub const PREF_ID_HOTKEY_PRIORITY: u32 = 117;
+pub const PREF_ID_TRANSLATE_ENABLED: u32 = 118;
 
 pub const PAGE_GENERAL: u32 = 0;
 pub const PAGE_CAPTURE: u32 = 1;
@@ -36,15 +37,18 @@ pub const PAGE_HOTKEYS: u32 = 6;
 pub const PAGE_PERMISSIONS: u32 = 7;
 pub const PAGE_UPDATE: u32 = 8;
 pub const PAGE_ABOUT: u32 = 9;
+pub const PAGE_TRANSLATE: u32 = 10;
 
 // Mutable snapshot buffer backing the C ABI PrefSchema pointer.
 pub const SchemaBuilder = struct {
-    page_titles: [10][*:0]const u8 = undefined,
-    items: [22]types.PrefItem = undefined,
+    page_titles: [11][*:0]const u8 = undefined,
+    items: [23]types.PrefItem = undefined,
 
     // Populate the unified declarative schema from live runtime config.
     pub fn build(self: *SchemaBuilder, cfg: *const config.Config) types.PrefSchema {
         const lang = cfg.active_language();
+        const schema = @import("labels").schema;
+        const col = i18n.column_index(lang);
         self.page_titles = .{
             i18n.text(lang, .page_general),
             i18n.text(lang, .page_capture),
@@ -56,6 +60,7 @@ pub const SchemaBuilder = struct {
             i18n.text(lang, .page_permissions),
             i18n.text(lang, .page_update),
             i18n.text(lang, .page_about),
+            i18n.text(lang, .translate_service),
         };
 
         self.items = .{
@@ -65,7 +70,7 @@ pub const SchemaBuilder = struct {
                 .page_index = PAGE_GENERAL,
                 .kind = .choice,
                 .platform_mask = types.PLAT_ALL,
-                .label_utf8 = i18n.text(lang, .pref_language),
+                .label_utf8 = schema.pref_language[col],
                 .int_value = @backingInt(cfg.language),
                 .text_value = i18n.text(lang, .language_choices),
             },
@@ -74,16 +79,16 @@ pub const SchemaBuilder = struct {
                 .page_index = PAGE_GENERAL,
                 .kind = .choice,
                 .platform_mask = types.PLAT_ALL,
-                .label_utf8 = i18n.text(lang, .pref_theme),
+                .label_utf8 = i18n.text(lang, .theme),
                 .int_value = @backingInt(cfg.theme),
-                .text_value = i18n.text(lang, .theme_choices),
+                .text_value = schema.theme_choices[col],
             },
             .{
                 .item_id = PREF_ID_LOW_MEMORY,
                 .page_index = PAGE_CAPTURE,
                 .kind = .toggle,
                 .platform_mask = types.PLAT_WINDOWS,
-                .label_utf8 = i18n.text(lang, .pref_low_memory),
+                .label_utf8 = schema.pref_low_memory[col],
                 .bool_value = cfg.capture_gdi,
             },
             // Page 1: Capture
@@ -92,7 +97,7 @@ pub const SchemaBuilder = struct {
                 .page_index = PAGE_CAPTURE,
                 .kind = .toggle,
                 .platform_mask = types.PLAT_ALL,
-                .label_utf8 = i18n.text(lang, .pref_auto_copy),
+                .label_utf8 = schema.pref_auto_copy[col],
                 .bool_value = cfg.auto_copy_on_double_click,
             },
             .{
@@ -100,7 +105,7 @@ pub const SchemaBuilder = struct {
                 .page_index = PAGE_CAPTURE,
                 .kind = .toggle,
                 .platform_mask = types.PLAT_ALL,
-                .label_utf8 = i18n.text(lang, .pref_also_save),
+                .label_utf8 = schema.pref_also_save[col],
                 .bool_value = cfg.also_save_on_copy,
             },
             .{
@@ -117,7 +122,7 @@ pub const SchemaBuilder = struct {
                 .page_index = PAGE_CAPTURE,
                 .kind = .toggle,
                 .platform_mask = types.PLAT_ALL,
-                .label_utf8 = i18n.text(lang, .pref_uniform_arrow),
+                .label_utf8 = schema.pref_uniform_arrow[col],
                 .bool_value = cfg.uniform_arrow,
             },
             // Page 2: Pin
@@ -126,7 +131,7 @@ pub const SchemaBuilder = struct {
                 .page_index = PAGE_PIN,
                 .kind = .toggle,
                 .platform_mask = types.PLAT_ALL,
-                .label_utf8 = i18n.text(lang, .pref_pin_top),
+                .label_utf8 = schema.pref_pin_top[col],
                 .bool_value = cfg.pin_always_on_top,
             },
             .{
@@ -134,7 +139,7 @@ pub const SchemaBuilder = struct {
                 .page_index = PAGE_PIN,
                 .kind = .toggle,
                 .platform_mask = types.PLAT_ALL,
-                .label_utf8 = i18n.text(lang, .pref_pin_text),
+                .label_utf8 = schema.pref_pin_text[col],
                 .bool_value = cfg.pin_text_enabled,
             },
             .{
@@ -159,7 +164,7 @@ pub const SchemaBuilder = struct {
                 .page_index = PAGE_RECORD,
                 .kind = .section,
                 .platform_mask = types.PLAT_ALL,
-                .label_utf8 = i18n.text(lang, .pref_record_hint),
+                .label_utf8 = schema.pref_record_hint[col],
             },
             // Page 4: Color Picker
             .{
@@ -167,7 +172,7 @@ pub const SchemaBuilder = struct {
                 .page_index = PAGE_PICKER,
                 .kind = .toggle,
                 .platform_mask = types.PLAT_ALL,
-                .label_utf8 = i18n.text(lang, .pref_picker_hex),
+                .label_utf8 = schema.pref_picker_hex[col],
                 .bool_value = cfg.picker_hex_default,
             },
             // Page 5: OCR
@@ -178,6 +183,14 @@ pub const SchemaBuilder = struct {
                 .platform_mask = types.PLAT_ALL,
                 .label_utf8 = i18n.text(lang, .pref_ocr_enabled),
                 .bool_value = cfg.ocr_enabled,
+            },
+            .{
+                .item_id = PREF_ID_TRANSLATE_ENABLED,
+                .page_index = PAGE_TRANSLATE,
+                .kind = .toggle,
+                .platform_mask = types.PLAT_ALL,
+                .label_utf8 = i18n.text(lang, .pref_translate_enabled),
+                .bool_value = cfg.translate_enabled,
             },
             // Page 6: Hotkeys
             .{
@@ -193,7 +206,7 @@ pub const SchemaBuilder = struct {
                 .page_index = PAGE_HOTKEYS,
                 .kind = .toggle,
                 .platform_mask = types.PLAT_WINDOWS,
-                .label_utf8 = i18n.text(lang, .pref_yield_fullscreen),
+                .label_utf8 = schema.pref_yield_fullscreen[col],
                 .bool_value = cfg.yield_hotkey_fullscreen,
             },
             .{
@@ -201,7 +214,7 @@ pub const SchemaBuilder = struct {
                 .page_index = PAGE_HOTKEYS,
                 .kind = .hotkey,
                 .platform_mask = types.PLAT_ALL,
-                .label_utf8 = i18n.text(lang, .pref_hotkey_capture),
+                .label_utf8 = schema.pref_hotkey_capture[col],
                 .text_value = @ptrCast(&cfg.hotkeys[0]),
             },
             .{
@@ -209,7 +222,7 @@ pub const SchemaBuilder = struct {
                 .page_index = PAGE_HOTKEYS,
                 .kind = .hotkey,
                 .platform_mask = types.PLAT_ALL,
-                .label_utf8 = i18n.text(lang, .pref_hotkey_pin),
+                .label_utf8 = schema.pref_hotkey_pin[col],
                 .text_value = @ptrCast(&cfg.hotkeys[3]),
             },
             .{
@@ -217,7 +230,7 @@ pub const SchemaBuilder = struct {
                 .page_index = PAGE_HOTKEYS,
                 .kind = .hotkey,
                 .platform_mask = types.PLAT_ALL,
-                .label_utf8 = i18n.text(lang, .pref_hotkey_ocr),
+                .label_utf8 = schema.pref_hotkey_ocr[col],
                 .text_value = @ptrCast(&cfg.hotkeys[7]),
             },
             // Page 8: Update
@@ -226,7 +239,7 @@ pub const SchemaBuilder = struct {
                 .page_index = PAGE_UPDATE,
                 .kind = .action,
                 .platform_mask = types.PLAT_ALL,
-                .label_utf8 = i18n.text(lang, .pref_update_check),
+                .label_utf8 = schema.pref_update_check[col],
             },
             .{
                 .item_id = PREF_ID_AUTO_UPDATE,
@@ -279,6 +292,7 @@ pub fn apply_change(cfg: *config.Config, item_id: u32, bool_value: bool, int_val
         PREF_ID_YIELD_FULLSCREEN => cfg.yield_hotkey_fullscreen = bool_value,
         PREF_ID_LOW_MEMORY => cfg.capture_gdi = bool_value,
         PREF_ID_OCR_ENABLED => cfg.ocr_enabled = @import("features").ocr and bool_value,
+        PREF_ID_TRANSLATE_ENABLED => cfg.translate_enabled = @import("features").ocr and bool_value,
         PREF_ID_UNIFORM_ARROW => cfg.uniform_arrow = bool_value,
         PREF_ID_PICKER_HEX => cfg.picker_hex_default = bool_value,
         PREF_ID_LANGUAGE => {

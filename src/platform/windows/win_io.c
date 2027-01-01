@@ -239,8 +239,8 @@ static void show_notice(POINT pt, const WCHAR *text, const WCHAR *detail, notice
     WNDCLASSW cls = {.lpfnWndProc = notice_proc, .hInstance = GetModuleHandleW(NULL),
                      .lpszClassName = L"sniplite.notice"};
     RegisterClassW(&cls);
-    notice = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED,
-        cls.lpszClassName, text, WS_POPUP, pt.x, pt.y, 1, 1, NULL, NULL, cls.hInstance, NULL);
+    notice = win_tool_popup(cls.hInstance, NULL, cls.lpszClassName, text,
+                            WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED, pt.x, pt.y);
     if (!notice) return;
     /* WS_EX_TRANSPARENT alone only changes paint order. Layered
      * transparency also lets clicks reach other applications. */
@@ -816,7 +816,7 @@ typedef struct {
 } win_pin_data_t;
 
 static pin_bitmap_t pin_stage;
-static HWND stage_owner, editing_pin;
+static HWND stage_owner, editing_pin, edited_result;
 static snip_rect_t editing_frame;
 static POINT edit_shift;
 static HMONITOR stitch_monitor;
@@ -947,8 +947,8 @@ static void update_shadow(win_pin_data_t *p, HDC dc, RECT image, RECT view) {
     GdiFlush();
     for (int i = 0; i < 4; ++i) {
         if (!p->halo[i]) {
-            p->halo[i] = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
-                                         L"STATIC", NULL, WS_POPUP, 0, 0, 1, 1, p->hwnd, NULL, p->win->instance, NULL);
+            p->halo[i] = win_tool_popup(p->win->instance, p->hwnd, L"STATIC", NULL,
+                                        WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED, 0, 0);
             if (!p->halo[i]) goto fail;
         }
         HWND strip = p->halo[i];
@@ -1275,7 +1275,8 @@ bool win_pin_move_editor(void *ctx, int32_t dx, int32_t dy) {
 
 void win_pin_edit_end(void) {
     HWND hwnd = editing_pin;
-    editing_pin = NULL;
+    HWND result = edited_result;
+    editing_pin = edited_result = NULL;
     stitch_pixels = NULL;
     POINT shift = edit_shift;
     edit_shift = (POINT){0};
@@ -1283,7 +1284,8 @@ void win_pin_edit_end(void) {
     if (p) {
         if (shift.x || shift.y) move_pin(p, p->bounds.left + shift.x, p->bounds.top + shift.y, true);
         ShowWindow(hwnd, SW_SHOWNA);
-        SetForegroundWindow(hwnd);
+        // A cut creates a second pin. Restore the source without hiding the result.
+        SetForegroundWindow(result && IsWindow(result) ? result : hwnd);
     }
 }
 
@@ -1842,12 +1844,9 @@ static LRESULT CALLBACK pin_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
 /* Takes ownership of the bitmap, including on window creation failure. */
 static bool present_new_pin(win_context_t *win, int x, int y, pin_bitmap_t image, bool at_cursor, WCHAR *original_text) {
     static ATOM cls;
-    if (!cls) {
-        WNDCLASSEXW wc = { .cbSize = sizeof(wc), .style = CS_DBLCLKS, .lpfnWndProc = pin_wnd_proc,
-                          .hInstance = win->instance, .hCursor = LoadCursorW(NULL, IDC_SIZEALL),
-                          .lpszClassName = L"sniplite_next.pin" };
-        cls = RegisterClassExW(&wc);
-    }
+    if (!cls)
+        cls = win_register_class(win->instance, L"sniplite_next.pin", pin_wnd_proc, CS_DBLCLKS,
+                                 LoadCursorW(NULL, IDC_SIZEALL), NULL);
     win_pin_data_t *p = calloc(1, sizeof(*p));
     if (!p || !cls) {
         free(original_text);
@@ -1883,9 +1882,8 @@ static bool present_new_pin(win_context_t *win, int x, int y, pin_bitmap_t image
         }
     }
     p->initial_fit = p->zoom;
-    HWND hwnd = CreateWindowExW((p->topmost ? WS_EX_TOPMOST : 0) | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
-                               MAKEINTATOM(cls), L"sniplite", WS_POPUP, x, y, 1, 1,
-                               NULL, NULL, win->instance, NULL);
+    HWND hwnd = win_tool_popup(win->instance, NULL, MAKEINTATOM(cls), L"sniplite",
+                               (p->topmost ? WS_EX_TOPMOST : 0) | WS_EX_LAYERED, x, y);
     if (!hwnd) {
         free_pin(p);
         return false;
@@ -2095,7 +2093,8 @@ bool win_pin_create(void *ctx, int32_t display_index, snip_rect_t frame, const u
                              ? &win->slots[display_index] : NULL;
     const uint16_t *source = p ? p->image.hdr : slot ? slot->hdr_pixels : NULL;
     if (p) image.white = p->image.white;
-    else if ((source || display_index < 0) && w == frame.right - frame.left && h == frame.bottom - frame.top)
+    else if (((source || display_index < 0) && w == frame.right - frame.left && h == frame.bottom - frame.top) ||
+             (display_index < 0 && !frame.left && !frame.top && !frame.right && !frame.bottom && snip_core_cut_result(w, h)))
         image.white = snip_core_hdr_selection(display_index, frame);
     if (image.white > 0) {
         image.hdr = pin_hdr_alloc((size_t)w * h);
@@ -2110,7 +2109,10 @@ bool win_pin_create(void *ctx, int32_t display_index, snip_rect_t frame, const u
         x += win->slots[display_index].monitor_rect.left;
         y += win->slots[display_index].monitor_rect.top;
     }
-    return present_new_pin(win, x, y, image, h > frame.bottom - frame.top, NULL);
+    if (!present_new_pin(win, x, y, image, h > frame.bottom - frame.top, NULL)) return false;
+    if (editing_pin && display_index < 0 && win->pin_count)
+        edited_result = win->pin_windows[win->pin_count - 1];
+    return true;
 }
 
 /* Don't keep the clipboard open during font lookup, layout or drawing. */
@@ -3427,13 +3429,8 @@ bool win_long_capture_start(void *ctx, int32_t display_index, snip_rect_t region
         h = rh;
     }
 
-    WNDCLASSEXW wc = {0};
-    wc.cbSize = sizeof(wc);
-    wc.hInstance = win->instance;
-    wc.lpfnWndProc = long_proc;
-    wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
-    wc.lpszClassName = L"sniplite_next.long_bar";
-    if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) goto fail;
+    if (!win_register_class(win->instance, L"sniplite_next.long_bar", long_proc, 0,
+                            LoadCursorW(NULL, IDC_ARROW), NULL) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) goto fail;
     snip_long_bar_t *bar = &scrolling.bar;
     bar->scale = min(slot->scale_factor, (m.right - m.left) / 462.f);
     snip_core_stitch_bar(bar, -1, -1, NULL);

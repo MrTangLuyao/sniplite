@@ -5,6 +5,8 @@
 //
 
 const std = @import("std");
+const features = @import("features");
+const LabelBuffer = @import("label_buffer.zig");
 const types = @import("../platform/platform.zig");
 const editor_tools = @import("../editor/tools.zig");
 
@@ -45,7 +47,61 @@ pub const UmiAddress = extern struct {
 
 pub const version = @import("../version.zig").number;
 pub const product = "sniplite " ++ version;
-pub const display_product = if (@import("features").update) product else product ++ " " ++ @import("features").edition;
+pub const display_product = if (features.update) product else product ++ " " ++ features.edition;
+
+pub const TranslateProvider = enum(u8) {
+    google,
+    bing,
+    memory,
+    deepl,
+    deepseek,
+    siliconflow,
+    custom,
+
+    pub fn endpoint(self: TranslateProvider) []const u8 {
+        return switch (self) {
+            .google => "https://translation.googleapis.com/language/translate/v2",
+            .bing => "https://api.cognitive.microsofttranslator.com/translate",
+            .memory => "https://api.mymemory.translated.net/get",
+            .deepl => "https://api.deepl.com/v2/translate",
+            .deepseek => "https://api.deepseek.com",
+            .siliconflow => "https://api.siliconflow.cn",
+            .custom => "",
+        };
+    }
+
+    fn keyField(self: TranslateProvider) ?ProviderField {
+        return switch (self) {
+            .google => .google_key,
+            .bing => .bing_key,
+            .deepl => .deepl_key,
+            .deepseek => .deepseek_key,
+            .siliconflow => .siliconflow_key,
+            else => null,
+        };
+    }
+
+    fn modelField(self: TranslateProvider) ?ProviderField {
+        return switch (self) {
+            .bing => .bing_region,
+            .deepseek => .deepseek_model,
+            .siliconflow => .siliconflow_model,
+            else => null,
+        };
+    }
+};
+
+const ProviderSettings = struct {
+    google_key: [1152]u8 = @splat(0),
+    bing_key: [1152]u8 = @splat(0),
+    bing_region: [64]u8 = @splat(0),
+    deepl_key: [1152]u8 = @splat(0),
+    deepseek_key: [1152]u8 = @splat(0),
+    deepseek_model: [64]u8 = @splat(0),
+    siliconflow_key: [1152]u8 = @splat(0),
+    siliconflow_model: [64]u8 = @splat(0),
+};
+pub const ProviderField = std.meta.FieldEnum(ProviderSettings);
 
 pub const Language = enum(i32) {
     system = 0,
@@ -99,7 +155,16 @@ pub const EDITOR_COUNT = actions.EDITOR_COUNT;
 pub const DEFAULT_EDITOR_KEYS = actions.DEFAULT_EDITOR_KEYS;
 pub const editor_key = actions.editor_key;
 
-// All user-configurable settings shared across platforms (1:1 with original sniplite).
+// Initialize large structs field by field so the binary doesn't carry empty
+// path buffers or an entire widget array as static data.
+pub noinline fn init_defaults(dst: anytype) void {
+    const T = @TypeOf(dst.*);
+    inline for (comptime std.meta.fieldNames(T)) |name| {
+        @field(dst, name) = @field(T{}, name);
+    }
+}
+
+// User settings shared across platforms.
 pub const Config = struct {
     // General
     language: Language = .system,
@@ -161,20 +226,25 @@ pub const Config = struct {
     picker_hex_default: bool = true,
     picker_live: bool = false,
 
-    // Translation settings include the chat endpoint, model and sealed key.
-    ai_url: [192]u8 = @splat(0),
+    // Translation endpoint, model and platform-protected credential.
+    translate_target: u8 = 0,
+    translate_provider: TranslateProvider = .google,
+    providers: if (features.ocr) ProviderSettings else struct {} = .{},
+    ai_url: [if (features.ocr) 192 else 0]u8 = @splat(0),
     ai_url_len: usize = 0,
-    ai_model: [64]u8 = @splat(0),
+    ai_model: [if (features.ocr) 64 else 0]u8 = @splat(0),
     ai_model_len: usize = 0,
-    ai_key: [1152]u8 = @splat(0),
+    ai_key: [if (features.ocr) 1152 else 0]u8 = @splat(0),
     ai_key_len: usize = 0,
 
     // OCR
     ocr_engine: u8 = 0,
     umi_ocr_address: UmiAddress = .{},
+    ocr_live: bool = false,
     ocr_language: u8 = 0,
     ocr_accurate: bool = true,
-    ocr_enabled: bool = @import("features").ocr,
+    ocr_enabled: bool = features.ocr,
+    translate_enabled: bool = features.ocr,
     ocr_preserve_table: bool = true,
 
     // Hotkeys & Exclusions
@@ -187,7 +257,7 @@ pub const Config = struct {
     last_dir: [1024]u8 = @splat(0),
     save_dir: [1024]u8 = @splat(0),
     save_dir_len: usize = 0,
-    rec_dir: [1024]u8 = @splat(0),
+    rec_dir: [if (features.record) 1024 else 0]u8 = @splat(0),
     rec_dir_len: usize = 0,
     hotkeys: [HOTKEY_COUNT][32]u8 = init_default_hotkeys(),
     hotkey_lens: [HOTKEY_COUNT]usize = init_default_hotkey_lens(),
@@ -302,7 +372,7 @@ pub const Config = struct {
                 self.pin_shadow = def.pin_shadow;
                 self.keep_history = def.keep_history;
             },
-            3 => {
+            3 => if (features.record) {
                 self.rec_follow_save_dir = def.rec_follow_save_dir;
                 _ = self.set_dir(true, "");
                 self.rec_format = def.rec_format;
@@ -322,18 +392,13 @@ pub const Config = struct {
                 self.picker_hex_default = def.picker_hex_default;
                 self.picker_live = def.picker_live;
             },
-            5 => {
+            5 => if (features.ocr) {
                 self.ocr_engine = def.ocr_engine;
                 self.ocr_language = def.ocr_language;
                 self.ocr_accurate = def.ocr_accurate;
                 self.ocr_enabled = def.ocr_enabled;
                 self.ocr_preserve_table = def.ocr_preserve_table;
-                self.ai_url = def.ai_url;
-                self.ai_url_len = def.ai_url_len;
-                self.ai_model = def.ai_model;
-                self.ai_model_len = def.ai_model_len;
-                self.ai_key = def.ai_key;
-                self.ai_key_len = def.ai_key_len;
+                self.ocr_live = def.ocr_live;
             },
             6 => {
                 self.hotkey_priority = def.hotkey_priority;
@@ -360,13 +425,114 @@ pub const Config = struct {
         return self.ai_key[0..self.ai_key_len];
     }
 
-    pub fn ai_configured(self: *const Config) bool {
-        return self.ai_url_len != 0 and self.ai_model_len != 0 and self.ai_key_len != 0;
+    fn translation_host(url: []const u8) enum { invalid, local, remote } {
+        for (url) |c| if (c <= ' ' or c == 127 or c == '\\') return .invalid;
+        const uri = std.Uri.parse(url) catch return .invalid;
+        if (uri.user != null or uri.password != null or uri.fragment != null or uri.port == 0) return .invalid;
+        const host = (uri.host orelse return .invalid).percent_encoded;
+        if (host.len == 0 or std.mem.indexOfScalar(u8, host, '%') != null) return .invalid;
+        const https = std.ascii.eqlIgnoreCase(uri.scheme, "https");
+        if (!https and !std.ascii.eqlIgnoreCase(uri.scheme, "http")) return .invalid;
+        if (std.ascii.eqlIgnoreCase(host, "localhost") or std.mem.eql(u8, host, "127.0.0.1") or
+            std.mem.eql(u8, host, "[::1]")) return .local;
+        return if (https) .remote else .invalid;
     }
 
-    // Trim and store one of the translation fields. "" clears it.
+    pub fn provider_value(self: *const Config, field: ProviderField) []const u8 {
+        if (!features.ocr) return "";
+        switch (field) {
+            inline else => |f| return std.mem.sliceTo(&@field(self.providers, @tagName(f)), 0),
+        }
+    }
+
+    pub fn set_provider_value(self: *Config, field: ProviderField, text: []const u8) bool {
+        if (!features.ocr) return false;
+        const dest: []u8 = switch (field) {
+            inline else => |f| &@field(self.providers, @tagName(f)),
+        };
+        if (!valid_ai_text(text, dest.len)) return false;
+        if (field == .bing_region) {
+            for (text) |c| if (!std.ascii.isAlphanumeric(c) and c != '-') return false;
+        }
+        @memcpy(dest[0..text.len], text);
+        @memset(dest[text.len..], 0);
+        return true;
+    }
+
+    pub fn active_url(self: *const Config) []const u8 {
+        return if (self.translate_provider == .custom) self.ai_url_slice() else self.translate_provider.endpoint();
+    }
+
+    pub fn active_model(self: *const Config) []const u8 {
+        if (self.translate_provider == .custom) return self.ai_model_slice();
+        const text = self.provider_value(self.translate_provider.modelField() orelse return "");
+        if (text.len != 0) return text;
+        return switch (self.translate_provider) {
+            .deepseek => "deepseek-flash",
+            .siliconflow => "Qwen/Qwen2.5-7B-Instruct",
+            else => "",
+        };
+    }
+
+    pub fn active_key(self: *const Config) []const u8 {
+        if (self.translate_provider == .custom) return self.ai_key_slice();
+        return self.provider_value(self.translate_provider.keyField() orelse return "");
+    }
+
+    pub fn save_provider(self: *Config, url: []const u8, model: []const u8, sealed_key: ?[]const u8) bool {
+        const provider = self.translate_provider;
+        if (provider == .custom) return self.set_translation(url, model, sealed_key);
+        if (!std.mem.eql(u8, url, self.active_url())) return false;
+        const field = provider.keyField() orelse return false;
+        if (sealed_key) |key| if (!valid_ai_text(key, self.ai_key.len)) return false;
+        if (provider.modelField()) |m| {
+            if (!self.set_provider_value(m, std.mem.trim(u8, model, " \t"))) return false;
+        }
+        if (sealed_key) |key| return self.set_provider_value(field, key);
+        return true;
+    }
+
+    pub fn ai_configured(self: *const Config) bool {
+        if (!features.ocr) return false;
+        switch (self.translate_provider) {
+            .google, .bing, .memory => return true,
+            .deepl, .deepseek, .siliconflow => return self.active_key().len != 0,
+            .custom => if (self.ai_model_len == 0) return false,
+        }
+        return switch (translation_host(self.ai_url_slice())) {
+            .invalid => false,
+            .local => true,
+            .remote => self.ai_key_len != 0,
+        };
+    }
+
+    // An omitted key is reusable only for the same endpoint, while an empty key clears it.
+    pub fn set_translation(self: *Config, address: []const u8, model: []const u8, sealed_key: ?[]const u8) bool {
+        if (!features.ocr) return false;
+        const url = std.mem.trim(u8, address, " \t");
+        const name = std.mem.trim(u8, model, " \t");
+        if (url.len == 0 and name.len == 0) {
+            self.translate_provider = .custom;
+            return self.set_ai(.url, "") and self.set_ai(.model, "") and self.set_ai(.key, "");
+        }
+        if (name.len == 0 or !valid_ai_text(url, self.ai_url.len) or !valid_ai_text(name, self.ai_model.len) or
+            translation_host(url) == .invalid) return false;
+        if (sealed_key) |key| if (!valid_ai_text(key, self.ai_key.len)) return false;
+        self.translate_provider = .custom;
+        const changed = !std.mem.eql(u8, url, self.ai_url_slice());
+        if (!self.set_ai(.url, url) or !self.set_ai(.model, name)) return false;
+        if (sealed_key) |key| return self.set_ai(.key, key);
+        return !changed or self.set_ai(.key, "");
+    }
+
+    fn valid_ai_text(text: []const u8, cap: usize) bool {
+        return text.len < cap and std.unicode.utf8ValidateSlice(text) and std.mem.indexOfAny(u8, text, "\x00\r\n") == null;
+    }
+
+    // INI entries can occur in any order. Check the tuple before dispatch.
     pub fn set_ai(self: *Config, field: enum { url, model, key }, value: []const u8) bool {
         const text = std.mem.trim(u8, value, " \t\r\n");
+        if (!features.ocr) return false;
         const dest = switch (field) {
             .url => &self.ai_url,
             .model => &self.ai_model,
@@ -377,7 +543,7 @@ pub const Config = struct {
             .model => &self.ai_model_len,
             .key => &self.ai_key_len,
         };
-        if (text.len >= dest.len or !std.unicode.utf8ValidateSlice(text) or std.mem.indexOfAny(u8, text, "\x00\r\n") != null) return false;
+        if (!valid_ai_text(text, dest.len)) return false;
         @memset(dest, 0);
         @memcpy(dest[0..text.len], text);
         len_ptr.* = text.len;
@@ -393,13 +559,18 @@ pub const Config = struct {
     }
 
     pub fn set_dir(self: *Config, recording: bool, path: []const u8) bool {
-        if (!set_text(if (recording) &self.rec_dir else &self.save_dir, path)) return false;
-        if (recording) self.rec_dir_len = path.len else self.save_dir_len = path.len;
+        if (recording) {
+            if (!features.record or !set_text(&self.rec_dir, path)) return false;
+            self.rec_dir_len = path.len;
+        } else {
+            if (!set_text(&self.save_dir, path)) return false;
+            self.save_dir_len = path.len;
+        }
         return true;
     }
 
     pub fn output_dir(self: *const Config, recording: bool) [:0]const u8 {
-        if (recording and !self.rec_follow_save_dir and self.rec_dir_len != 0) return self.rec_dir[0..self.rec_dir_len :0];
+        if (features.record and recording and !self.rec_follow_save_dir and self.rec_dir_len != 0) return self.rec_dir[0..self.rec_dir_len :0];
         if (self.save_dir_len != 0) return self.save_dir[0..self.save_dir_len :0];
         return self.pictures[0..std.mem.sliceTo(&self.pictures, 0).len :0];
     }
@@ -409,13 +580,15 @@ pub const Config = struct {
         const rule = self.file_name_rule;
         const prefix = if (rule < 2) "sniplite_" else if (rule < 4) "Screenshot_" else "";
         const dash = if (rule & 1 == 0 and rule < 6) "-" else "";
-        var out = std.Io.Writer.fixed(buf);
-        try out.print("{s}{d:0>4}", .{ prefix, date[0] });
+        var out: LabelBuffer = .{ .buf = buf };
+        try out.add(prefix);
+        try out.decimal(date[0], 4);
         for (date[1..], 1..) |part, i| {
             const sep = if (i == 3) (if (rule == 6) "" else "_") else dash;
-            try out.print("{s}{d:0>2}", .{ sep, part });
+            try out.add(sep);
+            try out.decimal(part, 2);
         }
-        return out.buffered();
+        return buf[0..out.len];
     }
 
     // Only these settings can change in the overlay. Keep paths and hotkeys
@@ -424,6 +597,7 @@ pub const Config = struct {
         palette: [types.PALETTE_SIZE]u32,
         picker_hex_default: bool,
         uniform_arrow: bool,
+        smart_shapes: bool,
         shape_tool: u8,
         brush_tool: u8,
         stroke_choice: u8,
@@ -447,7 +621,8 @@ pub const Config = struct {
     // Only cache the last-used variants when the user opts in.
     pub fn tool_settings_changed(self: *const Config, saved: *const Tools) bool {
         return self.picker_hex_default != saved.picker_hex_default or self.arrow_uniform() != saved.uniform_arrow or
-            self.text_outline_color != saved.text_outline_color or !std.mem.eql(u32, &self.palette, &saved.palette) or
+            self.smart_shapes != saved.smart_shapes or self.text_outline_color != saved.text_outline_color or
+            !std.mem.eql(u32, &self.palette, &saved.palette) or
             (self.remember_tools and (self.shape_tool != saved.shape_tool or
                 self.brush_tool != saved.brush_tool or self.stroke_choice != saved.stroke_choice or self.text_style != saved.text_style));
     }

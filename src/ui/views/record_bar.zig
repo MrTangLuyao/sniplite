@@ -1,4 +1,5 @@
 const std = @import("std");
+const LabelBuffer = @import("../../core/label_buffer.zig");
 const config = @import("../../core/config.zig");
 const types = @import("../../platform/platform.zig");
 const Rect = types.Rect;
@@ -38,9 +39,10 @@ fn audio_label(l: Locale, audio: i32) []const u8 {
 
 fn message(buf: []u8, pattern: []const u8, first: []const u8, second: []const u8) [:0]const u8 {
     var parts = std.mem.splitSequence(u8, pattern, "%s");
-    return std.fmt.bufPrintSentinel(buf, "{s}{s}{s}{s}{s}", .{
-        parts.next().?, first, parts.next() orelse "", second, parts.rest(),
-    }, 0) catch "";
+    const text = LabelBuffer.join(buf, .{
+        parts.next().?, first, parts.next() orelse "", second, parts.rest(), "\x00",
+    }) catch return "";
+    return text[0 .. text.len - 1 :0];
 }
 
 // A missing device changes the recorded track. A gap names the affected
@@ -75,19 +77,28 @@ fn control_hint(b: *const Bar, id: Control, l: Locale, shortcut: bool) []const u
 }
 
 fn size_text(buf: []u8, bytes: u64) []const u8 {
-    if (bytes < 1024) return std.fmt.bufPrint(buf, "{d} B", .{bytes}) catch "";
-    if (bytes < 1024 * 1024) return std.fmt.bufPrint(buf, "{d} KB", .{(bytes + 512) >> 10}) catch "";
+    if (bytes < 1024 * 1024) {
+        const kb = bytes >= 1024;
+        return LabelBuffer.join(buf, .{ if (kb) (bytes + 512) >> 10 else bytes, if (kb) " KB" else " B" }) catch "";
+    }
     const tenths = ((bytes >> 10) * 10 + 512) >> 10;
-    return std.fmt.bufPrint(buf, "{d}.{d} MB", .{ tenths / 10, tenths % 10 }) catch "";
+    return LabelBuffer.join(buf, .{ tenths / 10, ".", tenths % 10, " MB" }) catch "";
+}
+
+fn elapsed_text(buf: []u8, seconds: u32) []const u8 {
+    const minutes = std.fmt.digits2(@intCast(seconds / 60 % 60));
+    const tail = minutes ++ ":" ++ std.fmt.digits2(@intCast(seconds % 60));
+    if (seconds < 3600) return LabelBuffer.join(buf, .{tail}) catch "";
+    return LabelBuffer.join(buf, .{ seconds / 3600, ":", tail }) catch "";
 }
 
 // Left-align a run but keep its baseline centered vertically. Reuse the
 // measured width to place the following run without a second measurement.
 fn label(s: *const draw.Surface, platform: *const types.Platform, scale: f32, x: i32, cy: i32, width: i32, text: []const u8, ink: u32) i32 {
+    if (width <= 0) return x;
     const measure = platform.text_measure orelse return x;
     var font = types.Font{ .pixel_size = 12 * scale };
     var size = measure(platform.context, &font, text.ptr, text.len);
-    if (width <= 0) return x;
     if (size.width > width) {
         font.pixel_size *= float(width) / float(size.width);
         size = measure(platform.context, &font, text.ptr, text.len);
@@ -99,7 +110,7 @@ fn label(s: *const draw.Surface, platform: *const types.Platform, scale: f32, x:
 fn status(b: *const Bar, s: *const draw.Surface, platform: *const types.Platform, scale: f32, cy: i32, fmt: []const u8, l: Locale, pal: *const UiPalette) void {
     var buf: [128]u8 = undefined;
     if (!b.live) {
-        const dims = if (b.phase == .preparing) l.tr(.rec_starting) else std.fmt.bufPrint(&buf, "{d}x{d}", .{ b.width, b.height }) catch "";
+        const dims = if (b.phase == .preparing) l.tr(.rec_starting) else LabelBuffer.join(&buf, .{ b.width, "x", b.height }) catch "";
         _ = label(s, platform, scale, px(10, scale), cy, px(76, scale), dims, pal.ink);
         return;
     }
@@ -113,13 +124,10 @@ fn status(b: *const Bar, s: *const draw.Surface, platform: *const types.Platform
         return;
     }
     const sec: u32 = @intCast(@max(0, b.seconds));
-    const clock = if (sec < 3600)
-        std.fmt.bufPrint(&buf, "{d:0>2}:{d:0>2}", .{ sec / 60, sec % 60 }) catch ""
-    else
-        std.fmt.bufPrint(&buf, "{d}:{d:0>2}:{d:0>2}", .{ sec / 3600, sec / 60 % 60, sec % 60 }) catch "";
+    const clock = elapsed_text(&buf, sec);
     const sub = label(s, platform, scale, x, cy, end - x, clock, if (b.phase == .paused) dot else pal.ink) + px(7, scale);
     var bytes: [32]u8 = undefined;
-    const suffix = if (b.phase == .paused) l.tr(.rec_paused) else std.fmt.bufPrint(&buf, "{s}  {s}", .{ fmt, size_text(&bytes, b.file_bytes) }) catch "";
+    const suffix = if (b.phase == .paused) l.tr(.rec_paused) else LabelBuffer.join(&buf, .{ fmt, "  ", size_text(&bytes, b.file_bytes) }) catch "";
     _ = label(s, platform, scale, sub, cy, end - sub, suffix, if (b.phase == .paused) dot else note);
 }
 
@@ -264,8 +272,9 @@ pub fn layout(b: *const Bar, scale: f32, x: i32, y: i32, pixels: ?[*]u32, platfo
         const txt: []const u8 = switch (id) {
             .format => fmt,
             .hdr => if (b.hdr) "HDR" else "SDR",
-            .fps => std.fmt.bufPrint(&buf, "{d} fps", .{b.fps}) catch "",
-            .timer => std.fmt.bufPrint(&buf, "{d}s", .{b.countdown}) catch "",
+            .fps, .timer => LabelBuffer.join(&buf, .{
+                if (id == .fps) b.fps else b.countdown, if (id == .fps) " fps" else "s",
+            }) catch "",
             else => unreachable,
         };
         text_draw.render_native_text(&s, platform, cx, cy, 12 * scale, false, txt, ink, 255, true);

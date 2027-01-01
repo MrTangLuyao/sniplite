@@ -27,16 +27,37 @@ static CTFontRef create_ct_font(const snip_font_t *font) {
     CTFontSymbolicTraits traits = (font->italic ? kCTFontItalicTrait : 0) |
                                   (font->bold ? kCTFontBoldTrait : 0);
     CTFontRef styled = CTFontCreateCopyWithSymbolicTraits(base, 0, NULL, traits, traits);
+    if (!styled && font->bold && font->italic)
+        styled = CTFontCreateCopyWithSymbolicTraits(base, 0, NULL, kCTFontBoldTrait, kCTFontBoldTrait);
     if (!styled) return base;
     CFRelease(base);
     return styled;
 }
 
+/* A Latin italic face can still fall back to upright CJK glyphs. Check
+ * each resolved run so native italic glyphs never receive a second slant. */
+static const CGAffineTransform oblique = { 1, 0, 0.20, 1, 0, 0 };
+
+static bool upright(CTRunRef run) {
+    CTFontRef face = CFDictionaryGetValue(CTRunGetAttributes(run), kCTFontAttributeName);
+    return !face || !(CTFontGetSymbolicTraits(face) & kCTFontItalicTrait);
+}
+
+static CFArrayRef runs_to_slant(CTLineRef line, bool italic) {
+    if (!italic) return NULL;
+    CFArrayRef runs = CTLineGetGlyphRuns(line);
+    const CFIndex n = CFArrayGetCount(runs);
+    for (CFIndex i = 0; i < n; ++i)
+        if (upright(CFArrayGetValueAtIndex(runs, i))) return runs;
+    return NULL;
+}
+
 /* Include overhanging strokes (notably italic capitals and lowercase j)
  * without losing the advance of trailing spaces. */
-static CGFloat text_origin(CTLineRef line, double *width) {
+static CGFloat text_origin(CTLineRef line, CFArrayRef slant, double *width) {
     CGRect ink = CTLineGetBoundsWithOptions(line, kCTLineBoundsUseGlyphPathBounds);
     if (CGRectIsEmpty(ink)) return 1;
+    if (slant) ink = CGRectUnion(ink, CGRectApplyAffineTransform(ink, oblique));
     CGFloat shift = ceil(fmax(0, -CGRectGetMinX(ink)));
     if (width) *width = fmax(*width, CGRectGetMaxX(ink)) + shift;
     return 1 + shift;
@@ -62,7 +83,7 @@ snip_size_t macos_text_measure(void *ctx, const snip_font_t *font, const char *t
 
     CGFloat ascent = 0, descent = 0, leading = 0;
     double width = CTLineGetTypographicBounds(line, &ascent, &descent, &leading);
-    text_origin(line, &width);
+    text_origin(line, runs_to_slant(line, font->italic), &width);
     out.width = (int32_t)ceil(width) + 2;
     out.height = (int32_t)ceil(ascent + descent + leading) + 2;
 
@@ -121,8 +142,23 @@ void macos_text_rasterize(void *ctx,
 
     CGFloat ascent = 0, descent = 0, leading = 0;
     CTLineGetTypographicBounds(line, &ascent, &descent, &leading);
-    CGContextSetTextPosition(cg, text_origin(line, NULL), ceil(descent) + 1.0);
-    CTLineDraw(line, cg);
+    CFArrayRef runs = runs_to_slant(line, font->italic);
+    const CGFloat x = text_origin(line, runs, NULL), y = ceil(descent) + 1;
+    if (!runs) {
+        CGContextSetTextPosition(cg, x, y);
+        CTLineDraw(line, cg);
+    } else {
+        CGContextTranslateCTM(cg, x, y);
+        const CFIndex n = CFArrayGetCount(runs);
+        for (CFIndex i = 0; i < n; ++i) {
+            CTRunRef run = CFArrayGetValueAtIndex(runs, i);
+            CGContextSaveGState(cg);
+            CGContextSetTextMatrix(cg, CGAffineTransformIdentity);
+            if (upright(run)) CGContextConcatCTM(cg, oblique);
+            CTRunDraw(run, cg, CFRangeMake(0, 0));
+            CGContextRestoreGState(cg);
+        }
+    }
 
     CFRelease(line);
     CGColorRelease(white);

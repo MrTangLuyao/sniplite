@@ -9,7 +9,7 @@ const std = @import("std");
 const Rotation = @import("transform.zig").Rotation;
 const types = @import("../platform/platform.zig");
 const Deflate = @import("deflate.zig");
-const Buffer = std.Io.Writer.Allocating;
+const Buffer = std.ArrayList(u8);
 const Rgb = @Vector(3, f32);
 pub const reference_white = 203.0 / 80.0;
 
@@ -348,11 +348,12 @@ inline fn convert(rgb: Rgb) Rgb {
         @as(Rgb, @splat(rgb[2])) * Rgb{ 0.0433131, 0.0113623, 0.8955953 };
 }
 
-fn finish_chunk(out: *Buffer, offset: usize) !void {
-    const bytes = out.written()[offset..];
+fn finish_chunk(alloc: std.mem.Allocator, out: *Buffer, offset: usize) !void {
+    const bytes = out.items[offset..];
     if (bytes.len - 8 > 0x7fffffff) return error.TooLarge;
     std.mem.writeInt(u32, bytes[0..4], @intCast(bytes.len - 8), .big);
-    try out.writer.writeInt(u32, std.hash.Crc32.hash(bytes[4..]), .big);
+    const crc = std.hash.Crc32.hash(bytes[4..]);
+    std.mem.writeInt(u32, try out.addManyAsArray(alloc, 4), crc, .big);
 }
 
 inline fn sample_rgb(pixels: [*]const u16, src: [*]const u16, pitch: usize, rect: types.Rect, full: types.Rect, rotation: Rotation, overlay: ?[]const u32, white: f32, x: usize, y: usize) Rgb {
@@ -428,20 +429,19 @@ pub fn encode(alloc: std.mem.Allocator, disp: *const types.Display, rect: types.
     const height: usize = @intCast(rect.height());
     if (overlay) |layer| if (layer.len != width * height) return error.InvalidLayer;
 
-    var out: Buffer = .init(alloc);
-    defer out.deinit();
-    const w = &out.writer;
-    try w.writeAll("\x89PNG\r\n\x1a\n");
-    try w.writeAll("\x00\x00\x00\x00IHDR");
-    try w.writeInt(u32, @intCast(width), .big);
-    try w.writeInt(u32, @intCast(height), .big);
-    try w.writeAll(&.{ 16, 2, 0, 0, 0 });
-    try finish_chunk(&out, 8);
-    const cicp = out.written().len;
-    try w.writeAll("\x00\x00\x00\x00cICP\x09\x10\x00\x01");
-    try finish_chunk(&out, cicp);
-    const idat = out.written().len;
-    try w.writeAll("\x00\x00\x00\x00IDAT");
+    var out: Buffer = try .initCapacity(alloc, 64);
+    defer out.deinit(alloc);
+    try out.appendSlice(alloc, "\x89PNG\r\n\x1a\n");
+    try out.appendSlice(alloc, "\x00\x00\x00\x00IHDR");
+    std.mem.writeInt(u32, try out.addManyAsArray(alloc, 4), @intCast(width), .big);
+    std.mem.writeInt(u32, try out.addManyAsArray(alloc, 4), @intCast(height), .big);
+    try out.appendSlice(alloc, &.{ 16, 2, 0, 0, 0 });
+    try finish_chunk(alloc, &out, 8);
+    const cicp = out.items.len;
+    try out.appendSlice(alloc, "\x00\x00\x00\x00cICP\x09\x10\x00\x01");
+    try finish_chunk(alloc, &out, cicp);
+    const idat = out.items.len;
+    try out.appendSlice(alloc, "\x00\x00\x00\x00IDAT");
 
     const table = try alloc.create(Pq);
     defer alloc.destroy(table);
@@ -450,7 +450,7 @@ pub fn encode(alloc: std.mem.Allocator, disp: *const types.Display, rect: types.
     defer alloc.free(row);
     const compressor = try alloc.create(Deflate);
     defer alloc.destroy(compressor);
-    try compressor.init(w);
+    try compressor.init(alloc, &out);
     const pitch: usize = @intCast(disp.hdr_stride_pixels);
     const first = if (rotation.radians == 0) @as(usize, @intCast(rect.top)) * pitch + @as(usize, @intCast(rect.left)) else 0;
 
@@ -481,9 +481,9 @@ pub fn encode(alloc: std.mem.Allocator, disp: *const types.Display, rect: types.
         try compressor.write(row);
     }
     try compressor.finish();
-    try finish_chunk(&out, idat);
-    try w.writeAll("\x00\x00\x00\x00IEND\xae\x42\x60\x82");
-    return out.toOwnedSlice();
+    try finish_chunk(alloc, &out, idat);
+    try out.appendSlice(alloc, "\x00\x00\x00\x00IEND\xae\x42\x60\x82");
+    return out.toOwnedSlice(alloc);
 }
 
 // WIC supplies unmodified RGB16 codes. Expand backwards into the same allocation.

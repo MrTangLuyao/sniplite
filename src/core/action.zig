@@ -1,4 +1,5 @@
 const std = @import("std");
+const LabelBuffer = @import("label_buffer.zig");
 const types = @import("../platform/platform.zig");
 
 pub const CaptureAction = enum(u32) { cancel, copy, pin, save, text, view, failure };
@@ -120,7 +121,7 @@ pub const Hotkey = extern struct {
 
     const names = [_][]const u8{ "Ctrl", "Alt", "Shift", "Cmd" };
     const masks = [_]u32{ types.MOD_CTRL, types.MOD_ALT, types.MOD_SHIFT, types.MOD_SUPER };
-    const special = [_]struct { []const u8, u8 }{
+    const special = @import("words.zig").aliases(u8, &.{
         .{ "PrtSc", 44 },    .{ "PrintScreen", 44 }, .{ "Print", 44 },
         .{ "Insert", 45 },   .{ "Ins", 45 },         .{ "Delete", 46 },
         .{ "Del", 46 },      .{ "Home", 36 },        .{ "End", 35 },
@@ -129,7 +130,7 @@ pub const Hotkey = extern struct {
         .{ "Space", 32 },    .{ "Tab", 9 },          .{ "`", 192 },
         .{ "Up", 38 },       .{ "Down", 40 },        .{ "Left", 37 },
         .{ "Right", 39 },
-    };
+    });
 
     pub fn parse(text: []const u8) ?Hotkey {
         if (text.len == 0 or std.ascii.eqlIgnoreCase(text, "None") or std.ascii.eqlIgnoreCase(text, "off")) return .{};
@@ -147,11 +148,8 @@ pub const Hotkey = extern struct {
                 if (number < 1 or number > 24) return null;
                 hk.key = 0x6F + number;
             } else {
-                for (special) |pair| {
-                    if (std.ascii.eqlIgnoreCase(pair[0], key)) {
-                        hk.key = pair[1];
-                        break;
-                    }
+                if (special.names.find(key)) |i| {
+                    hk.key = special.codes[i];
                 } else for (names, masks) |name, mask| {
                     if (std.ascii.eqlIgnoreCase(name, key) or
                         (mask == types.MOD_SUPER and std.ascii.eqlIgnoreCase(key, "Win")) or
@@ -200,14 +198,14 @@ pub const Hotkey = extern struct {
                 buf[n + 3] = @intCast(self.key - 0x60 + '0');
                 n += 4;
             },
-            0x70...0x87 => n += (std.fmt.bufPrint(buf[n..], "F{d}", .{self.key - 0x6F}) catch unreachable).len,
-            else => for (special) |pair| {
-                if (self.key == pair[1]) {
-                    @memcpy(buf[n..][0..pair[0].len], pair[0]);
-                    n += pair[0].len;
-                    break;
-                }
-            } else return null,
+            0x70...0x87 => n += (LabelBuffer.join(buf[n..], .{ "F", self.key - 0x6F }) catch unreachable).len,
+            else => {
+                if (self.key > 255) return null;
+                const i = std.mem.indexOfScalar(u8, special.codes, @intCast(self.key)) orelse return null;
+                const name = special.names.at(i);
+                @memcpy(buf[n..][0..name.len], name);
+                n += name.len;
+            },
         }
         return buf[0..n];
     }
@@ -244,8 +242,8 @@ pub const EditorAction = enum(u8) {
 };
 
 pub const EDITOR_NAMES = [_][]const u8{
-    "copy", "save",    "pin",  "ocr",   "ocr_copy", "scroll", "record", "gif",  "size",   "undo",      "redo",    "monitor",
-    "rect", "ellipse", "line", "arrow", "pen",      "marker", "mosaic", "text", "number", "spotlight", "magnify", "color",
+    "copy",      "save",    "pin",  "ocr",   "ocr_copy", "scroll", "record", "gif",  "size",   "undo",      "redo",    "monitor",
+    "rect",      "ellipse", "line", "arrow", "pen",      "marker", "mosaic", "text", "number", "spotlight", "magnify", "color",
     "translate",
 };
 pub const EDITOR_COUNT = EDITOR_NAMES.len;

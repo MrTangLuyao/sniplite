@@ -23,6 +23,8 @@ pub const CoreState = struct {
 
     // A completed capture only touches the INI if a persistent tool changed.
     pub fn store(self: *CoreState) void {
+        if (@import("features").ocr and (self.cfg.ocr_enabled != self.baseline.ocr_enabled or self.cfg.translate_enabled != self.baseline.translate_enabled))
+            self.session.refresh_text_tools();
         if (save_config_file(self)) self.baseline = self.cfg;
     }
 };
@@ -83,18 +85,9 @@ pub fn save_config_file(state: *CoreState) bool {
     return true;
 }
 
-// Initialize large structs field by field so the binary doesn't carry empty
-// path buffers or an entire widget array as static data.
-pub fn init_defaults(dst: anytype) void {
-    const T = @TypeOf(dst.*);
-    inline for (comptime std.meta.fieldNames(T)) |name| {
-        @field(dst, name) = @field(T{}, name);
-    }
-}
-
 pub fn load_settings(state: *CoreState, reload: bool) void {
     var cfg: config.Config = undefined;
-    init_defaults(&cfg);
+    config.init_defaults(&cfg);
     if (reload) {
         cfg.system_language = state.cfg.system_language;
         cfg.system_dark = state.cfg.system_dark;
@@ -109,6 +102,7 @@ pub fn load_settings(state: *CoreState, reload: bool) void {
     }
     state.cfg = cfg;
     state.baseline = cfg;
+    if (reload) state.session.refresh_text_tools();
     refresh_config_path(state);
 }
 

@@ -14,11 +14,12 @@ pitch: usize = 0,
 carry: u8 = 0,
 pending: u3 = 0,
 adler: std.hash.Adler32 = .{},
-writer: *std.Io.Writer,
+allocator: std.mem.Allocator,
+out: *std.ArrayList(u8),
 
-pub fn init(self: *Deflate, w: *std.Io.Writer) !void {
-    self.* = .{ .writer = w };
-    try w.writeAll("\x78\x01");
+pub fn init(self: *Deflate, allocator: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
+    self.* = .{ .allocator = allocator, .out = out };
+    try out.appendSlice(allocator, "\x78\x01");
 }
 
 pub fn write(self: *Deflate, row: []const u8) !void {
@@ -35,8 +36,8 @@ pub fn write(self: *Deflate, row: []const u8) !void {
 
 pub fn finish(self: *Deflate) !void {
     try self.block(true);
-    if (self.pending != 0) try self.writer.writeByte(self.carry);
-    try self.writer.writeInt(u32, self.adler.adler, .big);
+    if (self.pending != 0) try self.out.append(self.allocator, self.carry);
+    std.mem.writeInt(u32, try self.out.addManyAsArray(self.allocator, 4), self.adler.adler, .big);
 }
 
 const Bits = struct {
@@ -210,7 +211,8 @@ fn block(self: *Deflate, final: bool) !void {
     tree(freq[286..], codes[286..]);
 
     // Each literal fits in 12 bits, each four-byte or longer match in 42.
-    const data = try self.writer.writableSliceGreedy(self.used * 3 / 2 + 256);
+    try self.out.ensureUnusedCapacity(self.allocator, self.used * 3 / 2 + 256);
+    const data = self.out.unusedCapacitySlice();
     var b = Bits{ .data = data, .carry = self.carry, .pending = self.pending };
     header(&b, &codes, final);
     i = 0;
@@ -241,7 +243,7 @@ fn block(self: *Deflate, final: bool) !void {
         b.pending = 0;
     }
 
-    self.writer.advance(b.pos);
+    self.out.items.len += b.pos;
     self.carry = b.carry;
     self.pending = b.pending;
     if (!final) {

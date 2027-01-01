@@ -6,6 +6,7 @@
 //
 
 const std = @import("std");
+const features = @import("features");
 const draw = @import("../graphics/draw.zig");
 const types = @import("../platform/platform.zig");
 
@@ -56,8 +57,6 @@ pub const IconKind = enum(u8) {
 };
 
 const OpKind = enum(u3) {
-    bezier,
-    rounded,
     polyline,
     polygon,
     ellipse,
@@ -301,12 +300,14 @@ const PROG_MIC = [_]IconOp{
     .{ .kind = .polyline, .pts = &.{ 6.8, 17.5, 13.2, 17.5 } },
 };
 
-// the translation icon: the "A" of a language and a turning mark beside it
+// A pair of offset glyphs share the space without touching at small sizes.
 const PROG_TRANS = [_]IconOp{
-    .{ .kind = .polyline, .pts = &.{ 5.0, 15.0, 8.0, 5.0, 11.0, 15.0 } },
-    .{ .kind = .polyline, .pts = &.{ 6.25, 11.25, 9.75, 11.25 } },
-    .{ .kind = .polyline, .pts = &.{ 13.0, 10.0, 17.5, 10.0 } },
-    .{ .kind = .polyline, .pts = &.{ 15.5, 8.0, 17.5, 10.0, 15.5, 12.0 } },
+    .{ .pts = &.{ 6.8, 2.1, 6.8, 4.5 } },
+    .{ .pts = &.{ 1.8, 4.5, 12.0, 4.5 } },
+    .{ .pts = &.{ 10.0, 4.6, 9.2, 7.2, 7.8, 9.55, 5.5, 11.65, 2.25, 13.4 } },
+    .{ .pts = &.{ 4.1, 6.85, 5.45, 9.0, 7.3, 10.9, 9.35, 12.15 } },
+    .{ .pts = &.{ 10.0, 17.9, 13.95, 8.1, 14.45, 8.1, 18.25, 17.9 } },
+    .{ .pts = &.{ 11.35, 14.65, 16.95, 14.65 } },
 };
 
 const PROG_MIC_OFF = [_]IconOp{
@@ -341,10 +342,10 @@ fn program_for(kind: IconKind) []const IconOp {
             .{ .pts = &.{ 7, 13, 18, 4 } },
         },
         .long_shot => &PROG_LONG,
-        .ocr => &PROG_OCR,
-        .ocr_copy => &PROG_OCR_COPY,
-        .rec => &PROG_REC,
-        .gif => &PROG_GIF,
+        .ocr => if (features.ocr) &PROG_OCR else &.{},
+        .ocr_copy => if (features.ocr) &PROG_OCR_COPY else &.{},
+        .rec => if (features.record) &PROG_REC else &.{},
+        .gif => if (features.record) &PROG_GIF else &.{},
         .pin => &PROG_PIN,
         .save => &PROG_SAVE,
         .close => &PROG_CLOSE,
@@ -357,16 +358,16 @@ fn program_for(kind: IconKind) []const IconOp {
         .fill_outline => &PROG_FILL_OUTLINE,
         .fill_solid => &PROG_FILL_SOLID,
         .fill_bordered => &PROG_FILL_BORDERED,
-        .play => &PROG_PLAY,
-        .pause => &PROG_PAUSE,
-        .stop => &PROG_STOP,
-        .trash => &PROG_TRASH,
-        .cursor => &PROG_CURSOR,
-        .volume => &PROG_VOLUME,
-        .volume_off => &PROG_VOLUME_OFF,
-        .mic => &PROG_MIC,
-        .mic_off => &PROG_MIC_OFF,
-        .trans => &PROG_TRANS,
+        .play => if (features.record) &PROG_PLAY else &.{},
+        .pause => if (features.record) &PROG_PAUSE else &.{},
+        .stop => if (features.record) &PROG_STOP else &.{},
+        .trash => if (features.record) &PROG_TRASH else &.{},
+        .cursor => if (features.record) &PROG_CURSOR else &.{},
+        .volume => if (features.record) &PROG_VOLUME else &.{},
+        .volume_off => if (features.record) &PROG_VOLUME_OFF else &.{},
+        .mic => if (features.record) &PROG_MIC else &.{},
+        .mic_off => if (features.record) &PROG_MIC_OFF else &.{},
+        .trans => if (features.ocr) &PROG_TRANS else &.{},
         .mosaic => &.{},
     };
 }
@@ -389,13 +390,41 @@ pub const PathTable = struct {
     points: []const u8,
     coords: []const f32,
 
-    pub fn strokes(comptime table: PathTable, kind: anytype) []const Path {
-        const index: usize = @backingInt(kind);
+    fn strokes(table: *const PathTable, index: usize) []const Path {
         return table.ops[table.offsets[index]..table.offsets[index + 1]];
     }
 
-    pub fn indices(comptime table: PathTable, op: Path) []const u8 {
+    fn indices(table: *const PathTable, op: Path) []const u8 {
         return table.points[op.start..][0..op.len];
+    }
+
+    pub fn paint(table: *const PathTable, surf: *const draw.Surface, index: usize, ox: f32, oy: f32, u: f32, sw: f32, color_rgb: u32, global_alpha: u8) void {
+        const coordinates = table.coords;
+        var scaled: [32]f32 = undefined;
+        for (table.strokes(index)) |op| {
+            const stroke = switch (op.width) {
+                .normal => sw,
+                .wide15 => sw * 1.15,
+                .wide10 => sw * 1.10,
+                .marker5u => 5.0 * u,
+            };
+            const eff_a: u8 = @intCast((@as(u32, op.alpha) * @as(u32, global_alpha) + 128) / 255);
+            const pts = table.indices(op);
+            if (op.kind == .ellipse) {
+                draw.draw_ellipse(surf, ox + coordinates[pts[0]] * u, oy + coordinates[pts[1]] * u, coordinates[pts[2]] * u, coordinates[pts[3]] * u, stroke, color_rgb, eff_a);
+                continue;
+            }
+            const n = @min(pts.len, scaled.len);
+            var i: usize = 0;
+            while (i + 1 < n) : (i += 2) {
+                scaled[i] = ox + coordinates[pts[i]] * u;
+                scaled[i + 1] = oy + coordinates[pts[i + 1]] * u;
+            }
+            if (op.kind == .polyline)
+                draw.draw_polyline(surf, scaled[0..n], stroke, color_rgb, eff_a, false)
+            else
+                draw.draw_convex_polygon(surf, scaled[0..n], color_rgb, eff_a);
+        }
     }
 };
 
@@ -445,7 +474,6 @@ pub fn paths_for(comptime Kind: type, comptime program: fn (Kind) []const IconOp
 }
 
 const Icons = paths_for(IconKind, program_for);
-const coordinates = Icons.coords;
 
 // Rasterize a 20x20 vector icon at (ox, oy) with size and exact original sniplite weights.
 pub fn draw_icon(
@@ -481,31 +509,7 @@ pub fn draw_icon(
         return;
     }
 
-    var scaled: [32]f32 = undefined;
-    for (Icons.strokes(kind)) |op| {
-        const stroke = switch (op.width) {
-            .normal => sw,
-            .wide15 => sw * 1.15,
-            .wide10 => sw * 1.10,
-            .marker5u => 5.0 * u,
-        };
-        const eff_a: u8 = @intCast((@as(u32, op.alpha) * @as(u32, global_alpha) + 128) / 255);
-        const pts = Icons.indices(op);
-        if (op.kind == .ellipse) {
-            draw.draw_ellipse(surf, ox + coordinates[pts[0]] * u, oy + coordinates[pts[1]] * u, coordinates[pts[2]] * u, coordinates[pts[3]] * u, stroke, color_rgb, eff_a);
-            continue;
-        }
-        const n = @min(pts.len, scaled.len);
-        var i: usize = 0;
-        while (i + 1 < n) : (i += 2) {
-            scaled[i] = ox + coordinates[pts[i]] * u;
-            scaled[i + 1] = oy + coordinates[pts[i + 1]] * u;
-        }
-        if (op.kind == .polyline)
-            draw.draw_polyline(surf, scaled[0..n], stroke, color_rgb, eff_a, false)
-        else
-            draw.draw_convex_polygon(surf, scaled[0..n], color_rgb, eff_a);
-    }
+    Icons.paint(surf, @backingInt(kind), ox, oy, u, sw, color_rgb, global_alpha);
 }
 
 // Trace both arrowheads and the arc as one path so their joins share a

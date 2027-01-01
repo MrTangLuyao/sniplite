@@ -646,9 +646,9 @@ static void paste_annotation_text(HWND hwnd) {
         size_t cap = GlobalSize(data) / sizeof(WCHAR), n = 0;
         while (n < cap && n < INT_MAX && text[n]) ++n;
         if (n && n < cap && n < INT_MAX) {
-            int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, (int)n, NULL, 0, NULL, NULL);
+            int bytes = win_utf8_strict(text, (int)n, NULL, 0);
             if (bytes && (utf8 = malloc((size_t)bytes)))
-                len = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, (int)n, utf8, bytes, NULL, NULL);
+                len = win_utf8_strict(text, (int)n, utf8, bytes);
         }
         GlobalUnlock(data);
     }
@@ -657,11 +657,16 @@ static void paste_annotation_text(HWND hwnd) {
     free(utf8);
 }
 
+/* These tool windows receive their actual dimensions on first presentation. */
+HWND win_tool_popup(HINSTANCE instance, HWND owner, const WCHAR *name, const WCHAR *title, DWORD style, int x, int y) {
+    return CreateWindowExW(WS_EX_TOOLWINDOW | style, name, title, WS_POPUP, x, y, 1, 1,
+                           owner, NULL, instance, NULL);
+}
+
 /* Keep one empty window for F1. The message-only daemon cannot receive
  * Explorer's top-level TaskbarCreated broadcast. */
 static void create_capture_window(HINSTANCE instance, int i) {
-    HWND hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, OVERLAY_CLASS, L"sniplite",
-                                     WS_POPUP, 0, 0, 1, 1, NULL, NULL, instance, NULL);
+    HWND hwnd = win_tool_popup(instance, NULL, OVERLAY_CLASS, L"sniplite", WS_EX_TOPMOST, 0, 0);
     capture_windows[i] = hwnd;
     if (!i && hwnd && taskbar_created)
         ChangeWindowMessageFilterEx(hwnd, taskbar_created, MSGFLT_ALLOW, NULL);
@@ -866,7 +871,7 @@ static LRESULT CALLBACK overlay_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
             if (wc >= 32 && wc != 127) {
                 char utf8[8];
                 int units = pair[0] && IS_LOW_SURROGATE(wc) ? 2 : 1;
-                int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, pair + 2 - units, units, utf8, sizeof(utf8), NULL, NULL);
+                int n = win_utf8_strict(pair + 2 - units, units, utf8, sizeof(utf8));
                 if (n > 0) {
                     snip_core_on_text_input(utf8, (size_t)n);
                 }
@@ -877,17 +882,16 @@ static LRESULT CALLBACK overlay_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
     return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
 
+ATOM win_register_class(HINSTANCE instance, const WCHAR *name, WNDPROC proc, UINT style, HCURSOR cursor, HICON icon) {
+    WNDCLASSEXW wc = {.cbSize = sizeof(wc), .style = style, .lpfnWndProc = proc, .hInstance = instance,
+                      .hIcon = icon, .hCursor = cursor, .lpszClassName = name};
+    return RegisterClassExW(&wc);
+}
+
 /* Register the borderless overlay window class once at startup. */
 bool win_overlay_register_class(HINSTANCE instance) {
-    WNDCLASSEXW wc;
-    memset(&wc, 0, sizeof(wc));
-    wc.cbSize = sizeof(wc);
-    wc.style = CS_DBLCLKS;
-    wc.lpfnWndProc = overlay_wnd_proc;
-    wc.hInstance = instance;
-    wc.hCursor = LoadCursorW(NULL, IDC_CROSS);
-    wc.lpszClassName = OVERLAY_CLASS;
-    if (!RegisterClassExW(&wc)) return false;
+    if (!win_register_class(instance, OVERLAY_CLASS, overlay_wnd_proc, CS_DBLCLKS,
+                            LoadCursorW(NULL, IDC_CROSS), NULL)) return false;
     taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
     create_capture_window(instance, 0);
     return true;
@@ -898,9 +902,8 @@ bool win_overlay_register_class(HINSTANCE instance) {
  * the source before DXGI freezes it. Restore normal activation for editing. */
 static HWND gpu_window(int i) {
     if (!gpu_windows[i])
-        gpu_windows[i] = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
-                                         OVERLAY_CLASS, L"sniplite", WS_POPUP, 0, 0, 1, 1,
-                                         NULL, NULL, GetModuleHandleW(NULL), NULL);
+        gpu_windows[i] = win_tool_popup(GetModuleHandleW(NULL), NULL, OVERLAY_CLASS, L"sniplite",
+                                        WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP, 0, 0);
     return gpu_windows[i];
 }
 
@@ -978,9 +981,8 @@ bool win_overlay_open(win_context_t *win) {
         wc.lpszClassName = L"sniplite_next.picker";
         wc.lpfnWndProc = picker_proc;
         if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
-        win->picker_popup = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE |
-                                            WS_EX_LAYERED | WS_EX_TRANSPARENT, wc.lpszClassName, L"",
-                                            WS_POPUP, 0, 0, 1, 1, NULL, NULL, win->instance, NULL);
+        win->picker_popup = win_tool_popup(win->instance, NULL, wc.lpszClassName, L"",
+                                           WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT, 0, 0);
         if (!win->picker_popup || !exclude_picker(win->picker_popup, 255)) return false;
     }
     for (int32_t i = 0; i < win->display_count; i++) {

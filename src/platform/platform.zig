@@ -344,6 +344,16 @@ pub const OcrLinesCallback = *const fn (
     user_data: ?*anyopaque,
 ) callconv(.c) void;
 
+pub const HttpRequest = extern struct {
+    mode: u32,
+    url: [*:0]const u8,
+    binding: [*:0]const u8,
+    key_hex: [*:0]const u8,
+    region: [*:0]const u8,
+    body: [*]const u8,
+    len: usize,
+};
+
 pub const HttpCallback = *const fn (
     body: [*]const u8,
     len: usize,
@@ -512,14 +522,14 @@ pub const Platform = extern struct {
     ) callconv(.c) bool = null,
     http_post_async: ?*const fn (
         ctx: ?*anyopaque,
-        url: [*:0]const u8,
-        key_hex: [*:0]const u8,
-        body: [*]const u8,
-        len: usize,
+        request: *const HttpRequest,
         callback: HttpCallback,
         user_data: ?*anyopaque,
     ) callconv(.c) bool = null,
     notice: ?*const fn (ctx: ?*anyopaque, text_utf8: [*]const u8, text_len: usize, duration_ms: u32) callconv(.c) void = null,
+
+    pin_hdr_pixels: ?*const fn (ctx: ?*anyopaque) callconv(.c) ?[*]const u16 = null,
+    cancel_http: ?*const fn (ctx: ?*anyopaque) callconv(.c) void = null,
 
     pub fn can_record(self: *const Platform) bool {
         if (!@import("features").record or self.record_start == null) return false;

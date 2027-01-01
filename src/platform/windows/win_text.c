@@ -17,6 +17,10 @@ int win_utf8(const wchar_t *text, char *dst, int capacity) {
     return WideCharToMultiByte(CP_UTF8, 0, text, -1, dst, capacity, NULL, NULL);
 }
 
+int win_utf8_strict(const WCHAR *text, int units, char *dst, int capacity) {
+    return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, units, dst, capacity, NULL, NULL);
+}
+
 const wchar_t *win_label(win_label_t dst, unsigned label_id) {
     const char *text = snip_core_win_label(snip_core_language(), label_id);
     if (!win_wide(text, dst, 160)) dst[0] = 0;

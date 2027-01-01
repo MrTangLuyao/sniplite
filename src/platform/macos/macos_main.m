@@ -562,6 +562,9 @@ static bool capture_begin(void *ctx, snip_display_list_t *displays) {
 
 static void capture_end(void *ctx) {
     g_overlay_pin = (snip_hotkey_t){0};
+#if SNIP_HAS_OCR
+    macos_translation_cancel(ctx);
+#endif
     macos_capture_end(ctx);
     macos_pin_edit_end();
     sync_hotkeys(false);
@@ -925,10 +928,15 @@ int main(int argc, const char **argv) {
         plat.image_save_file = macos_image_save_file;
         plat.image_save_dialog = macos_image_save_dialog;
         plat.pin_create = macos_pin_create;
+        plat.pin_hdr_pixels = macos_pin_hdr_pixels;
         plat.pin_toggle_all = macos_pin_toggle_all;
         plat.pin_move_editor = macos_pin_move_editor;
 #if SNIP_HAS_OCR
         plat.ocr_recognize_async = macos_ocr_recognize_async;
+        plat.ocr_lines_async = macos_ocr_lines_async;
+        plat.http_post_async = macos_http_post_async;
+        plat.cancel_http = macos_translation_cancel;
+        plat.notice = macos_translation_notice;
 #endif
         plat.settings_show = macos_settings_show;
         plat.config_path = macos_config_path;

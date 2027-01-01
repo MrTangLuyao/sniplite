@@ -98,9 +98,13 @@ fn ensure_catalog() void {
     ready.store(2, .release);
 }
 
+pub fn column_index(lang: config.Language) usize {
+    return @intCast(@max(0, @backingInt(lang) - 1));
+}
+
 fn lookup(row: usize, lang: config.Language) [:0]const u8 {
     ensure_catalog();
-    const col: usize = @intCast(@max(0, @backingInt(lang) - 1));
+    const col = column_index(lang);
     const start = bases[col] + offsets[col][row];
     const end = bases[col] + offsets[col][row + 1] - 1;
     return strings[start..end :0];

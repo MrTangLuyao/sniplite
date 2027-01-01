@@ -171,6 +171,10 @@ static bool publish(const WCHAR *path, const Revision *rev, const void *bytes, D
     return ok;
 }
 
+static int ini_wide(const char *text, int bytes, WCHAR *dst, int capacity) {
+    return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, bytes, dst, capacity);
+}
+
 static char *decode(char *raw, size_t *size, int *encoding) {
     int n = (int)*size;
     WCHAR *wide = (WCHAR *)raw;
@@ -183,16 +187,16 @@ static char *decode(char *raw, size_t *size, int *encoding) {
         if (!n) { *size = 0; return raw; }
         if (!le) for (int i = 0; i < n; i++) wide[i] = _byteswap_ushort(wide[i]);
     } else {
-        if (!n || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, raw, n, NULL, 0)) return raw;
+        if (!n || ini_wide(raw, n, NULL, 0)) return raw;
         if (GetACP() == CP_UTF8 || (n >= 3 && !memcmp(raw,"\xef\xbb\xbf",3))) return NULL;
         *encoding = ANSI;
         wide = malloc((size_t)n * sizeof(*wide));
         if (!wide) return NULL;
         n = MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, raw, n, wide, n);
     }
-    int len = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, n, NULL, 0, NULL, NULL);
+    int len = win_utf8_strict(wide, n, NULL, 0);
     char *utf8 = len > 0 && len <= INI_MAX_BYTES ? malloc(len) : NULL;
-    if (utf8 && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, n, utf8, len, NULL, NULL) != len) {
+    if (utf8 && win_utf8_strict(wide, n, utf8, len) != len) {
         free(utf8);
         utf8 = NULL;
     }
@@ -233,7 +237,7 @@ const WCHAR *win_config_name(void) {
 
 char *snip_config_read(const char *path, size_t *size) {
     WCHAR file[MAX_PATH];
-    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, file, MAX_PATH)) return NULL;
+    if (!ini_wide(path, -1, file, MAX_PATH)) return NULL;
     char *bytes = read_ini(file, size, &source);
     if (!bytes || source.exists) return bytes;
     /* Only look for a preview file when no sniplite.ini exists. No future
@@ -270,12 +274,12 @@ char *snip_config_read(const char *path, size_t *size) {
 static bool save_as(const WCHAR *file, const char *text, int size, const Revision *rev) {
     if (size > INI_MAX_BYTES) return false;
     if (rev->encoding == UTF8) return publish(file, rev, text, size);
-    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, size, NULL, 0);
+    int n = ini_wide(text, size, NULL, 0);
     WCHAR *wide = n ? malloc((n + 1) * sizeof(WCHAR)) : NULL;
     if (!wide) return false;
     bool ok = false;
     wide[0] = 0xfeff;
-    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, size, wide + 1, n) == n) {
+    if (ini_wide(text, size, wide + 1, n) == n) {
         if (rev->encoding == ANSI) {
             BOOL lost = FALSE;
             int len = WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, wide + 1, n, NULL, 0, NULL, &lost);
@@ -295,7 +299,7 @@ static bool save_as(const WCHAR *file, const char *text, int size, const Revisio
 
 bool snip_config_replace(const char *path, const char *utf8, size_t size) {
     WCHAR file[MAX_PATH];
-    if (size > INI_MAX_BYTES || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, file, MAX_PATH) ||
+    if (size > INI_MAX_BYTES || !ini_wide(path, -1, file, MAX_PATH) ||
         lstrcmpiW(file, win_config_name())) return false;
     HANDLE lock = lock_file(file);
     bool ok = lock && save_as(file, utf8, (int)size, &source);

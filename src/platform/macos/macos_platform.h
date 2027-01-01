@@ -130,6 +130,8 @@ float macos_content_headroom(CGImageRef image);
 void macos_draw_srgb(CGContextRef dc, CGRect rect, CGImageRef image);
 void macos_layer_image(CALayer *layer, CGImageRef image);
 bool macos_has_hdr_pixels(CGImageRef image);
+uint16_t *macos_copy_hdr_pixels(CGImageRef image);
+const uint16_t *macos_pin_hdr_pixels(void *ctx);
 const uint16_t *macos_hdr_pixels(macos_display_slot_t *slot);
 bool macos_capture_map_cpu(void *ctx, int32_t display_index, snip_display_t *display);
 void macos_capture_end(void *ctx);
@@ -185,6 +187,14 @@ void macos_text_rasterize(void *ctx,
 /* Optional OCR-2 module and local worker (macos_ocr.m). */
 #if SNIP_HAS_OCR
 bool macos_ocr_key_store(unsigned field, NSString *value);
+NSString *macos_translation_field(unsigned field);
+BOOL macos_translation_save(NSString *address, NSString *model, NSString *key, BOOL clear);
+void macos_translation_cancel(void *ctx);
+void macos_translation_notice(void *ctx, const char *text, size_t len, uint32_t duration_ms);
+bool macos_ocr_lines_async(void *ctx, const uint32_t *px, int32_t w, int32_t h, int32_t stride,
+                           snip_ocr_lines_callback_t callback, void *user_data);
+bool macos_http_post_async(void *ctx, const snip_http_request_t *request,
+                           snip_http_callback_t callback, void *user_data);
 int macos_ocr_refresh(void);
 bool macos_ocr_active(void);
 void macos_ocr_change(BOOL install);

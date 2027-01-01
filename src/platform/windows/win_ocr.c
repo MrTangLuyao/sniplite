@@ -46,6 +46,11 @@ static HRESULT format_lines(win_ocr_job_t *job, char **texts, size_t *lens, snip
         size_t end = job->length;
         for (size_t i = 0; i < job->length; i++) end += job->text[i] == '\n';
         size_t i = job->length;
+        if (end >= cap) {
+            char *larger = realloc(job->text, end + 1);
+            if (!larger) return E_OUTOFMEMORY;
+            job->text = larger;
+        }
         job->length = end;
         job->text[end] = 0;
         while (i) {
@@ -111,22 +116,23 @@ static HRESULT pack_lines(win_ocr_job_t *job, offline_lines_t *lines) {
     return S_OK;
 }
 
-static HRESULT offline_recognize(win_ocr_job_t *job) {
-    offline_lines_t *lines = calloc(1, sizeof(*lines));
-    if (!lines) return E_OUTOFMEMORY;
-    HRESULT hr = E_FAIL;
-    if (win_ocr_offline(job->options.engine, job->pixels, job->width, job->height, collect_line, lines) && !lines->failed) {
-        if (job->lines) {
-            hr = lines->count ? pack_lines(job, lines) : S_FALSE;
-        } else {
-            bool table = job->table && lines->count > 1 && lines->count <= 1024;
-            hr = lines->count ? format_lines(job, lines->texts, lines->lens, lines->rects, lines->count,
-                                             lines->total + 1, table) : S_FALSE;
-        }
+static HRESULT finish_lines(win_ocr_job_t *job, offline_lines_t *lines, HRESULT hr) {
+    if (SUCCEEDED(hr)) {
+        if (!lines->count) hr = S_FALSE;
+        else if (job->lines) hr = pack_lines(job, lines);
+        else hr = format_lines(job, lines->texts, lines->lens, lines->rects, lines->count, lines->total + 1,
+                               job->table && lines->count > 1 && lines->count <= 1024);
     }
     for (UINT32 i = 0; i < lines->count; ++i) free(lines->texts[i]);
     free(lines);
     return hr;
+}
+
+static HRESULT offline_recognize(win_ocr_job_t *job) {
+    offline_lines_t *lines = calloc(1, sizeof(*lines));
+    if (!lines) return E_OUTOFMEMORY;
+    bool ok = win_ocr_offline(job->options.engine, job->pixels, job->width, job->height, collect_line, lines);
+    return finish_lines(job, lines, ok && !lines->failed ? S_OK : E_FAIL);
 }
 
 /* The inference runtime retains a large heap after the last session exits.
@@ -332,30 +338,26 @@ void win_ocr_prepare(win_context_t *win) {
 }
 
 /* Copy before returning: the Zig selection is released immediately after dispatch. */
-bool win_ocr_recognize_async(void *ctx,
-                             const uint32_t *px,
-                             int32_t w,
-                             int32_t h,
-                             int32_t stride,
-                             snip_ocr_callback_t callback,
-                             void *user_data) {
-    win_context_t *win = (win_context_t *)ctx;
-    if (!win || !px || !callback || w <= 0 || h <= 0 || stride < w || win->ocr_job) return false;
+static bool start_ocr(win_context_t *win, const uint32_t *px, int32_t w, int32_t h, int32_t stride,
+                      snip_ocr_callback_t callback, snip_ocr_lines_callback_t lines, void *user_data) {
+    if (!win || !px || (!callback && !lines) || w <= 0 || h <= 0 || stride < w || win->ocr_job) return false;
     if ((uint32_t)w > UINT32_MAX / 4 / (uint32_t)h) return false;
     win_ocr_job_t *job = (win_ocr_job_t *)calloc(1, sizeof(*job));
     if (!job) return false;
     job->daemon = win->daemon_hwnd;
     job->callback = callback;
+    job->lines_callback = lines;
+    job->lines = lines != NULL;
     job->user_data = user_data;
-    job->table = snip_core_settings().ocr_table;
+    job->table = !lines && snip_core_settings().ocr_table;
     job->width = w;
     job->height = h;
     size_t size = exchange_size(w, h);
     if (size > (1u << 30) + sizeof(exchange_t)) { free(job); return false; }
-    job->notify = snip_core_notices_enabled();
+    job->notify = !lines && snip_core_notices_enabled();
     if (job->notify) win_notice_anchor();
     job->options = snip_core_ocr_options();
-    if (!win_ocr_model_ready(job->options.engine)) {
+    if ((lines && job->options.engine > SNIP_OCR_SYSTEM) || !win_ocr_model_ready(job->options.engine)) {
         win_label_t text;
         if (job->notify) win_ocr_notice(win_label(text, WL_INSTALL_OCR_IN_PREFERENCES_FIRST), 3000);
         free(job);
@@ -366,7 +368,7 @@ bool win_ocr_recognize_async(void *ctx,
         release_worker(false);
         job->pixels = malloc((size_t)w * h * sizeof(*px));
     } else if (reserve_worker(size, job->options.engine)) {
-        *worker.info = (exchange_t){w, h, job->table, 0, job->options.engine, 0};
+        *worker.info = (exchange_t){w, h, job->table, 0, job->options.engine, job->lines};
         job->view = worker.info;
         job->pixels = (uint32_t *)(worker.info + 1);
     }
@@ -387,53 +389,50 @@ bool win_ocr_recognize_async(void *ctx,
     return false;
 }
 
-/* Local OCR with the place of every line, for the translation overlay. Only
- * the bundled offline model reports line boxes; system and online engines
- * answer with plain text and are rejected here. */
-bool win_ocr_lines_async(void *ctx,
-                         const uint32_t *px,
-                         int32_t w,
-                         int32_t h,
-                         int32_t stride,
-                         snip_ocr_lines_callback_t callback,
-                         void *user_data) {
-    win_context_t *win = (win_context_t *)ctx;
-    if (!win || !px || !callback || w <= 0 || h <= 0 || stride < w || win->ocr_job) return false;
-    if ((uint32_t)w > UINT32_MAX / 4 / (uint32_t)h) return false;
-    snip_ocr_options_t options = snip_core_ocr_options();
-    if (options.engine >= SNIP_OCR_SYSTEM || !win_ocr_model_ready(options.engine)) return false;
-    win_ocr_job_t *job = (win_ocr_job_t *)calloc(1, sizeof(*job));
-    if (!job) return false;
-    job->daemon = win->daemon_hwnd;
-    job->lines = true;
-    job->lines_callback = callback;
-    job->user_data = user_data;
-    job->width = w;
-    job->height = h;
-    job->options = options;
-    job->notify = false;
-    size_t size = exchange_size(w, h);
-    if (size > (1u << 30) + sizeof(exchange_t)) { free(job); return false; }
-    KillTimer(job->daemon, OCR_TIMER);
-    if (reserve_worker(size, options.engine)) {
-        *worker.info = (exchange_t){w, h, 0, 0, options.engine, 1};
-        job->view = worker.info;
-        job->pixels = (uint32_t *)(worker.info + 1);
+bool win_ocr_recognize_async(void *ctx, const uint32_t *px, int32_t w, int32_t h, int32_t stride,
+                             snip_ocr_callback_t callback, void *user_data) {
+    return start_ocr(ctx, px, w, h, stride, callback, NULL, user_data);
+}
+
+bool win_ocr_lines_async(void *ctx, const uint32_t *px, int32_t w, int32_t h, int32_t stride,
+                         snip_ocr_lines_callback_t callback, void *user_data) {
+    return start_ocr(ctx, px, w, h, stride, NULL, callback, user_data);
+}
+
+/* Called on the UI thread before the editor shuts down. The OCR worker owns
+ * its image until it finishes, but it never calls the UI callback directly. */
+void win_ocr_cancel_lines(win_context_t *win) {
+    win_ocr_job_t *job = win->ocr_job;
+    if (!job || !job->lines_callback) return;
+    snip_ocr_lines_callback_t callback = job->lines_callback;
+    job->lines_callback = NULL;
+    callback(NULL, 0, "", false, job->user_data);
+}
+
+/* Validate all offsets before lending the packed text to the editor. */
+static void deliver_lines(const win_ocr_job_t *job) {
+    snip_ocr_lines_callback_t callback = job->lines_callback;
+    if (!callback) return;
+    if (job->status == S_FALSE) {
+        callback(NULL, 0, "", true, job->user_data);
+        return;
     }
-    if (job->pixels) {
-        for (int32_t y = 0; y < h; y++) {
-            memcpy(job->pixels + (size_t)y * w, px + (size_t)y * stride, (size_t)w * 4);
-        }
-        if (TrySubmitThreadpoolCallback(ocr_worker, job, NULL)) {
-            win->ocr_job = job;
-            recognizing = job;
-            return true;
+    if (SUCCEEDED(job->status) && job->length >= sizeof(uint32_t)) {
+        uint32_t n;
+        memcpy(&n, job->text, sizeof(n));
+        size_t bytes = job->length - sizeof(n);
+        if (n <= bytes / sizeof(snip_ocr_box_t)) {
+            const snip_ocr_box_t *boxes = (const snip_ocr_box_t *)(job->text + sizeof(n));
+            const char *blob = (const char *)(boxes + n);
+            bytes -= n * sizeof(*boxes);
+            for (uint32_t i = 0; i < n; i++)
+                if (boxes[i].offset > bytes || boxes[i].len > bytes - boxes[i].offset) goto invalid;
+            callback(boxes, n, blob, true, job->user_data);
+            return;
         }
     }
-    win_ocr_stop();
-    if (!job->view) free(job->pixels);
-    free(job);
-    return false;
+invalid:
+    callback(NULL, 0, "", false, job->user_data);
 }
 
 /* Never treat an external window message as a pointer to a recognition result. */
@@ -442,29 +441,6 @@ void win_ocr_complete(win_context_t *win) {
     if (!job || !InterlockedCompareExchange(&job->done, 0, 1)) return;
     win->ocr_job = NULL;
     recognizing = NULL;
-    if (job->lines) {
-        const snip_ocr_box_t *boxes = NULL;
-        size_t count = 0;
-        const char *text = "";
-        bool ok = SUCCEEDED(job->status) && job->length >= 4;
-        if (ok) {
-            uint32_t n = 0;
-            memcpy(&n, job->text, 4);
-            if (job->length < 4 + (size_t)n * sizeof(snip_ocr_box_t)) ok = false;
-            else {
-                boxes = (const snip_ocr_box_t *)(job->text + 4);
-                count = n;
-                text = job->text + 4 + (size_t)n * sizeof(snip_ocr_box_t);
-            }
-        }
-        job->lines_callback(ok ? boxes : NULL, count, text, ok, job->user_data);
-        if (FAILED(job->status)) win_ocr_stop();
-        else if (!SetTimer(job->daemon, OCR_TIMER, OCR_IDLE, ocr_timer)) win_ocr_stop();
-        free(job->text);
-        free(job);
-        return;
-    }
-    bool panel = snip_core_ocr_pending();
     bool ok = SUCCEEDED(job->status) && job->length != 0;
     if (job->notify) {
         KillTimer(job->daemon, OCR_HINT);
@@ -473,6 +449,15 @@ void win_ocr_complete(win_context_t *win) {
     if (!job->view) free(job->pixels);
     else if (FAILED(job->status)) win_ocr_stop();
     else if (!SetTimer(job->daemon, OCR_TIMER, OCR_IDLE, ocr_timer)) win_ocr_stop();
+    if (job->lines) {
+        win->ocr_delivering = true;
+        deliver_lines(job);
+        win->ocr_delivering = false;
+        free(job->text);
+        free(job);
+        return;
+    }
+    bool panel = snip_core_ocr_pending();
     int previous = snip_core_command_notices(job->notify);
     win->ocr_delivering = true;
     job->callback(ok ? job->text : "", job->length, ok, job->user_data);

@@ -47,16 +47,15 @@ fn reply(engine: u8, json: text, out: []u8, allocator: std.mem.Allocator) !usize
             break :blk res.data.bytes;
         },
         5 => blk: {
-            const Space = struct { ParsedResults: []const struct { ParsedText: strict.Text }, IsErroredOnProcessing: bool };
+            const Space = struct { ParsedResults: [1]struct { ParsedText: strict.Text }, IsErroredOnProcessing: bool };
             const res = try std.json.parseFromSliceLeaky(Space, allocator, json, .{ .ignore_unknown_fields = true });
-            if (res.IsErroredOnProcessing or res.ParsedResults.len != 1) return 0;
+            if (res.IsErroredOnProcessing) return 0;
             break :blk res.ParsedResults[0].ParsedText.bytes;
         },
         6 => blk: {
-            const Vision = struct { responses: []const struct { fullTextAnnotation: struct { text: strict.Text } } };
-            const res = try std.json.parseFromSliceLeaky(Vision, allocator, json, .{ .ignore_unknown_fields = true });
-            if (res.responses.len != 1) return 0;
-            break :blk res.responses[0].fullTextAnnotation.text.bytes;
+            var rows: [1]text = undefined;
+            try strict.readRows(allocator, json, &.{ strict.field("responses"), .rows, strict.field("fullTextAnnotation"), strict.field("text") }, &rows);
+            break :blk rows[0];
         },
         else => return 0,
     };

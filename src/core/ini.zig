@@ -5,30 +5,32 @@
 //
 
 const std = @import("std");
+const features = @import("features");
 const types = @import("../platform/platform.zig");
 const config = @import("config.zig");
 const tools = @import("../editor/tools.zig");
 const Config = config.Config;
+const Words = @import("words.zig");
 const Text = []const u8;
 const eq = std.ascii.eqlIgnoreCase;
 const bom = "\xef\xbb\xbf";
 
-const languages = [_]Text{ "auto", "en", "zh-CN", "zh-TW", "ja", "ko", "fr", "de", "es" };
-const ocr_engines = [_]Text{ "tiny", "small", "korean", "system", "umi", "space", "vision" };
-const themes = [_]Text{ "auto", "light", "dark" };
-const detects = [_]Text{ "controls", "windows", "elements" };
-const formats = config.RecFormat.names;
-const quality = [_]Text{ "auto", "small", "high", "custom" };
-const audio = [_]Text{ "off", "system", "mic", "both" };
-const patterns = [_]Text{ "solid", "dashed", "dotted" };
-const shapes = [_]Text{ "rectangle", "ellipse", "star" };
+const languages = Words.init(&.{ "auto", "en", "zh-CN", "zh-TW", "ja", "ko", "fr", "de", "es" });
+const ocr_engines = Words.init(&.{ "tiny", "small", "korean", "system", "umi", "space", "vision" });
+const themes = Words.init(&.{ "auto", "light", "dark" });
+const detects = Words.init(&.{ "controls", "windows", "elements" });
+const formats = Words.init(&config.RecFormat.names);
+const quality = Words.init(&.{ "auto", "small", "high", "custom" });
+const audio = Words.init(&.{ "off", "system", "mic", "both" });
+const patterns = Words.init(&.{ "solid", "dashed", "dotted" });
+const shapes = Words.init(&.{ "rectangle", "ellipse", "star" });
 const shape_ids = [_]u8{ 1, 2, 12 };
-const filenames = [_]Text{
+const filenames = Words.init(&.{
     "sniplite_yyyy-MM-dd_HH-mm-ss",   "sniplite_yyyyMMdd_HHmmss",
     "Screenshot_yyyy-MM-dd_HH-mm-ss", "Screenshot_yyyyMMdd_HHmmss",
     "yyyy-MM-dd_HH-mm-ss",            "yyyyMMdd_HHmmss",
     "yyyyMMddHHmmss",
-};
+});
 const hotkeys = [config.HOTKEY_COUNT]Text{
     "hotkey",        "copy_hotkey",   "quick_hotkey",   "pin_hotkey",      "toggle_hotkey",
     "pick_hotkey",   "record_hotkey", "ocr_hotkey",     "ocr_copy_hotkey", "long_hotkey",
@@ -89,6 +91,9 @@ const Key = enum(u8) {
     ocr_accurate,
     ocr_enabled,
     ocr_preserve_table,
+    ocr_live,
+    translate_enabled,
+    translate_target,
     hotkey_priority,
     block_fullscreen,
     tool_shape,
@@ -105,7 +110,30 @@ const Key = enum(u8) {
     ai_url,
     ai_model,
     ai_key,
+    translate_provider,
+    google_key,
+    bing_key,
+    bing_region,
+    deepl_key,
+    deepseek_key,
+    deepseek_model,
+    siliconflow_key,
+    siliconflow_model,
 };
+
+const providers = blk: {
+    const ids = std.meta.fieldNames(config.TranslateProvider);
+    var words: [ids.len]Text = undefined;
+    for (ids, 0..) |id, i| words[i] = id;
+    break :blk Words.init(&words);
+};
+
+fn providerField(key: Key) ?config.ProviderField {
+    inline for (comptime std.meta.fieldNames(config.ProviderField)) |name| {
+        if (key == @field(Key, name)) return @field(config.ProviderField, name);
+    }
+    return null;
+}
 const flags = [_]struct { Key, Text }{
     .{ .tray, "show_tray_icon" },                     .{ .autostart, "autostart" },                      .{ .auto_update, "auto_update" },
     .{ .open_capture, "open_capture_on_launch" },     .{ .also_save, "also_save_on_copy" },              .{ .double_click_copy, "auto_copy_on_double_click" },
@@ -117,16 +145,28 @@ const flags = [_]struct { Key, Text }{
     .{ .ocr_accurate, "ocr_accurate" },               .{ .ocr_enabled, "ocr_enabled" },                  .{ .hotkey_priority, "hotkey_priority" },
     .{ .ocr_preserve_table, "ocr_preserve_table" },   .{ .mcp_enabled, "mcp_enabled" },                  .{ .cache_history_on_disk, "cache_history_on_disk" },
     .{ .keep_history, "keep_history" },               .{ .block_fullscreen, "yield_hotkey_fullscreen" }, .{ .quick_save_selection, "quick_save_selection" },
-    .{ .rec_hdr, "rec_hdr" },                         .{ .smart_shapes, "smart_shapes" },
+    .{ .rec_hdr, "rec_hdr" },                         .{ .smart_shapes, "smart_shapes" },                .{ .ocr_live, "ocr_live" },
+    .{ .translate_enabled, "translate_enabled" },
 };
 const hk = std.meta.fieldNames(Key).len;
+// A zero entry marks keys outside the flag table. Store offset + 1 so
+// a flag at the very beginning of Config is representable too.
+const flag_offsets = blk: {
+    var offsets: [hk]u16 = @splat(0);
+    for (flags) |flag| {
+        const id = @backingInt(flag[0]);
+        if (@FieldType(Config, flag[1]) != bool or offsets[id] != 0) @compileError("invalid flag");
+        offsets[id] = @offsetOf(Config, flag[1]) + 1;
+    }
+    break :blk offsets;
+};
 const bind = hk + hotkeys.len;
 const swatch = bind + config.EDITOR_COUNT;
 const count = swatch + types.PALETTE_SIZE;
 // Pack the key names once. Small offsets replace two machine words and a
 // relocation per key, including every editor binding and colour swatch.
 const names = blk: {
-    @setEvalBranchQuota(10000);
+    @setEvalBranchQuota(30000);
     var keys: [count]Text = undefined;
     for (std.meta.fieldNames(Key), 0..) |key, i| keys[i] = key;
     for (hotkeys, hk..) |key, i| keys[i] = key;
@@ -136,7 +176,7 @@ const names = blk: {
     var bytes: Text = "";
     for (keys, 0..) |key, i| {
         offsets[i] = bytes.len;
-        bytes = bytes ++ key;
+        if (available(i)) bytes = bytes ++ key;
     }
     offsets[count] = bytes.len;
     break :blk .{ .bytes = bytes, .offsets = offsets };
@@ -147,12 +187,8 @@ fn name_at(id: usize) Text {
 }
 
 fn key_id(key: Text) ?u8 {
+    if (key.len == 0) return null;
     for (0..count) |id| if (eq(name_at(id), key)) return @intCast(id);
-    return null;
-}
-
-fn index(words: []const Text, value: Text) ?u8 {
-    for (words, 0..) |word, i| if (eq(value, word)) return @intCast(i);
     return null;
 }
 
@@ -184,14 +220,14 @@ fn boolean(value: Text, preview: bool) bool {
 // The early 2.0 preview used numeric options and a few different key names.
 // Only the reader knows those names. All saves use the original vocabulary.
 fn preview_key(key: Text) ?u8 {
-    const aliases = [_]struct { Text, Key }{
+    const aliases = Words.aliases(Key, &.{
         .{ "language", .lang },                .{ "name_rule", .file_name },                      .{ "low_memory", .capture },
         .{ "capture_gdi", .capture },          .{ "pin_always_on_top", .pin_top },                .{ "pin_text_enabled", .pin_text },
         .{ "picker_hex_default", .color_hex }, .{ "yield_hotkey_fullscreen", .block_fullscreen }, .{ "shape_tool", .tool_shape },
         .{ "brush_tool", .tool_brush },        .{ "stroke_choice", .tool_stroke },                .{ "uniform_arrow", .tool_arrow_head },
-        .{ "rec_follow_save", .rec_previous },
-    };
-    for (aliases) |pair| if (eq(key, pair[0])) return @backingInt(pair[1]);
+    });
+    if (features.record and eq(key, "rec_follow_save")) return @backingInt(Key.rec_previous);
+    if (aliases.names.find(key)) |i| return @backingInt(aliases.codes[i]);
     if (std.mem.startsWith(u8, key, "hotkey_")) {
         const n = decimal(key[7..]) orelse return null;
         if (n < hotkeys.len) return @intCast(hk + n);
@@ -203,10 +239,10 @@ fn preview_key(key: Text) ?u8 {
     return key_id(key);
 }
 
-fn choice(value: Text, words: []const Text, preview: bool) ?u8 {
-    if (!preview) return index(words, value);
+fn choice(value: Text, words: Words, preview: bool) ?u8 {
+    if (!preview) return words.find(value);
     const n = decimal(value) orelse return null;
-    return if (n < words.len) @intCast(n) else null;
+    return if (n < words.len()) @intCast(n) else null;
 }
 
 fn style_bit(key: Key) u8 {
@@ -220,14 +256,14 @@ fn style_bit(key: Key) u8 {
 
 // Unavailable settings survive round trips through another edition.
 fn available(id: usize) bool {
-    const features = @import("features");
-    if (features.update or id >= swatch) return true;
+    if (id >= swatch) return true;
     if (id >= bind) return config.editor_available(id - bind);
     if (id >= hk) return config.global_available(id - hk);
     const key: Key = @fromBackingInt(@intCast(id));
+    if (providerField(key) != null) return features.ocr;
     return switch (key) {
         .rec_dir, .rec_previous, .rec_format, .rec_hdr, .rec_fps, .rec_quality, .rec_kbps, .rec_countdown, .rec_border, .rec_cursor, .rec_audio, .rec_click_fx, .rec_toolbar, .rec_include_toolbar => features.record,
-        .ocr_engine, .umi_ocr_address, .ocr_accurate, .ocr_language, .ocr_enabled, .ocr_preserve_table => features.ocr,
+        .ocr_engine, .umi_ocr_address, .ocr_accurate, .ocr_language, .ocr_enabled, .ocr_preserve_table, .ocr_live, .translate_enabled, .translate_target, .translate_provider, .ai_url, .ai_model, .ai_key => features.ocr,
         .mcp_enabled => features.mcp,
         .auto_update => features.update,
         else => true,
@@ -235,13 +271,14 @@ fn available(id: usize) bool {
 }
 
 fn apply(cfg: *Config, id: u8, value: Text, preview: bool) void {
-    if (!available(id)) return;
+    if (name_at(id).len == 0) return;
     if (id >= swatch or id == @backingInt(Key.tool_text_outline_color)) {
         const rgb = if (value.len == 7 and value[0] == '#') value[1..] else value;
-        if ((!preview and rgb.len != 6) or rgb.len > 6) return;
-        for (rgb) |c| if (!std.ascii.isHex(c)) return;
+        if (rgb.len == 0 or rgb.len > 6 or (!preview and rgb.len != 6)) return;
+        var color: u32 = 0;
+        for (rgb) |c| color = color * 16 + (std.fmt.charToDigit(c, 16) catch return);
         const dest = if (id >= swatch) &cfg.palette[id - swatch] else &cfg.text_outline_color;
-        dest.* = std.fmt.parseInt(u24, rgb, 16) catch return;
+        dest.* = color;
         return;
     }
     if (id >= hk) {
@@ -259,22 +296,35 @@ fn apply(cfg: *Config, id: u8, value: Text, preview: bool) void {
         _ = Config.set_text(if (key == .last_dir) &cfg.last_dir else &cfg.block_apps, value);
         return;
     }
-    if (key == .save_dir or key == .rec_dir) {
-        if (cfg.set_dir(key == .rec_dir, value) and key == .rec_dir and !preview)
+    const recording_dir = features.record and key == .rec_dir;
+    if (key == .save_dir or recording_dir) {
+        if (cfg.set_dir(recording_dir, value) and recording_dir and !preview)
             cfg.rec_follow_save_dir = value.len == 0;
         return;
     }
-    if (key == .rec_previous) {
+    if (features.record and key == .rec_previous) {
         if (preview) cfg.rec_follow_save_dir = boolean(value, true) else if (cfg.rec_follow_save_dir) {
             _ = cfg.set_dir(true, value);
         }
         return;
     }
-    if (@import("features").ocr and key == .umi_ocr_address) {
+    if (features.ocr and key == .umi_ocr_address) {
         cfg.umi_ocr_address = config.UmiAddress.parse(value) orelse .{};
         return;
     }
-    if (key == .ai_url or key == .ai_model or key == .ai_key) {
+    if (features.ocr and key == .translate_provider) {
+        // Do not send text to a public default if this version cannot read the provider.
+        cfg.translate_provider = @fromBackingInt(choice(value, providers, preview) orelse @backingInt(config.TranslateProvider.custom));
+        return;
+    }
+    if (features.ocr) if (providerField(key)) |field| {
+        if (!cfg.set_provider_value(field, value)) {
+            // An invalid saved key must not silently enable the public service.
+            if (field == .google_key or field == .bing_key) _ = cfg.set_provider_value(field, "!");
+        }
+        return;
+    };
+    if (features.ocr and (key == .ai_url or key == .ai_model or key == .ai_key)) {
         _ = cfg.set_ai(switch (key) {
             .ai_url => .url,
             .ai_model => .model,
@@ -283,14 +333,15 @@ fn apply(cfg: *Config, id: u8, value: Text, preview: bool) void {
         return;
     }
     if (value.len == 0 or value.len >= 64) return;
-    inline for (flags) |flag| if (key == flag[0]) {
-        @field(cfg, flag[1]) = boolean(value, preview);
+    const offset = flag_offsets[id];
+    if (offset != 0) {
+        std.mem.asBytes(cfg)[offset - 1] = @intFromBool(boolean(value, preview));
         return;
-    };
+    }
     switch (key) {
-        .lang => cfg.language = @fromBackingInt(choice(value, &languages, preview) orelse 0),
-        .theme => cfg.theme = @fromBackingInt(choice(value, &themes, preview) orelse return),
-        .file_name => cfg.file_name_rule = choice(value, &filenames, preview) orelse return,
+        .lang => cfg.language = @fromBackingInt(choice(value, languages, preview) orelse 0),
+        .theme => cfg.theme = @fromBackingInt(choice(value, themes, preview) orelse return),
+        .file_name => cfg.file_name_rule = choice(value, filenames, preview) orelse return,
         .app_title => cfg.app_title_mode = @intFromBool(boolean(value, preview)),
         .exit_ask, .exit_ask_right => {
             if (preview) {
@@ -301,18 +352,29 @@ fn apply(cfg: *Config, id: u8, value: Text, preview: bool) void {
                 cfg.exit_ask = @fromBackingInt((@backingInt(cfg.exit_ask) & ~mask) | if (boolean(value, false)) mask else 0);
             }
         },
-        .ocr_engine => cfg.ocr_engine = choice(value, &ocr_engines, preview) orelse return,
-        .ocr_language => cfg.ocr_language = choice(value, &languages, preview) orelse return,
-        .detect => cfg.detect_mode = @fromBackingInt(choice(value, &detects, preview) orelse return),
+        .ocr_engine => if (features.ocr) {
+            cfg.ocr_engine = choice(value, ocr_engines, preview) orelse return;
+        },
+        .translate_target => if (features.ocr) {
+            cfg.translate_target = choice(value, languages, preview) orelse return;
+        },
+        .ocr_language => if (features.ocr) {
+            cfg.ocr_language = choice(value, languages, preview) orelse return;
+        },
+        .detect => cfg.detect_mode = @fromBackingInt(choice(value, detects, preview) orelse return),
         .capture => cfg.capture_gdi = if (preview) boolean(value, true) else eq(value, "gdi"),
         .image_format => cfg.default_format = if (eq(value, "jpg") or eq(value, "jpeg") or eq(value, "1")) .jpeg else .png,
-        .rec_format => {
-            const container = choice(value, &formats, preview) orelse return;
+        .rec_format => if (features.record) {
+            const container = choice(value, formats, preview) orelse return;
             cfg.rec_format = config.RecFormat.from_index(@intCast(container)) orelse return;
         },
-        .rec_audio => cfg.rec_audio = choice(value, &audio, preview) orelse return,
-        .rec_quality => cfg.rec_quality = @fromBackingInt(choice(value, &quality, preview) orelse return),
-        .rec_fps => {
+        .rec_audio => if (features.record) {
+            cfg.rec_audio = choice(value, audio, preview) orelse return;
+        },
+        .rec_quality => if (features.record) {
+            cfg.rec_quality = @fromBackingInt(choice(value, quality, preview) orelse return);
+        },
+        .rec_fps => if (features.record) {
             const n = decimal(value) orelse return;
             if (n > 60) return;
             cfg.rec_fps_index = if (preview)
@@ -320,11 +382,11 @@ fn apply(cfg: *Config, id: u8, value: Text, preview: bool) void {
             else
                 std.mem.indexOfScalar(i32, &config.RECORD_FPS, @intCast(n)) orelse return;
         },
-        .rec_countdown => {
+        .rec_countdown => if (features.record) {
             const n = decimal(value) orelse return;
             if (n <= 9) cfg.rec_countdown = @intCast(n);
         },
-        .rec_kbps => {
+        .rec_kbps => if (features.record) {
             const n = decimal(value) orelse return;
             if (n >= 100 and n <= 200000) cfg.rec_kbps = @intCast(n);
         },
@@ -335,7 +397,7 @@ fn apply(cfg: *Config, id: u8, value: Text, preview: bool) void {
                     cfg.shape_tool = shape;
                     break;
                 };
-            } else cfg.shape_tool = shape_ids[index(&shapes, value) orelse return];
+            } else cfg.shape_tool = shape_ids[shapes.find(value) orelse return];
         },
         .tool_brush => {
             if (preview) {
@@ -350,14 +412,14 @@ fn apply(cfg: *Config, id: u8, value: Text, preview: bool) void {
             } else cfg.stroke_choice = if (eq(value, "arrow")) 3 else 0;
         },
         .tool_line_pattern => if (cfg.stroke_choice < 3) {
-            cfg.stroke_choice = index(&patterns, value) orelse return;
+            cfg.stroke_choice = patterns.find(value) orelse return;
         },
         .tool_arrow_head => {
             cfg.uniform_arrow = if (preview) boolean(value, true) else eq(value, "uniform");
             if (!preview and cfg.stroke_choice >= 3 and cfg.uniform_arrow) cfg.stroke_choice = 6;
         },
         .tool_arrow_pattern => if (cfg.stroke_choice >= 3) {
-            cfg.stroke_choice += index(&patterns, value) orelse return;
+            cfg.stroke_choice += patterns.find(value) orelse return;
         },
         .tool_text_bold, .tool_text_italic, .tool_text_shadow, .tool_text_outline => {
             const bit = style_bit(key);
@@ -372,7 +434,7 @@ fn digit(b: bool) Text {
 }
 
 fn render(cfg: *const Config, id: usize, buf: *[32]u8) ?Text {
-    if (!available(id)) return null;
+    if (name_at(id).len == 0) return null;
     if (id >= swatch or id == @backingInt(Key.tool_text_outline_color)) {
         const color = if (id >= swatch) cfg.palette[id - swatch] else cfg.text_outline_color;
         buf[0..6].* = @import("../graphics/pixel.zig").hex_rgb(color);
@@ -389,43 +451,47 @@ fn render(cfg: *const Config, id: usize, buf: *[32]u8) ?Text {
         return value;
     }
     const key: Key = @fromBackingInt(@as(u8, @intCast(id)));
-    inline for (flags) |flag| if (key == flag[0]) return digit(@field(cfg, flag[1]));
+    if (features.ocr) if (providerField(key)) |field| return cfg.provider_value(field);
+    const offset = flag_offsets[id];
+    if (offset != 0) return digit(std.mem.asBytes(cfg)[offset - 1] != 0);
     return switch (key) {
-        .lang => languages[@intCast(@backingInt(cfg.language))],
-        .theme => themes[@intCast(@backingInt(cfg.theme))],
+        .lang => languages.at(@intCast(@backingInt(cfg.language))),
+        .theme => themes.at(@intCast(@backingInt(cfg.theme))),
         .save_dir => cfg.save_dir[0..cfg.save_dir_len],
         .last_dir => std.mem.sliceTo(&cfg.last_dir, 0),
         .block_apps => std.mem.sliceTo(&cfg.block_apps, 0),
-        .rec_dir => if (cfg.rec_follow_save_dir) "" else cfg.rec_dir[0..cfg.rec_dir_len],
-        .rec_previous => if (cfg.rec_follow_save_dir) cfg.rec_dir[0..cfg.rec_dir_len] else null,
-        .file_name => filenames[@intCast(cfg.file_name_rule)],
+        .rec_dir => if (!features.record) null else if (cfg.rec_follow_save_dir) "" else cfg.rec_dir[0..cfg.rec_dir_len],
+        .rec_previous => if (features.record and cfg.rec_follow_save_dir) cfg.rec_dir[0..cfg.rec_dir_len] else null,
+        .file_name => filenames.at(@intCast(cfg.file_name_rule)),
         .app_title => digit(cfg.app_title_mode != 0),
         .exit_ask => digit(@backingInt(cfg.exit_ask) & 1 != 0),
         .exit_ask_right => digit(@backingInt(cfg.exit_ask) & 2 != 0),
-        .ocr_engine => ocr_engines[cfg.ocr_engine],
-        .umi_ocr_address => if (!@import("features").ocr or eq(cfg.umi_ocr_address.slice(), config.UmiAddress.default_text)) null else cfg.umi_ocr_address.slice(),
-        .ocr_language => languages[cfg.ocr_language],
-        .detect => detects[@intCast(@backingInt(cfg.detect_mode))],
+        .ocr_engine => if (features.ocr) ocr_engines.at(cfg.ocr_engine) else null,
+        .umi_ocr_address => if (!features.ocr or eq(cfg.umi_ocr_address.slice(), config.UmiAddress.default_text)) null else cfg.umi_ocr_address.slice(),
+        .translate_provider => if (features.ocr) @tagName(cfg.translate_provider) else null,
+        .translate_target => if (features.ocr) languages.at(cfg.translate_target) else null,
+        .ocr_language => if (features.ocr) languages.at(cfg.ocr_language) else null,
+        .detect => detects.at(@intCast(@backingInt(cfg.detect_mode))),
         .capture => if (cfg.capture_gdi) "gdi" else "dxgi",
         .image_format => if (cfg.default_format == .jpeg) "jpg" else "png",
-        .rec_format => formats[@intCast(@backingInt(cfg.rec_format))],
-        .rec_audio => audio[@intCast(cfg.rec_audio)],
-        .rec_quality => quality[@intCast(@backingInt(cfg.rec_quality))],
-        .rec_fps, .rec_countdown, .rec_kbps => std.fmt.bufPrint(buf, "{d}", .{switch (key) {
+        .rec_format => if (features.record) formats.at(@intCast(@backingInt(cfg.rec_format))) else null,
+        .rec_audio => if (features.record) audio.at(@intCast(cfg.rec_audio)) else null,
+        .rec_quality => if (features.record) quality.at(@intCast(@backingInt(cfg.rec_quality))) else null,
+        .rec_fps, .rec_countdown, .rec_kbps => if (!features.record) null else std.fmt.bufPrint(buf, "{d}", .{switch (key) {
             .rec_fps => config.RECORD_FPS[cfg.rec_fps_index],
             .rec_countdown => cfg.rec_countdown,
             else => cfg.rec_kbps,
         }}) catch unreachable,
-        .tool_shape => shapes[std.mem.indexOfScalar(u8, &shape_ids, cfg.shape_tool) orelse 0],
+        .tool_shape => shapes.at(std.mem.indexOfScalar(u8, &shape_ids, cfg.shape_tool) orelse 0),
         .tool_brush => if (cfg.brush_tool == 6) "marker" else "pen",
         .tool_stroke => if (cfg.stroke_choice >= 3) "arrow" else "line",
-        .tool_line_pattern => if (cfg.stroke_choice < 3) patterns[cfg.stroke_choice] else null,
-        .tool_arrow_pattern => if (cfg.stroke_choice >= 3) patterns[cfg.stroke_choice % 3] else null,
+        .tool_line_pattern => if (cfg.stroke_choice < 3) patterns.at(cfg.stroke_choice) else null,
+        .tool_arrow_pattern => if (cfg.stroke_choice >= 3) patterns.at(cfg.stroke_choice % 3) else null,
         .tool_arrow_head => if (cfg.arrow_uniform()) "uniform" else "tapered",
         .tool_text_bold, .tool_text_italic, .tool_text_shadow, .tool_text_outline => if (cfg.text_style & style_bit(key) != 0) "on" else "off",
-        .ai_url => cfg.ai_url_slice(),
-        .ai_model => cfg.ai_model_slice(),
-        .ai_key => cfg.ai_key_slice(),
+        .ai_url => if (features.ocr) cfg.ai_url_slice() else null,
+        .ai_model => if (features.ocr) cfg.ai_model_slice() else null,
+        .ai_key => if (features.ocr) cfg.ai_key_slice() else null,
         else => unreachable,
     };
 }
@@ -524,13 +590,17 @@ const Entries = struct {
             self.order[self.len] = id;
             self.len += 1;
         }
-        if (!preview) cfg.auto_update = @import("features").update;
+        if (!preview) cfg.auto_update = features.update;
         if (self.values[@backingInt(Key.save_dir)] == null) {
             if (quick) |path| _ = cfg.set_dir(false, path);
         }
         for (self.values, 0..) |value, i| {
             if (value) |v| apply(cfg, @intCast(i), v, preview);
         }
+        // Preserve existing custom endpoints unless a provider was explicitly chosen.
+        if (features.ocr and self.values[@backingInt(Key.translate_provider)] == null and
+            (self.values[@backingInt(Key.ai_url)] orelse @as(Text, "")).len != 0)
+            cfg.translate_provider = .custom;
         // Resolve old empty bindings after reading all slots, independent of file order.
         for (0..config.HOTKEY_COUNT) |slot| {
             if (!config.HotkeySlot.required(slot)) continue;
@@ -640,7 +710,7 @@ pub fn merge(cfg: *const Config, baseline: ?*const Config, original: Text, buf: 
     var disk: Config = undefined;
     const old = baseline orelse &disk;
     if (s.kind == .sniplite or (s.kind == .preview and baseline != null)) {
-        inline for (comptime std.meta.fieldNames(Config)) |name| @field(disk, name) = @field(Config{}, name);
+        config.init_defaults(&disk);
         entries.load(&disk, text[s.start..s.end], s.kind == .preview);
     }
     if (s.kind == .sniplite) {
@@ -668,7 +738,7 @@ pub fn merge(cfg: *const Config, baseline: ?*const Config, original: Text, buf: 
                 const line = lines.next() orelse break;
                 if (Entry.read(line)) |entry| {
                     if (preview_key(entry.key)) |id| {
-                        if (available(id)) continue;
+                        if (name_at(id).len != 0) continue;
                     }
                 }
                 try out.add(lines.text[start..lines.pos]);
@@ -681,6 +751,7 @@ pub fn merge(cfg: *const Config, baseline: ?*const Config, original: Text, buf: 
         if (s.kind != .sniplite and id >= bind and id < swatch and
             std.meta.eql(source.editor_keys[id - bind], config.DEFAULT_EDITOR_KEYS[id - bind])) continue;
         const value = (if (s.kind == .sniplite) entries.replacement(cfg, old, &disk, id, &tmp) else render(source, id, &tmp)) orelse continue;
+        if (features.ocr and value.len == 0 and id >= @backingInt(Key.ai_url) and id <= @backingInt(Key.siliconflow_model)) continue;
         try out.newline(eol);
         try out.add(name_at(id));
         try out.add("=");

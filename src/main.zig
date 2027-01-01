@@ -5,6 +5,7 @@
 //
 
 const std = @import("std");
+const LabelBuffer = @import("core/label_buffer.zig");
 const ini = @import("core/ini.zig");
 pub const actions = @import("core/action.zig");
 pub const types = @import("platform/platform.zig");
@@ -156,7 +157,7 @@ pub export fn snip_core_init(platform: ?*const types.Platform) callconv(.c) bool
     };
 
     const state = &core_state.?;
-    app.init_defaults(&state.prefs);
+    config.init_defaults(&state.prefs);
     app.load_settings(state, false);
     state.session = overlay.OverlaySession.init(std.heap.c_allocator, &state.platform, &state.cfg);
     state.prefs.temporary = &state.session.temporary;
@@ -404,7 +405,7 @@ pub export fn snip_core_plain_selection(display: i32, frame: types.Rect) callcon
     const state = &(core_state orelse return false);
     const s = &state.session;
     return s.is_active() and display == s.active_display and frame.equals(s.selection) and
-        s.annotations.base == null and s.rotation.radians == 0 and s.annotations.items.items.len == 0;
+        s.annotations.base == null and !s.translate.hasLines() and s.rotation.radians == 0 and s.annotations.items.items.len == 0;
 }
 
 pub export fn snip_core_pin_marks(display: i32, frame: types.Rect, pixels: [*]u32, w: i32, h: i32) callconv(.c) bool {
@@ -415,6 +416,17 @@ pub export fn snip_core_pin_marks(display: i32, frame: types.Rect, pixels: [*]u3
     return s.pin_marks(pixels[0 .. @as(usize, @intCast(w)) * @as(usize, @intCast(h))]);
 }
 
+pub export fn snip_core_cutting() callconv(.c) bool {
+    const state = &(core_state orelse return false);
+    return state.session.cut != null;
+}
+
+pub export fn snip_core_cut_result(width: i32, height: i32) callconv(.c) bool {
+    const state = &(core_state orelse return false);
+    const base = state.session.annotations.base orelse return false;
+    return state.session.is_active() and width == base.size.width and height == base.size.height;
+}
+
 pub export fn snip_core_spanning() callconv(.c) bool {
     const state = &(core_state orelse return false);
     return state.session.view != null;
@@ -423,12 +435,12 @@ pub export fn snip_core_spanning() callconv(.c) bool {
 pub export fn snip_core_render_hdr_pin(display: i32, frame: types.Rect, source: ?[*]const u16, pixels: [*]u16) callconv(.c) bool {
     const state = &(core_state orelse return false);
     const s = &state.session;
-    if (!s.is_active() or display != s.output_index() or !frame.equals(s.output_rect()) or frame.is_empty()) return false;
+    if (!s.matches_pin_frame(display, frame)) return false;
     var disp = s.displays.displays[@intCast(s.active_display)];
     if (source) |src| {
         disp.hdr_rgba16f = src;
         if (disp.hdr_stride_pixels == 0) disp.hdr_stride_pixels = disp.pixel_width;
-    } else if (s.view == null and disp.hdr_rgba16f == null) return false;
+    } else if (s.annotations.base == null and s.view == null and disp.hdr_rgba16f == null and s.displays.pin_hdr == null) return false;
     var hdr = s.hdr_frame(&disp) catch return false;
     defer if (hdr.marks) |marks| s.allocator.free(marks);
     if (@import("builtin").os.tag == .macos) hdr.source.hdr_white = 0;
@@ -438,7 +450,7 @@ pub export fn snip_core_render_hdr_pin(display: i32, frame: types.Rect, source: 
 pub export fn snip_core_hdr_selection(display: i32, frame: types.Rect) callconv(.c) f32 {
     const state = &(core_state orelse return 0);
     const s = &state.session;
-    if (!s.is_active() or display != s.output_index() or !frame.equals(s.output_rect()) or frame.is_empty()) return 0;
+    if (!s.matches_pin_frame(display, frame)) return 0;
     return s.pin_white();
 }
 
@@ -700,59 +712,7 @@ pub export fn snip_core_prefs_field_text() callconv(.c) [*:0]const u8 {
         .choose_save_dir => snip_core_output_dir(false),
         // A new custom directory starts empty. The output itself can still
         // fall back to the screenshot folder until the first Apply.
-        .choose_rec_dir => @ptrCast(&state.cfg.rec_dir),
-        else => "",
-    };
-}
-
-// Translation service settings for the native dialog. Field numbers match
-// SNIP_FIELD_AI_* in snip_core.h; the sealed key is never shown back.
-pub export fn snip_core_ai_get(field: u32, out: [*]u8, cap: usize) callconv(.c) usize {
-    const state = &(core_state orelse return 0);
-    if (cap == 0) return 0;
-    const slice = switch (field) {
-        33 => state.cfg.ai_url_slice(),
-        34 => state.cfg.ai_model_slice(),
-        else => "",
-    };
-    const n = @min(slice.len, cap - 1);
-    @memcpy(out[0..n], slice[0..n]);
-    out[n] = 0;
-    return n;
-}
-
-pub export fn snip_core_ai_set(field: u32, value: [*:0]const u8) callconv(.c) bool {
-    const state = &(core_state orelse return false);
-    const previous = state.cfg;
-    const text = std.mem.span(value);
-    const ok = state.cfg.set_ai(switch (field) {
-        33 => .url,
-        34 => .model,
-        else => .key,
-    }, text);
-    if (!ok) return false;
-    if (!app.save_config_file(state)) {
-        state.cfg = previous;
-        return false;
-    }
-    state.baseline = state.cfg;
-    state.session.stream.push(.{ .kind = .preference });
-    return true;
-}
-
-pub export fn snip_core_ai_label(which: u32) callconv(.c) [*:0]const u8 {
-    const state = &(core_state orelse return "");
-    const locale = i18n.Locale{ .language = state.cfg.active_language() };
-    return switch (which) {
-        0 => locale.tr(.translate_service).ptr,
-        1 => locale.tr(.translate_url).ptr,
-        2 => locale.tr(.translate_model).ptr,
-        3 => locale.tr(.translate_key).ptr,
-        4 => locale.tr(.translate_note).ptr,
-        5 => locale.tr(.save).ptr,
-        6 => locale.tr(.ui_cancel).ptr,
-        7 => locale.tr(.ocr_key_clear).ptr,
-        8 => locale.tr(.translate_key_hint).ptr,
+        .choose_rec_dir => if (@import("features").record) @ptrCast(&state.cfg.rec_dir) else "",
         else => "",
     };
 }
@@ -807,7 +767,7 @@ pub export fn snip_core_file_suffix(index: u32, out: *[5]u8) callconv(.c) bool {
     if (index == 0) {
         out[0] = 0;
     } else {
-        const text = std.fmt.bufPrint(out[0..4], "_{d}", .{index}) catch return false;
+        const text = LabelBuffer.join(out[0..4], .{ "_", index }) catch return false;
         out[text.len] = 0;
     }
     return true;
@@ -918,7 +878,7 @@ pub export fn snip_core_cancel_capture() callconv(.c) void {
 
 pub export fn snip_core_prefs_blur() callconv(.c) void {
     const state = &(core_state orelse return);
-    if (state.prefs.editing_rate) {
+    if (@import("features").record and state.prefs.editing_rate) {
         var changed = false;
         state.prefs.commit_rate(&state.cfg, &changed);
         if (changed) state.store();
@@ -1387,6 +1347,64 @@ const update_exports = struct {
 };
 
 const ocr_exports = struct {
+    // Translation service settings for the inline editors. Field numbers match
+    // SNIP_FIELD_AI_* in snip_core.h. The sealed key is never shown back.
+    pub export fn snip_core_ai_provider() callconv(.c) u32 {
+        const state = &(core_state orelse return 0);
+        return @backingInt(state.cfg.translate_provider);
+    }
+
+    pub export fn snip_core_ai_get(field: u32, out: [*]u8, cap: usize) callconv(.c) usize {
+        const state = &(core_state orelse return 0);
+        if (cap == 0) return 0;
+        const slice = switch (field) {
+            33 => state.cfg.active_url(),
+            34 => state.cfg.active_model(),
+            35 => state.cfg.active_key(),
+            else => "",
+        };
+        const n = @min(slice.len, cap - 1);
+        @memcpy(out[0..n], slice[0..n]);
+        out[n] = 0;
+        return n;
+    }
+
+    pub export fn snip_core_ai_save(url: [*:0]const u8, model: [*:0]const u8, sealed_key: ?[*:0]const u8) callconv(.c) bool {
+        const state = &(core_state orelse return false);
+        const previous = state.cfg;
+        const key = if (sealed_key) |value| std.mem.span(value) else null;
+        if (!state.cfg.save_provider(std.mem.span(url), std.mem.span(model), key) or !app.save_config_file(state)) {
+            state.cfg = previous;
+            return false;
+        }
+        state.baseline = state.cfg;
+        state.session.stream.push(.{ .kind = .preference });
+        return true;
+    }
+
+    pub export fn snip_core_ai_visible() callconv(.c) bool {
+        const state = &(core_state orelse return false);
+        return state.prefs.active_page == 10;
+    }
+
+    pub export fn snip_core_ai_field_rect(field: u32) callconv(.c) types.Rect {
+        const state = &(core_state orelse return .{});
+        if (field < 33 or field > 35 or !snip_core_ai_visible()) return .{};
+        return state.prefs.visible_field(state.prefs.ai_fields[field - 33]);
+    }
+
+    pub export fn snip_core_ai_feedback(ok: bool) callconv(.c) void {
+        const state = &(core_state orelse return);
+        state.prefs.ai_saved = ok;
+    }
+
+    pub export fn snip_core_ai_edited() callconv(.c) bool {
+        const state = &(core_state orelse return false);
+        const redraw = state.prefs.ai_saved != null;
+        state.prefs.ai_saved = null;
+        return redraw;
+    }
+
     pub export fn snip_core_ocr_options() callconv(.c) extern struct { engine: u8, language: u8, accurate: bool, reserved: u8 = 0, umi_ocr_address: config.UmiAddress = .{} } {
         const state = &(core_state orelse return .{ .engine = 0, .language = 0, .accurate = true });
         return .{ .engine = state.cfg.ocr_engine, .language = state.cfg.ocr_language, .accurate = state.cfg.ocr_accurate, .umi_ocr_address = state.cfg.umi_ocr_address };
@@ -1412,8 +1430,9 @@ const ocr_exports = struct {
         const formatted = ocr_table.format_ocr_output(alloc, lines) catch return 0;
         defer alloc.free(formatted);
 
-        const n = @min(formatted.len, out_cap - 1);
-        @memcpy(out_buf[0..n], formatted[0..n]);
+        if (formatted.len >= out_cap) return 0;
+        const n = formatted.len;
+        @memcpy(out_buf[0..n], formatted);
         out_buf[n] = 0;
         return n;
     }

@@ -13,26 +13,29 @@ const OpKind = enum(u8) {
     cut,
 };
 
-// A cut flattens earlier marks into an owned bitmap. Move the old layer
-// list and backing image between stacks so undo restores editable marks.
-pub const Raster = struct {
-    pixels: []u32,
-    size: types.Size,
-    scaled: []u32 = &.{},
-
-    fn deinit(self: Raster, allocator: std.mem.Allocator) void {
-        allocator.free(self.pixels);
-        allocator.free(self.scaled);
-    }
-};
+const strips = @import("../capture/cut.zig");
+const move_rect = @import("../capture/desktop.zig").move;
+pub const Raster = strips.Raster;
 
 const CutSnapshot = struct {
+    delta: ?strips.Delta,
     base: ?Raster,
     frame: Rect,
     items: std.ArrayList(Annotation),
 
-    fn swap(self: *CutSnapshot, list: *AnnotationList) void {
-        std.mem.swap(?Raster, &self.base, &list.base);
+    // Changed blocks use compacted coordinates, so swap them before restoring the strip or after removing it.
+    fn swap(self: *CutSnapshot, list: *AnnotationList, reverse: bool) void {
+        if (self.delta) |*delta| {
+            const current = &list.base.?;
+            if (reverse) {
+                delta.toggle(current);
+                delta.restore(current);
+            } else {
+                current.remove(delta.band, delta);
+                delta.toggle(current);
+            }
+            current.preview(self.frame);
+        } else std.mem.swap(?Raster, &self.base, &list.base);
         std.mem.swap(Rect, &self.frame, &list.frame);
         std.mem.swap(std.ArrayList(Annotation), &self.items, &list.items);
     }
@@ -51,6 +54,7 @@ const HistoryOp = struct {
         if (self.snapshot) |*s| s.deinit(allocator);
         if (self.cut) |cut| {
             if (cut.base) |base| base.deinit(allocator);
+            if (cut.delta) |delta| delta.deinit(allocator);
             for (cut.items.items) |*item| item.deinit(allocator);
             cut.items.deinit(allocator);
             allocator.destroy(cut);
@@ -70,14 +74,47 @@ pub const AnnotationList = struct {
     draft: bool = false,
     undone_text: bool = false,
 
-    pub fn commit_cut(self: *AnnotationList, allocator: std.mem.Allocator, previous: Rect, frame: Rect, raster: Raster) !void {
+    // The first cut creates the backing image and later cuts store only the removed strip and changed blocks.
+    pub fn commit_cut(self: *AnnotationList, allocator: std.mem.Allocator, previous: Rect, frame: Rect, raster: ?Raster, op: strips.Band, items: std.ArrayList(Annotation)) !void {
         try self.undo_ops.ensureUnusedCapacity(allocator, 1);
         const cut = try allocator.create(CutSnapshot);
+        errdefer allocator.destroy(cut);
+        cut.* = .{ .base = null, .delta = null, .frame = previous, .items = self.items };
+        if (self.base) |*current| {
+            var delta = try strips.Delta.init(allocator, current.*, op);
+            errdefer delta.deinit(allocator);
+            current.remove(op, &delta);
+            errdefer delta.restore(current);
+            if (raster) |rendered| {
+                try delta.capture(allocator, current.*, rendered);
+                delta.toggle(current);
+                rendered.deinit(allocator);
+            }
+            current.preview(frame);
+            cut.delta = delta;
+        } else self.base = raster.?;
         self.clear_redo(allocator);
-        self.frame = previous;
-        cut.* = .{ .base = raster, .frame = frame, .items = .empty };
-        cut.swap(self);
+        self.frame = frame;
+        self.items = items;
         self.undo_ops.appendAssumeCapacity(.{ .kind = .cut, .index = 0, .cut = cut });
+        // Dense effects such as a new spotlight can change the entire image.
+        // Limit historical paint data, always retaining the latest operation.
+        if (cut.delta != null and cut.delta.?.paint_bytes() != 0) {
+            var bytes: usize = 0;
+            var i = self.undo_ops.items.len;
+            while (i != 0) {
+                i -= 1;
+                const prior = self.undo_ops.items[i].cut orelse continue;
+                const d = prior.delta orelse continue;
+                bytes += d.paint_bytes();
+                if (bytes <= 128 * 1024 * 1024 or prior == cut) continue;
+                for (self.undo_ops.items[0 .. i + 1]) |*entry| entry.deinit(allocator);
+                const rest = self.undo_ops.items[i + 1 ..];
+                @memmove(self.undo_ops.items[0..rest.len], rest);
+                self.undo_ops.items.len = rest.len;
+                break;
+            }
+        }
     }
 
     // Release all annotations and undo/redo history snapshots.
@@ -90,7 +127,7 @@ pub const AnnotationList = struct {
 
     // Change the editor's origin without creating an undo step. A lens has
     // two positions, both of which are relative to the captured desktop.
-    fn rebase_item(item: *Annotation, dx: i32, dy: i32) void {
+    pub fn rebase_item(item: *Annotation, dx: i32, dy: i32) void {
         item.translate(dx, dy);
         if (item.lens_at) |*pt| {
             pt.x += dx;
@@ -100,9 +137,16 @@ pub const AnnotationList = struct {
 
     pub fn rebase(self: *AnnotationList, dx: i32, dy: i32) void {
         if (dx == 0 and dy == 0) return;
+        if (!self.frame.is_empty()) self.frame = move_rect(self.frame, dx, dy);
         for (self.items.items) |*item| rebase_item(item, dx, dy);
         for ([_][]HistoryOp{ self.undo_ops.items, self.redo_ops.items }) |ops| {
-            for (ops) |*op| if (op.snapshot) |*a| rebase_item(a, dx, dy);
+            for (ops) |*op| {
+                if (op.snapshot) |*a| rebase_item(a, dx, dy);
+                if (op.cut) |cut| {
+                    cut.frame = move_rect(cut.frame, dx, dy);
+                    for (cut.items.items) |*item| rebase_item(item, dx, dy);
+                }
+            }
         }
     }
 
@@ -298,7 +342,7 @@ pub const AnnotationList = struct {
                     op.snapshot = null;
                 } else op.snapshot = self.items.orderedRemove(op.index);
             },
-            .cut => op.cut.?.swap(self),
+            .cut => op.cut.?.swap(self, reverse),
             .edit => std.mem.swap(Annotation, &op.snapshot.?, &self.items.items[op.index]),
             .reorder => if (reverse) self.move_layer(op.target_index, op.index) else self.move_layer(op.index, op.target_index),
         }
@@ -443,7 +487,7 @@ pub const AnnotationList = struct {
         const holes = Spotlights{ .items = self.items.items, .live = live_anno };
         var scan = holes;
         const masked = scan.next() != null;
-        if (dst.viewport != null) {
+        if (dst.viewport != null and self.base == null) {
             // The preview starts transparent. Write the premultiplied mask
             // directly instead of blending it over millions of zeroes.
             const mask = @as(u32, draw.spotlight_alpha) << 24;

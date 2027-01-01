@@ -1,0 +1,21 @@
+# id	en	zh-CN	zh-TW	ja	ko	fr	de	es
+pref_language	Language	界面语言	介面語言	言語	언어	Langue	Sprache	Idioma
+pref_auto_copy	Double-click to copy selection	双击选区自动复制到剪贴板	雙擊選取區域自動複製到剪貼簿	ダブルクリックで選択範囲をコピー	두 번 클릭해 선택 영역 복사	Double-cliquer pour copier la sélection	Auswahl mit Doppelklick kopieren	Doble clic para copiar la selección
+pref_also_save	Also save file on copy or pin	复制或贴图时同时保存文件	複製或釘選時同時儲存檔案	コピーやピン留め時に保存	복사 또는 고정 시 저장	Enregistrer lors de la copie ou de l’épinglage	Beim Kopieren oder Anheften speichern	Guardar al copiar o fijar
+pref_pin_top	Keep pinned images always on top	贴图默认置顶	貼圖預設置頂	ピン留めを常に手前に表示	고정 이미지를 항상 위에 표시	Garder les épingles au premier plan	Angeheftete Bilder immer im Vordergrund	Mantener las imágenes fijadas al frente
+pref_pin_text	Pin clipboard text as card when no image is copied (F3)	剪贴板无图片时可将文字转为贴图卡片 (F3)	剪貼簿無圖片時可將文字轉為釘選卡片 (F3)	画像がない場合はテキストをピン留め (F3)	이미지가 없으면 텍스트 고정 (F3)	Épingler le texte si aucune image (F3)	Text anheften, wenn kein Bild vorliegt (F3)	Fijar texto si no hay imagen (F3)
+pref_yield_fullscreen	Yield hotkeys when fullscreen app is active	全屏应用（如游戏）在前台时让出快捷键	全螢幕應用程式在前台時讓出快捷鍵	全画面時はホットキーを無効化	전체 화면에서 단축키 양보	Libérer les raccourcis en plein écran	Tastenkürzel im Vollbild freigeben	Liberar atajos en pantalla completa
+pref_low_memory	Low-memory mode (release GPU staging after capture)	省内存模式（截屏后立即释放显存暂存）	省記憶體模式（擷取後立即釋放顯存暫存）	省メモリモード	메모리 절약 모드	Mémoire réduite	Speichersparmodus	Ahorrar memoria
+pref_uniform_arrow	Use uniform-width arrow shaft	箭头使用等宽箭杆样式	箭頭使用等寬箭桿樣式	等幅矢印	일정한 너비의 화살표	Flèche à largeur fixe	Pfeil mit fester Breite	Flecha de ancho fijo
+pref_hotkey_capture	Capture screen (F1 / Option+A)	开始截图 (F1 / ⌥A)	開始截圖 (F1 / ⌥A)	画面をキャプチャ (F1 / ⌥A)	화면 캡처 (F1 / ⌥A)	Capturer (F1 / ⌥A)	Aufnehmen (F1 / ⌥A)	Capturar (F1 / ⌥A)
+pref_hotkey_pin	Pin clipboard / Toggle pins (F3 / Shift+F3)	贴图剪贴板 / 隐藏或显示全部贴图 (F3 / Shift+F3)	釘選剪貼簿 / 隱藏或顯示全部釘選 (F3 / Shift+F3)	ピン留め / 表示切替 (F3 / Shift+F3)	고정 / 표시 전환 (F3 / Shift+F3)	Épingler / Afficher (F3 / Shift+F3)	Anheften / Anzeigen (F3 / Shift+F3)	Fijar / Mostrar (F3 / Shift+F3)
+# only ocr
+pref_hotkey_ocr	Capture and recognize text (F4)	截图并识别文字 (F4)	截圖並辨識文字 (F4)	キャプチャして文字認識 (F4)	캡처 및 문자 인식 (F4)	Capturer et lire (F4)	Aufnehmen und erkennen (F4)	Capturar y reconocer (F4)
+# only shared
+pref_picker_hex	Copy HEX format by default (uncheck for RGB; press Tab to switch)	取色默认复制 HEX 格式（取消则为 RGB，截图时按 Tab 切换）	取色預設複製 HEX 格式（取消則為 RGB，截圖時按 Tab 切換）	既定で HEX をコピー (Tab で RGB)	기본 HEX 복사 (Tab으로 RGB)	Copier en HEX (Tab pour RGB)	HEX kopieren (Tab für RGB)	Copiar HEX (Tab para RGB)
+# only record
+pref_record_hint	Screen recording	录屏	錄影	画面録画	화면 녹화	Enregistrement d'écran	Bildschirmaufnahme	Grabar pantalla
+# only update
+pref_update_check	Check for updates on GitHub Releases	检查 GitHub 新版本更新	檢查 GitHub 新版本更新	GitHub で更新を確認	GitHub에서 업데이트 확인	Vérifier sur GitHub	Auf GitHub prüfen	Buscar en GitHub
+# only shared
+theme_choices	Auto|Light|Dark	跟随系统|浅色|深色	跟隨系統|淺色|深色	システムに従う|ライト|ダーク	시스템 설정|밝게|어둡게	Système|Clair|Sombre	System|Hell|Dunkel	Sistema|Claro|Oscuro

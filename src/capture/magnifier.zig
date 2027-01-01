@@ -1,4 +1,5 @@
 const std = @import("std");
+const LabelBuffer = @import("../core/label_buffer.zig");
 const types = @import("../platform/platform.zig");
 const pixel = @import("../graphics/pixel.zig");
 const draw = @import("../graphics/draw.zig");
@@ -32,7 +33,7 @@ pub fn color_label(buf: []u8, rgb: u32, hex: bool) []const u8 {
         buf[1..7].* = pixel.hex_rgb(rgb);
         return buf[0..7];
     }
-    return std.fmt.bufPrint(buf, "{d}, {d}, {d}", .{ rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255 }) catch unreachable;
+    return LabelBuffer.join(buf, .{ rgb >> 16 & 255, ", ", rgb >> 8 & 255, ", ", rgb & 255 }) catch unreachable;
 }
 
 // The picker shares the magnifier grid and adds both color codes and copy feedback.
@@ -115,7 +116,7 @@ pub fn render_magnifier(
     const pos_str = if (picker != null)
         color_label(&pos_buf, sample_rgb, true)
     else
-        std.fmt.bufPrint(&pos_buf, "{d}, {d}", .{ display_point.x, display_point.y }) catch "";
+        LabelBuffer.join(&pos_buf, .{ display_point.x, ", ", display_point.y }) catch "";
     text_draw.render_native_text(&surf, platform, pad_x, line1_y, 12.0 * scale, false, pos_str, if (picker != null and show_hex) 0x87C8FF else 0xEAEAEA, 255, false);
 
     const sw_sz: i32 = @intFromFloat(@round(11.0 * scale));
@@ -134,7 +135,7 @@ pub fn render_magnifier(
         const l = Locale.from_id(info.lang);
         const copied = l.tr(.copied);
         const hint = if (info.copied.len != 0)
-            std.fmt.bufPrint(&msg, "{s}  {s}", .{ copied, info.copied }) catch ""
+            LabelBuffer.join(&msg, .{ copied, "  ", info.copied }) catch ""
         else
             l.tr(.click_to_copy_esc_to);
         text_draw.render_native_text(&surf, platform, pad_x, grid_h + px(40, scale), 11.0 * scale, false, hint, 0xDDDDDD, 255, false);

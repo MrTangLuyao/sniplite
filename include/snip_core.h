@@ -309,6 +309,8 @@ bool snip_core_plain_selection(int32_t display, snip_rect_t frame);
 bool snip_core_pin_marks(int32_t display, snip_rect_t frame, uint32_t *pixels, int32_t width, int32_t height);
 bool snip_core_render_hdr_pin(int32_t display, snip_rect_t frame, const uint16_t *source, uint16_t *rgba16f);
 bool snip_core_spanning(void);
+bool snip_core_cutting(void);
+bool snip_core_cut_result(int32_t width, int32_t height);
 float snip_core_hdr_selection(int32_t display, snip_rect_t frame);
 void snip_core_scrgb_to_sdr(const uint16_t *pixels, uint32_t *bgra, int32_t w, int32_t h, float white);
 void snip_core_pq_to_scrgb(uint16_t *pixels, uint32_t *bgra, int32_t w, int32_t h, float white);
@@ -372,9 +374,14 @@ enum { SNIP_FIELD_SAVE = 9, SNIP_FIELD_RECORD = 10, SNIP_FIELD_APPS = 16, SNIP_F
 uint32_t snip_core_prefs_field(void);
 const char *snip_core_prefs_field_text(void);
 /* Translation service settings: UTF-8 in and out. The key is stored sealed. */
+uint32_t snip_core_ai_provider(void);
 size_t snip_core_ai_get(uint32_t field, char *out, size_t capacity);
-bool snip_core_ai_set(uint32_t field, const char *value);
-const char *snip_core_ai_label(uint32_t which);
+/* NULL keeps a key only for the same address. An empty key removes it. */
+bool snip_core_ai_save(const char *url, const char *model, const char *sealed_key);
+snip_rect_t snip_core_ai_field_rect(uint32_t field);
+bool snip_core_ai_visible(void);
+void snip_core_ai_feedback(bool ok);
+bool snip_core_ai_edited(void);
 const char *snip_core_last_dir(void);
 void snip_core_set_last_dir(const char *path);
 const char *snip_core_output_dir(bool recording);

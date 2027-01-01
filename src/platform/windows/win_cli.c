@@ -375,9 +375,10 @@ static bool captured(void *ctx, int32_t index, snip_rect_t box, const uint32_t *
             ok = copied && ok;
         }
         if (r->flags & AS_PIN) {
-            snip_rect_t frame = box;
+            bool cut = snip_core_cut_result(w, h);
+            snip_rect_t frame = cut ? (snip_rect_t){0} : box;
             if (scrolling) frame.bottom = frame.top; // Fit the full strip inside the work area.
-            pinned = win_pin_create(win,index,frame,pixels,w,h,w);
+            pinned = win_pin_create(win, cut ? -1 : index, frame, pixels, w, h, w);
             ok = pinned && ok;
         }
     }

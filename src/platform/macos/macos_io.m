@@ -2,7 +2,7 @@
  * macos_io.m
  *
  * Clipboard, ImageIO codec, interactive Pin panels, OCR results,
- * and the single unified 10-page AppKit Preferences window (including Permissions).
+ * and the unified AppKit Preferences window (including Permissions).
  */
 
 #import "macos_platform.h"
@@ -283,6 +283,7 @@ static NSScreen *pin_screen(void);
 static bool create_pin_from_cgimage(macos_context_t *mac, CGImageRef img, NSRect pt_frame, CGFloat scale, NSScreen *fit_screen, NSString *sourceText);
 static CGImageRef finish_bitmap(CGContextRef dc, CGImageRef source);
 static const uint32_t *stitchPixels;
+static uint16_t *editingHDR;
 static snip_size_t stitchSize;
 static NSScreen *editingScreen;
 static snip_rect_t editingFrame;
@@ -295,6 +296,12 @@ static void pin_hit_test(macos_display_slot_t *slot, NSPoint pt) {
     NSPanel *panel = (__bridge NSPanel *)slot->overlay_panel;
     int x = (int)floor(pt.x * slot->scale_factor), y = (int)floor(pt.y * slot->scale_factor);
     BOOL hit = x >= editingFrame.left && x < editingFrame.right && y >= editingFrame.top && y < editingFrame.bottom;
+    // After cutting, only the shortened canvas covers the underlying app.
+    CALayer *background = (__bridge CALayer *)slot->layers[SNIP_LAYER_BACKGROUND];
+    if (hit && background.hidden) {
+        CALayer *canvas = (__bridge CALayer *)slot->layers[SNIP_LAYER_CANVAS];
+        hit = !canvas.hidden && CGRectContainsPoint(canvas.frame, pt);
+    }
     for (int i = SNIP_LAYER_TOOLBAR; !hit && i < SNIP_LAYER_COUNT; ++i) {
         CALayer *layer = (__bridge CALayer *)slot->layers[i];
         hit = !layer.hidden && CGRectContainsPoint(layer.frame, pt);
@@ -445,8 +452,8 @@ bool macos_pin_capture_begin(void *ctx, snip_display_list_t *list) {
             return false;
         }
         list->pin_pixels = slot->cpu_pixels;
-        list->pin_size = (snip_size_t){iw, ih};
     }
+    if (!stitchPixels) list->pin_size = (snip_size_t){iw, ih};
     slot->screen = screen;
     slot->cg_display_id = [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
     slot->captured_image = image;
@@ -513,7 +520,17 @@ bool macos_pin_move_editor(void *ctx, int32_t dx, int32_t dy) {
     return true;
 }
 
+/* The display buffer contains only the SDR preview. Keep the full-size
+ * linear pin separate and materialize it only if a cut needs it. */
+const uint16_t *macos_pin_hdr_pixels(void *ctx) {
+    if (!editingPin || ctx != editingPin.macContext || stitchPixels) return NULL;
+    if (!editingHDR) editingHDR = macos_copy_hdr_pixels(editingPin.pinImage);
+    return editingHDR;
+}
+
 void macos_pin_edit_end(void) {
+    free(editingHDR);
+    editingHDR = NULL;
     SnipPinPanel *panel = editingPin;
     if (pinMotion) [NSEvent removeMonitor:pinMotion];
     if (outsideMotion) [NSEvent removeMonitor:outsideMotion];
@@ -1358,9 +1375,14 @@ bool macos_history(void *ctx, int cmd, const uint32_t *pixels, int w, int h) {
     if (op == REC_ADD || op == REC_ADD_PIN) {
         if (!pixels) return recall_frame(w, h);
         SnipPinPanel *pin = op == REC_ADD_PIN ? latest_panel(ctx) : nil;
-        CGImageRef source = pin ? pin.pinImage : current_crop(ctx, w, h);
-        if (pin && (CGImageGetWidth(source) != (size_t)w || CGImageGetHeight(source) != (size_t)h)) return false;
-        bool hdr = remember_hdr((recall_info){.width = w, .height = h}, source);
+        bool hdr;
+        if (!pin && snip_core_cut_result(w, h)) {
+            hdr = recall_frame(w, h);
+        } else {
+            CGImageRef source = pin ? pin.pinImage : current_crop(ctx, w, h);
+            if (pin && (CGImageGetWidth(source) != (size_t)w || CGImageGetHeight(source) != (size_t)h)) return false;
+            hdr = remember_hdr((recall_info){.width = w, .height = h}, source);
+        }
         if (hdr && (cmd & REC_OWNED)) free((void *)pixels);
         bool ok = hdr || recall_command(cmd, pixels, w, h);
         if (ok && pin) pin.sourceSerial = recent[recent_count - 1].serial;
@@ -1458,7 +1480,9 @@ static bool macos_draw_marks(CGContextRef dc, int index, snip_rect_t frame, int 
  * the pin and keep the display profile for wide-gamut SDR captures. */
 CGImageRef macos_native_crop(macos_context_t *mac, int index, snip_rect_t frame, int w, int h) {
     if (index < 0) {
-        if (!snip_core_spanning() || snip_core_hdr_selection(index, frame) <= 0) return NULL;
+        // A cut has no display frame. Its source is the editor's reduced linear image.
+        if (frame.right == frame.left ? !snip_core_cut_result(w, h) : !snip_core_spanning()) return NULL;
+        if (snip_core_hdr_selection(index, frame) <= 0) return NULL;
         CGContextRef dc = pin_bitmap(NULL, w, h);
         if (!dc) return NULL;
         if (!snip_core_render_hdr_pin(index, frame, NULL, CGBitmapContextGetData(dc))) {
@@ -1515,9 +1539,16 @@ CGImageRef macos_selection_image(macos_context_t *mac, int w, int h) {
 bool macos_pin_image(macos_context_t *mac, int display_index, snip_rect_t frame, const uint32_t *px,
                      int w, int h, int stride, bool fit) {
     assert(mac != NULL);
-    BOOL composed = display_index < 0 && frame.right == frame.left;
+    // Interactive command captures still supply the screen region for reporting.
+    // Use the composed pixels for their pins too, never re-read the desktop.
+    BOOL composed = snip_core_cut_result(w, h);
+    if (composed) {
+        display_index = -1;
+        frame = (snip_rect_t){0};
+        fit = true;
+    }
     CGImageRef img = composed ? NULL : CGImageRetain(current_crop(mac, w, h));
-    if (!composed && !img && (!fit || editingPin)) img = macos_native_crop(mac, display_index, frame, w, h);
+    if (!img && (composed || !fit || editingPin)) img = macos_native_crop(mac, display_index, frame, w, h);
     if (!img) img = macos_create_cgimage_from_bgra(px, w, h, stride);
     if (!img) return false;
 
@@ -1825,6 +1856,12 @@ void macos_pause_notices(BOOL pause) {
 
 #if SNIP_HAS_OCR
 static unsigned panel_notice;
+
+void macos_translation_notice(void *ctx, const char *text, size_t len, uint32_t duration_ms) {
+    if (!ctx || !snip_core_notices_enabled()) return;
+    NSString *message = [[NSString alloc] initWithBytes:text length:len encoding:NSUTF8StringEncoding];
+    notice_at(notice_anchor(), message, nil, (notice_style){true, duration_ms});
+}
 
 /* Copy the frame before returning to the overlay. Always deliver a callback
  * for an accepted request, even when its selection has since moved. */
@@ -2715,6 +2752,10 @@ static double prefs_now_ms(void) {
 /* Native AppKit host view rendering the shared Zig Preferences canvas + 320ms ink ripple. */
 @interface SnipPrefsCanvasView : NSView <NSWindowDelegate, NSTextFieldDelegate>
 @property (nonatomic, strong) NSTextField *field;
+#if SNIP_HAS_OCR
+@property (nonatomic, strong) NSArray<NSTextField *> *translationFields;
+@property (nonatomic, assign) uint32_t translationProvider;
+#endif
 @property (nonatomic, assign) macos_context_t *macContext;
 @property (nonatomic, strong) NSTimer *rippleTimer;
 @property (nonatomic, strong) NSView *permissionPane;
@@ -2785,6 +2826,43 @@ static double prefs_now_ms(void) {
     macos_apply_preferences();
 }
 
+#if SNIP_HAS_OCR
+- (void)resetTranslationField:(NSTextField *)field {
+    field.stringValue = field.tag == SNIP_FIELD_AI_KEY ? @"" : macos_translation_field((unsigned)field.tag);
+}
+
+- (void)applyTranslation:(BOOL)clear {
+    if (!snip_core_ai_visible() || self.translationFields.count != 3 ||
+        self.translationProvider != snip_core_ai_provider()) return;
+    NSArray<NSTextField *> *fields = self.translationFields;
+    BOOL ok = macos_translation_save(fields[0].stringValue, fields[1].stringValue, fields[2].stringValue, clear);
+    if (ok) {
+        for (NSTextField *field in fields)
+            if (!clear || field.tag == SNIP_FIELD_AI_KEY) [self resetTranslationField:field];
+        [self.window.undoManager removeAllActions];
+    }
+    snip_core_ai_feedback(ok);
+    [self renderFrame];
+}
+
+- (BOOL)tabTranslation:(NSInteger)current backwards:(BOOL)backwards {
+    if (self.translationFields.count != 3) return NO;
+    for (int i = 0; i < 3; ++i) {
+        current = (current + (backwards ? 2 : 1)) % 3;
+        NSTextField *next = self.translationFields[current];
+        if (!next.hidden) {
+            [next selectText:nil];
+            return YES;
+        }
+    }
+    return NO;
+}
+
+- (void)controlTextDidChange:(NSNotification *)note {
+    if ([self.translationFields containsObject:note.object] && snip_core_ai_edited()) [self renderFrame];
+}
+#endif
+
 - (void)controlTextDidBeginEditing:(NSNotification *)note {
     (void)note;
     BOOL recording = snip_core_prefs_recording_key();
@@ -2794,8 +2872,21 @@ static double prefs_now_ms(void) {
 }
 
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)command {
+    if (textView.hasMarkedText) return NO;
+#if SNIP_HAS_OCR
+    if (control.tag >= SNIP_FIELD_AI_URL && control.tag <= SNIP_FIELD_AI_KEY) {
+        if (command == @selector(insertTab:) || command == @selector(insertBacktab:))
+            return [self tabTranslation:control.tag - SNIP_FIELD_AI_URL backwards:command == @selector(insertBacktab:)];
+        if (command != @selector(cancelOperation:) && command != @selector(insertNewline:)) return NO;
+        if (![self.window makeFirstResponder:self]) return NO;
+        if (command == @selector(cancelOperation:)) [self resetTranslationField:(NSTextField *)control];
+        else [self applyTranslation:NO];
+        return YES;
+    }
+#else
     (void)control;
-    if (textView.hasMarkedText || (command != @selector(cancelOperation:) && command != @selector(insertNewline:))) return NO;
+#endif
+    if (command != @selector(cancelOperation:) && command != @selector(insertNewline:)) return NO;
     if (![self.window makeFirstResponder:self]) return NO;
     if (command == @selector(cancelOperation:)) [self resetField];
     else if (![self.field isKindOfClass:NSSecureTextField.class]) [self applyField];
@@ -2911,7 +3002,57 @@ static double prefs_now_ms(void) {
     }
 }
 
+- (NSTextField *)inlineEdit:(BOOL)password {
+    NSTextField *field = password ? [NSSecureTextField new] : [NSTextField new];
+    field.bordered = NO;
+    field.drawsBackground = NO;
+    field.usesSingleLineMode = YES;
+    field.lineBreakMode = NSLineBreakByClipping;
+    field.delegate = self;
+    [self addSubview:field];
+    return field;
+}
+
+/* Keep drafts when a popup, a different page or the scroll offset hides a control. */
+- (void)positionEdit:(NSTextField *)field rect:(snip_rect_t)r scale:(CGFloat)scale {
+    BOOL hidden = r.right - r.left <= 12 * scale;
+    if (hidden && field.currentEditor) [self.window makeFirstResponder:self];
+    field.hidden = hidden;
+    if (!hidden)
+        field.frame = NSMakeRect(r.left / scale + 6, (r.top + r.bottom) / (2 * scale) - 9,
+                                 (r.right - r.left) / scale - 12, 18);
+}
+
+#if SNIP_HAS_OCR
+- (void)positionTranslation:(CGFloat)scale {
+    BOOL visible = snip_core_ai_visible();
+    if (!visible && !self.translationFields) return;
+    uint32_t provider = snip_core_ai_provider();
+    if (!self.translationFields || self.translationProvider != provider) {
+        if (!self.translationFields) {
+            self.translationFields = @[[self inlineEdit:NO], [self inlineEdit:NO], [self inlineEdit:YES]];
+            NSInteger tag = SNIP_FIELD_AI_URL;
+            for (NSTextField *field in self.translationFields) field.tag = tag++;
+        } else {
+            // AppKit reuses the preferences window's field editor across providers.
+            for (NSTextField *field in self.translationFields)
+                if (field.currentEditor) [field abortEditing];
+            [self.window.undoManager removeAllActions];
+        }
+        self.translationProvider = provider;
+        for (NSTextField *field in self.translationFields) [self resetTranslationField:field];
+    }
+    for (NSTextField *field in self.translationFields) {
+        snip_rect_t r = visible ? snip_core_ai_field_rect((unsigned)field.tag) : (snip_rect_t){0};
+        [self positionEdit:field rect:r scale:scale];
+    }
+}
+#endif
+
 - (void)positionField:(CGFloat)scale {
+#if SNIP_HAS_OCR
+    [self positionTranslation:scale];
+#endif
     uint32_t setting = snip_core_prefs_field();
     if (!setting) {
         [self.field removeFromSuperview];
@@ -2925,26 +3066,13 @@ static double prefs_now_ms(void) {
         [self.field removeFromSuperview];
         self.field = nil;
     }
-    if (!self.field) {
-        self.field = password ? [NSSecureTextField new] : [NSTextField new];
-        self.field.bordered = NO;
-        self.field.drawsBackground = NO;
-        self.field.usesSingleLineMode = YES;
-        self.field.lineBreakMode = NSLineBreakByClipping;
-        self.field.delegate = self;
-        [self addSubview:self.field];
-    }
+    if (!self.field) self.field = [self inlineEdit:password];
     if (self.field.tag != setting) {
         if (self.field.currentEditor) [self.window makeFirstResponder:self];
         self.field.tag = setting;
         [self resetField];
     }
-    /* A scrolled-out or obscured field keeps its unsubmitted draft. */
-    snip_rect_t r = snip_core_prefs_field_rect();
-    self.field.hidden = r.right <= r.left;
-    if (!self.field.hidden)
-        self.field.frame = NSMakeRect(r.left / scale + 6, (r.top + r.bottom) / (2 * scale) - 9,
-                                      (r.right - r.left) / scale - 12, 18);
+    [self positionEdit:self.field rect:snip_core_prefs_field_rect() scale:scale];
 }
 
 - (void)onRippleTick:(NSTimer *)t {
@@ -3006,6 +3134,10 @@ static double prefs_now_ms(void) {
             [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"https://github.com/MrTangLuyao/sniplite/releases/latest"]];
             break;
 #if SNIP_HAS_OCR
+        case 40:
+        case 41:
+            [self applyTranslation:act == 41];
+            break;
         case 32:
             if (self.field && self.field.tag == snip_core_prefs_field()) {
                 BOOL ok = macos_ocr_key_store((unsigned)self.field.tag, nil);
@@ -3082,9 +3214,15 @@ static double prefs_now_ms(void) {
 }
 
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
-    NSTextView *editor = (NSTextView *)self.field.currentEditor;
+    NSTextField *active = self.field;
+#if SNIP_HAS_OCR
+    for (NSTextField *field in self.translationFields) if (field.currentEditor) active = field;
+#endif
+    NSTextView *editor = (NSTextView *)active.currentEditor;
     if (editor.hasMarkedText) return [super performKeyEquivalent:event];
     if (editor && (event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask) == NSEventModifierFlagCommand) {
+        if ((event.keyCode == kVK_ANSI_C || event.keyCode == kVK_ANSI_X) &&
+            [active isKindOfClass:NSSecureTextField.class]) return YES;
         switch (event.keyCode) {
             case kVK_ANSI_A: [editor selectAll:nil]; return YES;
             case kVK_ANSI_C: [editor copy:nil]; return YES;
@@ -3115,6 +3253,12 @@ static double prefs_now_ms(void) {
     if (event.modifierFlags & NSEventModifierFlagControl) mods |= SNIP_MOD_CTRL;
     if (event.modifierFlags & NSEventModifierFlagOption) mods |= SNIP_MOD_ALT;
     if (event.modifierFlags & NSEventModifierFlagCommand) mods |= SNIP_MOD_SUPER;
+#if SNIP_HAS_OCR
+    if (event.keyCode == kVK_Tab && snip_core_ai_visible()) {
+        BOOL back = (mods & SNIP_MOD_SHIFT) != 0;
+        if ([self tabTranslation:(back ? 0 : 2) backwards:back]) return;
+    }
+#endif
     uint32_t key = macos_pref_key(event.keyCode);
     /* Holding Esc after clearing a binding must not close Preferences. */
     if (key == 27 && event.isARepeat) return;
@@ -3154,6 +3298,14 @@ static double prefs_now_ms(void) {
     self.rippleTimer = nil;
     [self.permissionPane removeFromSuperview];
     self.permissionPane = nil;
+#if SNIP_HAS_OCR
+    for (NSTextField *field in self.translationFields) {
+        if (field.currentEditor) [field abortEditing];
+        field.stringValue = @"";
+        [field removeFromSuperview];
+    }
+    self.translationFields = nil;
+#endif
     [self.field removeFromSuperview];
     self.field = nil;
     snip_core_prefs_blur();

@@ -31,11 +31,7 @@ pub inline fn color_to_bgra(color_rgb: u32, alpha: u8) u32 {
     return (@as(u32, alpha) << 24) | (r << 16) | (g << 8) | b;
 }
 
-// Exact integer division by 255 for x in 0..65535.
-pub inline fn div_255(value: u32) u32 {
-    const shifted = value + 128;
-    return (shifted + (shifted >> 8)) >> 8;
-}
+pub const div_255 = cpu.div_255;
 
 // Fill count pixels with a constant BGRA value using 4-pixel SIMD stores.
 pub fn fill_solid_span(dst: [*]u32, count: usize, bgra: u32) void {

@@ -28,7 +28,7 @@ pub const Scene = struct {
     translation: ?*const translate.State = null,
 
     fn hasTranslation(self: Scene) bool {
-        return if (self.translation) |t| t.hasLines() else false;
+        return if (self.translation) |t| t.hasLines() and self.rotation.radians == t.rotation.radians and self.selection.equals(t.area) else false;
     }
 
     // Render scaled pins once at source resolution. Never resample the
@@ -63,6 +63,7 @@ pub const Scene = struct {
         bg.pixels = @constCast(pixels);
         if (marks != null) dst.background = &bg;
         scaled.render_all(null, &dst, &bg, scale, self.platform, dst.clip);
+        if (self.hasTranslation()) self.translation.?.renderAt(&dst, &bg, self.platform, dst.clip);
         return .{ .pixels = out, .width = w, .height = h };
     }
 
@@ -82,10 +83,11 @@ pub const Scene = struct {
     // desktop untouched for a later snapshot, edit or color sample.
     pub fn read_region(self: Scene, index: i32, disp: *const types.Display, target: ?[]u32) ?Image {
         const read = self.platform.capture_read orelse return null;
+        if (self.hasTranslation()) return null;
         // The Mac host can also render rotations and marks in display-linear
         // RGB, then map the final crop once for the compatibility image.
         const native = @import("builtin").os.tag == .macos and (disp.is_hdr or self.view != null);
-        if (!native and (self.rotation.radians != 0 or disp.pixels_bgra != null or self.annotations.items.items.len != 0 or self.hasTranslation())) return null;
+        if (!native and (self.rotation.radians != 0 or disp.pixels_bgra != null or self.annotations.items.items.len != 0)) return null;
         const area = if (self.view) |v| v.global(self.selection) else self.selection;
         if (!desktop.valid(area)) return null;
         const pixels = self.buffer(pixel_count(area), target) orelse return null;
@@ -116,12 +118,13 @@ pub const Scene = struct {
         const image = Image{ .pixels = pixels, .width = output.width(), .height = output.height() };
         const marked = self.annotations.items.items.len != 0;
         const has_trans = self.hasTranslation();
-        if (rotated and !marked and !has_trans and !transparent and self.view == null and disp.hdr_rgba16f == null) {
+        if (rotated and !marked and !transparent and self.view == null and disp.hdr_rgba16f == null) {
             // Sample the frozen desktop directly, even when its rows are padded.
             const stride: usize = @intCast(disp.stride_pixels);
             const start = @as(usize, @intCast(area.top)) * stride + @as(usize, @intCast(area.left));
             const background = disp.pixels_bgra.?[start..][0 .. (h - 1) * stride + w];
             self.rotation.crop_rows(self.selection, area, background, stride, pixels);
+            if (has_trans) self.render_translation(image);
             return image;
         }
 
@@ -143,7 +146,7 @@ pub const Scene = struct {
             desktop.copy_sdr(disp, area, canvas.ptr, w, crop.inspect(disp, area, .{}, false));
         }
 
-        if (marked or has_trans) {
+        if (marked or (has_trans and !rotated)) {
             const bg: ?draw.Surface = if (disp.pixels_bgra) |src| .{ .pixels = @constCast(src), .stride = disp.stride_pixels, .clip = full } else null;
             const source = if (bg) |*image_bg| image_bg else null;
             const dst = draw.Surface{
@@ -155,10 +158,18 @@ pub const Scene = struct {
                 .background = if (transparent) source else null,
             };
             if (marked) self.annotations.render_all(null, &dst, source, disp.scale_factor, self.platform, dst.clip);
-            if (has_trans and !transparent) self.translation.?.render(&dst, source, self.platform);
+            if (has_trans and !rotated) self.translation.?.render(&dst, source, self.platform);
         }
-        if (rotated) self.rotation.crop(self.selection, area, canvas, pixels);
+        if (rotated) {
+            self.rotation.crop(self.selection, area, canvas, pixels);
+            if (has_trans) self.render_translation(image);
+        }
         return image;
+    }
+
+    fn render_translation(self: Scene, image: Image) void {
+        const bounds = Rect{ .right = image.width, .bottom = image.height };
+        self.translation.?.renderAt(&.{ .pixels = image.pixels.ptr, .stride = image.width, .clip = bounds }, null, self.platform, bounds);
     }
 };
 

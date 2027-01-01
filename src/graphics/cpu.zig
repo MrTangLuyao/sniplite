@@ -84,8 +84,8 @@ pub export fn snip_scalar_bgra_to_rgb24(dst: [*]u8, src: [*]const u32, count: us
     }
 }
 
-// Exact integer division by 255 for x in 0..65535.
-inline fn div_255(value: u32) u32 {
+// Rounded division by 255 for products up to 255 * 255.
+pub inline fn div_255(value: u32) u32 {
     const shifted = value + 128;
     return (shifted + (shifted >> 8)) >> 8;
 }
@@ -130,7 +130,15 @@ pub export fn snip_scalar_blend_mask_span(
     }
 }
 
-// SIMD vector masked blend compiled cleanly for both SSE2 and AVX2 targets.
+// Keep blue/red and green/alpha in separate 16-bit lanes. The weighted sum
+// is at most 255 * 255, so the rounding step also fits without saturation.
+const Lanes = @Vector(8, u16);
+
+inline fn rounded_alpha(x: Lanes) Lanes {
+    const t = x + @as(Lanes, @splat(128));
+    return (t + (t >> @splat(8))) >> @splat(8);
+}
+
 pub export fn snip_simd_blend_mask_span(
     dst: [*]u32,
     coverage: [*]const u8,
@@ -140,63 +148,33 @@ pub export fn snip_simd_blend_mask_span(
 ) callconv(.c) void {
     if (count == 0 or global_alpha == 0) return;
 
-    const Vec4 = @Vector(4, u32);
-    const src_b: Vec4 = @splat(color_bgrx & 0xFF);
-    const src_g: Vec4 = @splat((color_bgrx >> 8) & 0xFF);
-    const src_r: Vec4 = @splat((color_bgrx >> 16) & 0xFF);
-    const src_a: Vec4 = @splat(255);
-    const ga: Vec4 = @splat(global_alpha);
-    const c128: Vec4 = @splat(128);
-    const c255: Vec4 = @splat(255);
-    const mask_ff: Vec4 = @splat(0xFF);
+    const mask: Lanes = @splat(255);
+    const color: Lanes = @bitCast(@as(@Vector(4, u32), @splat(color_bgrx | 0xff000000)));
+    const src_rb = color & mask;
+    const src_ag = color >> @splat(8);
+    const ga: Lanes = @splat(@intCast(global_alpha));
 
     var i: usize = 0;
-    while (i + 8 <= count) {
+    while (i + 8 <= count) : (i += 8) {
         const word = std.mem.readInt(u64, coverage[i..][0..8], .little);
-        if (word == 0) {
-            i += 8;
-            continue;
-        }
-        // Process two 4-pixel vector chunks.
+        if (word == 0) continue;
+        const cov: @Vector(8, u8) = @bitCast(word);
+        const a = rounded_alpha(@as(Lanes, @intCast(cov)) * ga);
         inline for (0..2) |half| {
-            const base = i + half * 4;
-            const cov_u32 = std.mem.readInt(u32, coverage[base..][0..4], .little);
-            if (cov_u32 != 0) {
-                const cov: Vec4 = .{
-                    coverage[base + 0],
-                    coverage[base + 1],
-                    coverage[base + 2],
-                    coverage[base + 3],
-                };
-                const ea_tmp = cov * ga + c128;
-                const eff_a = (ea_tmp + (ea_tmp >> @splat(8))) >> @splat(8);
-                const inv_a = c255 - eff_a;
-
-                const d: Vec4 = dst[base..][0..4].*;
-                const db = d & mask_ff;
-                const dg = (d >> @splat(8)) & mask_ff;
-                const dr = (d >> @splat(16)) & mask_ff;
-                const da = (d >> @splat(24)) & mask_ff;
-
-                const tb = src_b * eff_a + db * inv_a + c128;
-                const tg = src_g * eff_a + dg * inv_a + c128;
-                const tr = src_r * eff_a + dr * inv_a + c128;
-                const ta = src_a * eff_a + da * inv_a + c128;
-
-                const ob = (tb + (tb >> @splat(8))) >> @splat(8);
-                const og = (tg + (tg >> @splat(8))) >> @splat(8);
-                const or_ = (tr + (tr >> @splat(8))) >> @splat(8);
-                const oa = (ta + (ta >> @splat(8))) >> @splat(8);
-
-                dst[base..][0..4].* = (oa << @splat(24)) | (or_ << @splat(16)) | (og << @splat(8)) | ob;
+            const k = 4 * half;
+            if (@as(u32, @truncate(word >> (8 * k))) != 0) {
+                // Duplicate each pixel's weight across both channel pairs.
+                const alpha = @shuffle(u16, a, undefined, @Vector(8, i32){ k, k, k + 1, k + 1, k + 2, k + 2, k + 3, k + 3 });
+                const inv = mask - alpha;
+                const px = dst[i + k ..][0..4];
+                const d: Lanes = @bitCast(px.*);
+                const rb = rounded_alpha(src_rb * alpha + (d & mask) * inv);
+                const ag = rounded_alpha(src_ag * alpha + (d >> @splat(8)) * inv);
+                px.* = @bitCast(rb | (ag << @splat(8)));
             }
         }
-        i += 8;
     }
-
-    if (i < count) {
-        snip_scalar_blend_mask_span(dst + i, coverage + i, count - i, color_bgrx, global_alpha);
-    }
+    if (i < count) snip_scalar_blend_mask_span(dst + i, coverage + i, count - i, color_bgrx, global_alpha);
 }
 
 // Reference scalar dual-chain 64-bit strip row hash matching ASM bit-for-bit.
@@ -272,14 +250,7 @@ fn detect_x86_avx2() bool {
     return (ebx & (1 << 5)) != 0;
 }
 
-var active_kernels: KernelTable = .{
-    .backend = .scalar,
-    .name = "SCALAR",
-    .dim_row = snip_scalar_dim_row,
-    .bgra_to_rgb24 = snip_scalar_bgra_to_rgb24,
-    .blend_mask_span = snip_scalar_blend_mask_span,
-    .row_hash_strip = snip_scalar_row_hash_strip,
-};
+var active_kernels: KernelTable = undefined;
 
 var initialized: bool = false;
 
@@ -319,7 +290,14 @@ pub fn init_dispatch() *const KernelTable {
                 };
             }
         },
-        else => {},
+        else => active_kernels = .{
+            .backend = .scalar,
+            .name = "SCALAR",
+            .dim_row = snip_scalar_dim_row,
+            .bgra_to_rgb24 = snip_scalar_bgra_to_rgb24,
+            .blend_mask_span = snip_scalar_blend_mask_span,
+            .row_hash_strip = snip_scalar_row_hash_strip,
+        },
     }
 
     initialized = true;

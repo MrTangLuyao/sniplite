@@ -6,6 +6,7 @@
 //
 
 const std = @import("std");
+const LabelBuffer = @import("../core/label_buffer.zig");
 const text_draw = @import("../graphics/text.zig");
 const types = @import("../platform/platform.zig");
 const draw = @import("../graphics/draw.zig");
@@ -698,7 +699,7 @@ pub const Annotation = struct {
                     else
                         draw.fill_rounded_rect(dst, self.number_box(scale), sw, self.color_rgb, self.alpha);
                     var num_buf: [16]u8 = undefined;
-                    const label = std.fmt.bufPrint(&num_buf, "{d}", .{self.number_value}) catch return;
+                    const label = LabelBuffer.join(&num_buf, .{ self.number_value }) catch return;
                     text_draw.render_native_text(dst, platform, p.x, p.y, sw * 1.15, true, label, if (dark_ink(self.color_rgb)) 0xffffff else 0x171717, self.alpha, true);
                 }
                 if (self.text_utf8.items.len == 0) return;

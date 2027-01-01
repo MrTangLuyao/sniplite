@@ -132,7 +132,7 @@ bool macos_has_hdr_pixels(CGImageRef image) {
            (CGColorSpaceUsesExtendedRange(source) || CGColorSpaceUsesITUR_2100TF(source));
 }
 
-static uint16_t *copy_hdr_pixels(CGImageRef image) {
+uint16_t *macos_copy_hdr_pixels(CGImageRef image) {
     if (!macos_has_hdr_pixels(image)) return NULL;
     size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
     if (!w || !h || w > SIZE_MAX / h / 8) return NULL;
@@ -614,7 +614,7 @@ NSScreen *macos_capture_screen(void *ctx, int32_t display) {
 /* The native crop needs no full-display linear copy. Only the HDR
  * encoder and the shared rotation sampler consume this buffer. */
 const uint16_t *macos_hdr_pixels(macos_display_slot_t *slot) {
-    if (!slot->hdr_pixels) slot->hdr_pixels = copy_hdr_pixels(slot->captured_image);
+    if (!slot->hdr_pixels) slot->hdr_pixels = macos_copy_hdr_pixels(slot->captured_image);
     return slot->hdr_pixels;
 }
 
@@ -640,7 +640,8 @@ bool macos_capture_map_cpu(void *ctx, int32_t display_index, snip_display_t *dis
         }
         slot->cpu_pixels = buf;
     }
-    if (display->is_hdr && !display->hdr_rgba16f && (snip_core_settings().hdr_output || snip_core_spanning())) {
+    if (display->is_hdr && !display->hdr_rgba16f &&
+        (snip_core_settings().hdr_output || snip_core_spanning() || snip_core_cutting())) {
         display->hdr_rgba16f = macos_hdr_pixels(slot);
         display->is_hdr = slot->hdr_pixels != NULL;
         display->hdr_stride_pixels = slot->hdr_pixels ? slot->pixel_width : 0;

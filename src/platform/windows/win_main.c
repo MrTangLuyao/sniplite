@@ -878,16 +878,11 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR cmdline, int show) 
 
     win_overlay_register_class(instance);
 
-    WNDCLASSEXW wc;
-    memset(&wc, 0, sizeof(wc));
-    wc.cbSize = sizeof(wc);
-    wc.lpfnWndProc = daemon_wnd_proc;
-    wc.hInstance = instance;
-    wc.lpszClassName = L"sniplite_next.daemon";
-    RegisterClassExW(&wc);
+    const WCHAR *daemon_class = L"sniplite_next.daemon";
+    win_register_class(instance, daemon_class, daemon_wnd_proc, 0, NULL, NULL);
 
     g_win_ctx.daemon_hwnd = CreateWindowExW(
-        0, wc.lpszClassName, L"sniplite", 0,
+        0, daemon_class, L"sniplite", 0,
         0, 0, 0, 0, HWND_MESSAGE, NULL, instance, NULL);
 
     snip_platform_t plat;
@@ -928,6 +923,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR cmdline, int show) 
     plat.ocr_panel = win_ocr_panel;
     plat.ocr_lines_async = win_ocr_lines_async;
     plat.http_post_async = win_http_post_async;
+    plat.cancel_http = win_http_cancel;
     plat.notice = win_notice_utf8;
 #endif
     plat.long_capture_start = win_long_capture_start;
@@ -986,6 +982,8 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR cmdline, int show) 
     g_priority = false;
     sync_hotkeys(true);
 #if SNIP_HAS_OCR
+    win_http_cancel(&g_win_ctx);
+    win_ocr_cancel_lines(&g_win_ctx);
     if (!g_win_ctx.ocr_job) win_ocr_stop();
 #endif
 #if SNIP_HAS_RECORD

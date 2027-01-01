@@ -411,8 +411,11 @@ static void recall_move(bool disk) {
  * Store it before capture_end, without a second SDR image or a PNG decode. */
 static bool recall_frame(int w, int h) {
     snip_rect_t frame = {0};
-    int index = snip_core_selection_frame(&frame);
-    if (frame.right - frame.left != w || frame.bottom - frame.top != h) return false;
+    int index = -1;
+    if (!snip_core_cut_result(w, h)) {
+        index = snip_core_selection_frame(&frame);
+        if (frame.right - frame.left != w || frame.bottom - frame.top != h) return false;
+    }
     recall_info info = {.width = w, .height = h, .white = snip_core_hdr_selection(index, frame)};
     if (!info.white) return false;
 #ifndef _WIN32

@@ -11,9 +11,11 @@
 #import <Vision/Vision.h>
 #import <Security/Security.h>
 #import <ImageIO/ImageIO.h>
+#include "../translation.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -349,7 +351,8 @@ static NSData *exchange(NSData *request) {
 
 /* The worker has already sorted the boxes into reading order. Use the
  * shared formatter for tables, keeping the same cutoff as Windows. */
-static NSData *format_rows(NSData *data, int w, int h, BOOL table) {
+static NSData *format_rows(NSData *data, int w, int h, BOOL table, NSMutableData *boxes) {
+    if (!data) return nil;
     __attribute__((objc_precise_lifetime)) NSArray *rows =
         [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
     if (![rows isKindOfClass:NSArray.class] || rows.count > 4000) return nil;
@@ -378,14 +381,20 @@ static NSData *format_rows(NSData *data, int w, int h, BOOL table) {
         lens[i] = [row[4] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
         if (!texts[i] || !lens[i]) goto done;
         cap += lens[i] + (table ? 65 : 1);
+        if (boxes && cap > (16u << 20)) goto done;
     }
 
     char *text = malloc(cap);
     if (text) {
         size_t length = table ? snip_core_format_ocr_table(rects, texts, lens, count, text, cap) : 0;
         if (!length) {
+            boxes.length = count * sizeof(snip_ocr_box_t);
+            snip_ocr_box_t *lines = boxes.mutableBytes;
             for (size_t i = 0; i < count; i++) {
-                if (i) text[length++] = '\n';
+                if (lines) {
+                    snip_rect_t r = rects[i];
+                    lines[i] = (snip_ocr_box_t){r.left, r.top, r.right, r.bottom, (uint32_t)length, (uint32_t)lens[i]};
+                } else if (i) text[length++] = '\n';
                 memcpy(text + length, texts[i], lens[i]);
                 length += lens[i];
             }
@@ -398,13 +407,13 @@ done:
     return result;
 }
 
-static NSData *recognize(NSURL *dir, NSData *request, int w, int h, BOOL table, unsigned model) {
+static NSData *recognize(NSURL *dir, NSData *request, int w, int h, BOOL table, unsigned model, NSMutableData *boxes) {
     if (!start_worker(dir, model)) {
         NSURL *zip = model ? nil : packed_ocr();
         if (!zip || !install_module(dir, zip) || !start_worker(dir, model)) return nil;
     }
     NSData *line = exchange(request);
-    NSData *text = line ? format_rows(line, w, h, table) : nil;
+    NSData *text = format_rows(line, w, h, table, boxes);
     if (!text) {
         if (worker.running) [worker terminate];
         stop_worker();
@@ -432,7 +441,7 @@ static NSData *frame(const uint32_t *px, int w, int h, int stride) {
     return [NSData dataWithBytesNoCopy:data length:bytes freeWhenDone:YES];
 }
 
-static NSData *vision_text(CGImageRef source, int w, int h, snip_ocr_options_t opts, BOOL table) {
+static NSData *vision_text(CGImageRef source, int w, int h, snip_ocr_options_t opts, BOOL table, NSMutableData *boxes) {
     static const char *tags[] = {"", "en-US", "zh-Hans", "zh-Hant", "ja-JP", "ko-KR", "fr-FR", "de-DE", "es-ES"};
     VNRecognizeTextRequest *request = [VNRecognizeTextRequest new];
     request.recognitionLevel = opts.accurate ? VNRequestTextRecognitionLevelAccurate : VNRequestTextRecognitionLevelFast;
@@ -457,17 +466,20 @@ static NSData *vision_text(CGImageRef source, int w, int h, snip_ocr_options_t o
         int right = MIN(w, (int)ceil(CGRectGetMaxX(box))), bottom = MIN(h, h - (int)floor(CGRectGetMinY(box)));
         if (x < right && y < bottom) [rows addObject:@[@(x), @(y), @(right), @(bottom), line]];
     }
-    return format_rows([NSJSONSerialization dataWithJSONObject:rows options:0 error:NULL], w, h, table);
+    return format_rows([NSJSONSerialization dataWithJSONObject:rows options:0 error:NULL], w, h, table, boxes);
 }
 
 @interface SnipOcrTransport : NSObject <NSURLSessionDataDelegate>
 @property(nonatomic, strong) NSMutableData *reply;
-@property(nonatomic, copy) void (^completion)(void);
+@property(nonatomic) NSUInteger limit;
+@property(nonatomic, copy) void (^completion)(NSURLSessionTask *, NSError *, NSData *);
 @end
 
 @implementation SnipOcrTransport
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
-    self.completion();
+    void (^finish)(NSURLSessionTask *, NSError *, NSData *) = self.completion;
+    self.completion = nil;
+    finish(task, error, self.reply);
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
         willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
@@ -475,8 +487,11 @@ static NSData *vision_text(CGImageRef source, int w, int h, snip_ocr_options_t o
     complete(nil);
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
-    if (self.reply.length + data.length > 4u << 20) [task cancel];
-    else [self.reply appendData:data];
+    if (data.length > self.limit - self.reply.length) {
+        // Even if completion is already queued, never deliver a truncated reply.
+        self.reply = nil;
+        [task cancel];
+    } else [self.reply appendData:data];
 }
 @end
 
@@ -551,11 +566,17 @@ static NSData *online_text(CGImageRef source, snip_ocr_options_t opts) {
     config.timeoutIntervalForResource = 35;
     if (umi) config.connectionProxyDictionary = @{};
     SnipOcrTransport *delegate = [SnipOcrTransport new];
+    delegate.limit = 4u << 20;
     delegate.reply = [NSMutableData data];
     NSURLSession *session = [NSURLSession sessionWithConfiguration:config delegate:delegate delegateQueue:nil];
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     NSURLSessionDataTask *task = [session dataTaskWithRequest:request];
-    delegate.completion = ^{ dispatch_semaphore_signal(done); };
+    delegate.completion = ^(NSURLSessionTask *completed, NSError *error, NSData *reply) {
+        (void)completed;
+        (void)error;
+        (void)reply;
+        dispatch_semaphore_signal(done);
+    };
     [task resume];
     long timeout = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 40 * NSEC_PER_SEC));
     [session invalidateAndCancel];
@@ -566,18 +587,19 @@ static NSData *online_text(CGImageRef source, snip_ocr_options_t opts) {
     return text.length ? text : nil;
 }
 
-bool macos_ocr_request(const uint32_t *px, int w, int h, int stride, void (^complete)(NSData *)) {
+static bool request_ocr(const uint32_t *px, int w, int h, int stride, NSMutableData *boxes, void (^complete)(NSData *)) {
     snip_ocr_options_t opts = snip_core_ocr_options();
+    if (boxes && opts.engine > SNIP_OCR_SYSTEM) return false;
     BOOL offline = opts.engine < SNIP_OCR_SYSTEM;
     BOOL changing = installing || removing;
     NSData *request = frame(px, w, h, stride);
     if (!request) return false;
     NSURL *dir = offline && !changing ? model_directory(opts.engine) : nil;
-    BOOL table = snip_core_settings().ocr_table;
+    BOOL table = !boxes && snip_core_settings().ocr_table;
     ++pending_ocr;
     dispatch_async(worker_queue(), ^{
         @autoreleasepool {
-            NSData *text = dir ? recognize(dir, request, w, h, table, opts.engine) : nil;
+            NSData *text = dir ? recognize(dir, request, w, h, table, opts.engine, boxes) : nil;
             /* An empty result is valid. Only a missing or failed worker uses Vision. */
             BOOL broken = dir && !text && available(dir, opts.engine, NO);
             if (!text) {
@@ -585,9 +607,9 @@ bool macos_ocr_request(const uint32_t *px, int w, int h, int stride, void (^comp
                 if (image) {
                     if (offline) {
                         snip_ocr_options_t local = { .accurate = true, .language = opts.engine == SNIP_OCR_KOREAN ? 5 : 0 };
-                        text = vision_text(image, w, h, local, table);
+                        text = vision_text(image, w, h, local, table, boxes);
                     } else {
-                        text = opts.engine == SNIP_OCR_SYSTEM ? vision_text(image, w, h, opts, table) : online_text(image, opts);
+                        text = opts.engine == SNIP_OCR_SYSTEM ? vision_text(image, w, h, opts, table, boxes) : online_text(image, opts);
                     }
                     CGImageRelease(image);
                     (void)request.length;
@@ -604,5 +626,193 @@ bool macos_ocr_request(const uint32_t *px, int w, int h, int stride, void (^comp
             });
         }
     });
+    return true;
+}
+
+bool macos_ocr_request(const uint32_t *px, int w, int h, int stride, void (^complete)(NSData *)) {
+    return request_ocr(px, w, h, stride, nil, complete);
+}
+
+bool macos_ocr_lines_async(void *ctx, const uint32_t *px, int32_t w, int32_t h, int32_t stride,
+                           snip_ocr_lines_callback_t callback, void *user_data) {
+    if (!callback) return false;
+    (void)ctx;
+    NSMutableData *boxes = [NSMutableData data];
+    return request_ocr(px, w, h, stride, boxes, ^(NSData *text) {
+        callback(boxes.bytes, boxes.length / sizeof(snip_ocr_box_t), text.bytes, text != nil, user_data);
+    });
+}
+
+/* Each credential has a fresh account and is bound to its exact endpoint.
+ * Editing the address in the INI cannot redirect a saved credential. */
+static NSMutableDictionary *translation_query(NSString *account) {
+    if (![account hasPrefix:@"keychain:"] || account.length != 45) return nil;
+    return [@{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+              (__bridge id)kSecAttrService: @"sniplite.translation",
+              (__bridge id)kSecAttrAccount: account} mutableCopy];
+}
+
+static NSString *translation_secret(NSString *account, NSString *address) {
+    NSMutableDictionary *query = translation_query(account);
+    if (!query) return nil;
+    query[(__bridge id)kSecReturnData] = @YES;
+    CFTypeRef value = NULL;
+    if (SecItemCopyMatching((__bridge CFDictionaryRef)query, &value) != errSecSuccess) return nil;
+    NSData *data = CFBridgingRelease(value);
+    NSArray *pair = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    if (![pair isKindOfClass:NSArray.class] || pair.count != 2 || ![address isEqual:pair[0]] ||
+        ![pair[1] isKindOfClass:NSString.class] || !valid_key(pair[1])) return nil;
+    return pair[1];
+}
+
+NSString *macos_translation_field(unsigned field) {
+    char buf[1200] = {0};
+    snip_core_ai_get(field, buf, sizeof(buf));
+    return [NSString stringWithUTF8String:buf] ?: @"";
+}
+
+BOOL macos_translation_save(NSString *address, NSString *model, NSString *key, BOOL clear) {
+    if (clear) {
+        address = macos_translation_field(SNIP_FIELD_AI_URL);
+        model = macos_translation_field(SNIP_FIELD_AI_MODEL);
+    }
+    address = [address stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!address.UTF8String || !model.UTF8String ||
+        strlen(address.UTF8String) != [address lengthOfBytesUsingEncoding:NSUTF8StringEncoding] ||
+        strlen(model.UTF8String) != [model lengthOfBytesUsingEncoding:NSUTF8StringEncoding]) return NO;
+    NSString *old = macos_translation_field(SNIP_FIELD_AI_KEY);
+    NSString *account = clear ? @"" : nil;
+    if (!clear && key.length) {
+        if (!valid_key(key) || !address.length) return NO;
+        account = [@"keychain:" stringByAppendingString:NSUUID.UUID.UUIDString];
+        NSMutableDictionary *query = translation_query(account);
+        NSData *data = [NSJSONSerialization dataWithJSONObject:@[address, key] options:0 error:NULL];
+        if (!query || !data) return NO;
+        query[(__bridge id)kSecValueData] = data;
+        if (SecItemAdd((__bridge CFDictionaryRef)query, NULL) != errSecSuccess) return NO;
+    }
+    BOOL saved = snip_core_ai_save(address.UTF8String, model.UTF8String, account.UTF8String);
+    // Roll back an uncommitted account. Retire the old one only after a successful save.
+    NSString *obsolete = saved ? old : account;
+    if (obsolete.length && ![obsolete isEqual:macos_translation_field(SNIP_FIELD_AI_KEY)]) {
+        NSDictionary *query = translation_query(obsolete);
+        if (query) SecItemDelete((__bridge CFDictionaryRef)query);
+    }
+    return saved;
+}
+
+/* Only the main queue owns the active request. A cancelled keychain lookup
+ * must still release its callback context, without sending any text. */
+static unsigned translation_generation;
+static NSURLSessionDataTask *translation_task;
+static NSURLSession *translation_session;
+
+void macos_translation_cancel(void *ctx) {
+    (void)ctx;
+    ++translation_generation;
+    if (translation_task) {
+        // A cancelled task still delivers its own callback on the old delegate.
+        [translation_session invalidateAndCancel];
+        translation_session = nil;
+        translation_task = nil;
+    }
+}
+
+/* Keep one ephemeral connection pool for consecutive requests, including
+ * the page and form of a single Bing translation. Only one task is active. */
+static NSURLSession *translation_pool(BOOL local) {
+    static BOOL loopback;
+    if (translation_session && loopback == local) return translation_session;
+    [translation_session finishTasksAndInvalidate];
+    loopback = local;
+    NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    config.timeoutIntervalForResource = 60;
+    config.HTTPCookieStorage = nil;
+    config.URLCredentialStorage = nil;
+    config.URLCache = nil;
+    if (local) config.connectionProxyDictionary = @{};
+    translation_session = [NSURLSession sessionWithConfiguration:config delegate:[SnipOcrTransport new] delegateQueue:nil];
+    return translation_session;
+}
+
+bool macos_http_post_async(void *ctx, const snip_http_request_t *r,
+                           snip_http_callback_t callback, void *user_data) {
+    if (!callback || !snip_http_valid_service(r)) return false;
+    uint32_t mode = r->mode;
+    NSString *address = [NSString stringWithUTF8String:r->url];
+    NSString *account = [NSString stringWithUTF8String:r->key_hex];
+    NSString *binding = [NSString stringWithUTF8String:r->binding];
+    if (!address || !account || !binding) return false;
+    NSURLComponents *parts = [NSURLComponents componentsWithString:address];
+    NSString *host = parts.host.lowercaseString, *scheme = parts.scheme.lowercaseString;
+    BOOL local = [host isEqual:@"localhost"] || [host isEqual:@"127.0.0.1"] ||
+                 [host isEqual:@"[::1]"] || [host isEqual:@"::1"];
+    if (!host.length || parts.user || parts.password || parts.fragment ||
+        (![scheme isEqual:@"https"] && !(local && [scheme isEqual:@"http"])) ||
+        (mode == SNIP_HTTP_CHAT && !local && !account.length)) return false;
+    NSString *path = parts.percentEncodedPath;
+    if (mode == SNIP_HTTP_CHAT &&
+        (!path.length || [path isEqual:@"/"] || [path isEqual:@"/v1"] || [path isEqual:@"/v1/"]))
+        parts.path = @"/v1/chat/completions";
+    NSURL *endpoint = parts.URL;
+    if (!endpoint) return false;
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:endpoint];
+    request.timeoutInterval = mode == SNIP_HTTP_CHAT ? 45 : 15;
+    BOOL page = mode == SNIP_HTTP_BING_PAGE;
+    if (!page) {
+        BOOL form = mode == SNIP_HTTP_GOOGLE_WEB || mode == SNIP_HTTP_BING_WEB || mode == SNIP_HTTP_MEMORY;
+        request.HTTPMethod = @"POST";
+        request.HTTPBody = [NSData dataWithBytes:r->body length:r->len];
+        [request setValue:form ? @"application/x-www-form-urlencoded" : @"application/json" forHTTPHeaderField:@"Content-Type"];
+        if (!form) [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
+    }
+    if (*r->region) [request setValue:[NSString stringWithUTF8String:r->region] forHTTPHeaderField:@"Ocp-Apim-Subscription-Region"];
+    macos_translation_cancel(ctx);
+    // Changing the generation invalidates pending keychain lookups and queued replies.
+    unsigned token = translation_generation;
+    ++pending_ocr;
+    void (^start)(NSString *) = ^(NSString *key) {
+        if (token != translation_generation || (account.length && !key)) {
+            --pending_ocr;
+            callback((const uint8_t *)"", 0, 0, false, user_data);
+            return;
+        }
+        if (key) {
+            if (mode == SNIP_HTTP_GOOGLE) [request setValue:key forHTTPHeaderField:@"X-Goog-Api-Key"];
+            else if (mode == SNIP_HTTP_AZURE) [request setValue:key forHTTPHeaderField:@"Ocp-Apim-Subscription-Key"];
+            else if (mode == SNIP_HTTP_DEEPL) {
+                if ([key hasSuffix:@":fx"]) request.URL = [NSURL URLWithString:@"https://api-free.deepl.com/v2/translate"];
+                [request setValue:[@"DeepL-Auth-Key " stringByAppendingString:key] forHTTPHeaderField:@"Authorization"];
+            } else if (mode == SNIP_HTTP_CHAT) {
+                [request setValue:[@"Bearer " stringByAppendingString:key] forHTTPHeaderField:@"Authorization"];
+            }
+        }
+        NSURLSession *session = translation_pool(local);
+        SnipOcrTransport *delegate = (SnipOcrTransport *)session.delegate;
+        delegate.limit = page ? 2u << 20 : 1u << 20;
+        delegate.reply = [NSMutableData data];
+        delegate.completion = ^(NSURLSessionTask *task, NSError *error, NSData *reply) {
+            NSHTTPURLResponse *response = (NSHTTPURLResponse *)task.response;
+            uint32_t status = [response isKindOfClass:NSHTTPURLResponse.class] ? (uint32_t)response.statusCode : 0;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                BOOL current = token == translation_generation;
+                if (current) {
+                    translation_task = nil;
+                    ((SnipOcrTransport *)translation_session.delegate).reply = nil;
+                }
+                --pending_ocr;
+                BOOL ok = current && !error && status == 200 && reply.length;
+                callback(ok ? reply.bytes : (const uint8_t *)"", ok ? reply.length : 0, status, ok, user_data);
+            });
+        };
+        translation_task = [session dataTaskWithRequest:request];
+        [translation_task resume];
+    };
+    if (account.length) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSString *key = translation_secret(account, binding);
+            dispatch_async(dispatch_get_main_queue(), ^{ start(key); });
+        });
+    } else start(nil);
     return true;
 }

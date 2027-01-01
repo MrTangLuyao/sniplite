@@ -15,28 +15,8 @@ page_permissions	Permissions	系统权限	系統權限	権限	권한	Accès	Zugr
 page_update	Update	更新	更新	更新	업데이트	Mise à jour	Update	Actualización
 # only shared
 page_about	About	关于	關於	情報	정보	À propos	Info	Acerca de
-pref_language	Language	界面语言	介面語言	言語	언어	Langue	Sprache	Idioma
-pref_theme	Theme	外观主题	外觀主題	テーマ	테마	Thème	Design	Tema
-pref_auto_copy	Double-click to copy selection	双击选区自动复制到剪贴板	雙擊選取區域自動複製到剪貼簿	ダブルクリックで選択範囲をコピー	두 번 클릭해 선택 영역 복사	Double-cliquer pour copier la sélection	Auswahl mit Doppelklick kopieren	Doble clic para copiar la selección
-pref_also_save	Also save file on copy or pin	复制或贴图时同时保存文件	複製或釘選時同時儲存檔案	コピーやピン留め時に保存	복사 또는 고정 시 저장	Enregistrer lors de la copie ou de l’épinglage	Beim Kopieren oder Anheften speichern	Guardar al copiar o fijar
-pref_pin_top	Keep pinned images always on top	贴图默认置顶	貼圖預設置頂	ピン留めを常に手前に表示	고정 이미지를 항상 위에 표시	Garder les épingles au premier plan	Angeheftete Bilder immer im Vordergrund	Mantener las imágenes fijadas al frente
-pref_pin_text	Pin clipboard text as card when no image is copied (F3)	剪贴板无图片时可将文字转为贴图卡片 (F3)	剪貼簿無圖片時可將文字轉為釘選卡片 (F3)	画像がない場合はテキストをピン留め (F3)	이미지가 없으면 텍스트 고정 (F3)	Épingler le texte si aucune image (F3)	Text anheften, wenn kein Bild vorliegt (F3)	Fijar texto si no hay imagen (F3)
-pref_yield_fullscreen	Yield hotkeys when fullscreen app is active	全屏应用（如游戏）在前台时让出快捷键	全螢幕應用程式在前台時讓出快捷鍵	全画面時はホットキーを無効化	전체 화면에서 단축키 양보	Libérer les raccourcis en plein écran	Tastenkürzel im Vollbild freigeben	Liberar atajos en pantalla completa
-pref_low_memory	Low-memory mode (release GPU staging after capture)	省内存模式（截屏后立即释放显存暂存）	省記憶體模式（擷取後立即釋放顯存暫存）	省メモリモード	메모리 절약 모드	Mémoire réduite	Speichersparmodus	Ahorrar memoria
 # only ocr
-pref_ocr_enabled	Enable offline OCR text recognition (preserves table columns)	启用本地离线文字识别 (自动保持表格分列)	啟用本機離線文字辨識 (自動保持表格分欄)	オフライン文字認識	오프라인 문자 인식	OCR hors ligne	Offline-Texterkennung	OCR sin conexión
-# only shared
-pref_uniform_arrow	Use uniform-width arrow shaft	箭头使用等宽箭杆样式	箭頭使用等寬箭桿樣式	等幅矢印	일정한 너비의 화살표	Flèche à largeur fixe	Pfeil mit fester Breite	Flecha de ancho fijo
-pref_hotkey_capture	Capture screen (F1 / Option+A)	开始截图 (F1 / ⌥A)	開始截圖 (F1 / ⌥A)	画面をキャプチャ (F1 / ⌥A)	화면 캡처 (F1 / ⌥A)	Capturer (F1 / ⌥A)	Aufnehmen (F1 / ⌥A)	Capturar (F1 / ⌥A)
-pref_hotkey_pin	Pin clipboard / Toggle pins (F3 / Shift+F3)	贴图剪贴板 / 隐藏或显示全部贴图 (F3 / Shift+F3)	釘選剪貼簿 / 隱藏或顯示全部釘選 (F3 / Shift+F3)	ピン留め / 表示切替 (F3 / Shift+F3)	고정 / 표시 전환 (F3 / Shift+F3)	Épingler / Afficher (F3 / Shift+F3)	Anheften / Anzeigen (F3 / Shift+F3)	Fijar / Mostrar (F3 / Shift+F3)
-# only ocr
-pref_hotkey_ocr	Capture and recognize text (F4)	截图并识别文字 (F4)	截圖並辨識文字 (F4)	キャプチャして文字認識 (F4)	캡처 및 문자 인식 (F4)	Capturer et lire (F4)	Aufnehmen und erkennen (F4)	Capturar y reconocer (F4)
-# only shared
-pref_picker_hex	Copy HEX format by default (uncheck for RGB; press Tab to switch)	取色默认复制 HEX 格式（取消则为 RGB，截图时按 Tab 切换）	取色預設複製 HEX 格式（取消則為 RGB，截圖時按 Tab 切換）	既定で HEX をコピー (Tab で RGB)	기본 HEX 복사 (Tab으로 RGB)	Copier en HEX (Tab pour RGB)	HEX kopieren (Tab für RGB)	Copiar HEX (Tab para RGB)
-# only record
-pref_record_hint	Screen recording	录屏	錄影	画面録画	화면 녹화	Enregistrement d'écran	Bildschirmaufnahme	Grabar pantalla
-# only update
-pref_update_check	Check for updates on GitHub Releases	检查 GitHub 新版本更新	檢查 GitHub 新版本更新	GitHub で更新を確認	GitHub에서 업데이트 확인	Vérifier sur GitHub	Auf GitHub prüfen	Buscar en GitHub
+pref_ocr_enabled	Enable OCR	启动 OCR	啟動 OCR	OCR を有効にする	OCR 사용	Activer l’OCR	OCR aktivieren	Activar OCR
 # only shared
 pref_image_format	Output format	输出格式	輸出格式	出力形式	출력 형식	Format de sortie	Ausgabeformat	Formato de salida
 # only update
@@ -173,10 +153,15 @@ interface	Appearance	外观	外觀	外観	모양	Apparence	Darstellung	Aparienci
 language	Language	语言	語言	言語	언어	Langue	Sprache	Idioma
 theme	Theme	外观主题	外觀主題	テーマ	테마	Thème	Design	Tema
 startup	Startup	启动与托盘	啟動	起動	시작	Démarrage	Start	Inicio
+# only macos
 show_menu_bar_icon	Show menu bar icon	显示菜单栏图标	顯示選單列圖示	メニューバーにアイコンを表示	메뉴 막대 아이콘 표시	Afficher l’icône dans la barre des menus	Symbol in der Menüleiste anzeigen	Mostrar icono en la barra de menús
+# only windows
 show_tray_icon	Show the tray icon	显示托盘图标	顯示系統匣圖示	トレイアイコンを表示	트레이 아이콘 표시	Icône dans la zone de notification	Tray-Symbol anzeigen	Mostrar el icono de la bandeja
+# only macos
 right_click_a_pin_to	Right-click a pin to open Preferences when the icon is hidden.	隐藏图标后，右键单击任意贴图可打开首选项。	隱藏圖示後，在任一釘選上按右鍵即可開啟偏好設定。	非表示時はピン留め画像を右クリックして設定を開けます。	아이콘을 숨긴 뒤 고정 이미지를 우클릭하면 설정이 열립니다.	Icône masquée, clic droit sur une épingle pour ouvrir les réglages.	Bei verborgenem Symbol öffnet ein Rechtsklick auf ein Bild die Einstellungen.	Con el icono oculto, haz clic derecho en una imagen fijada para abrir los ajustes.
+# only windows
 right_click_a_pin_to_other	With the icon hidden, right-click a pinned image to open Settings.	托盘图标隐藏后，可在任意贴图界面右键贴图打开首选项。	隱藏系統匣圖示後，可在任意貼圖上按右鍵開啟偏好設定。	トレイアイコンを非表示にした後は、ピン留めした画像を右クリックして設定を開けます。	트레이 아이콘을 숨긴 후 고정한 이미지를 우클릭하면 설정이 열립니다.	Icône masquée ? Clic droit sur une image épinglée pour les préférences.	Ohne Symbol öffnet ein Rechtsklick aufs angeheftete Bild die Einstellungen.	Sin icono, haz clic derecho en una imagen fijada para abrir los ajustes.
+# only shared
 portable_autostart_hint	Starting at login may cause issues with the portable version.	在便携版开启开机启动可能造成一些问题	在可攜版開啟自動啟動可能會造成一些問題	ポータブル版では自動起動に問題が生じる場合があります。	포터블 버전에서는 자동 시작 시 문제가 발생할 수 있습니다.	Le démarrage automatique peut poser problème en version portable.	Der Autostart kann in der portablen Version Probleme verursachen.	El inicio automático puede causar problemas en la versión portátil.
 launch_at_system_login	Launch at system login	开机启动	登入時自動啟動	ログイン時に起動	로그인 시 시작	Lancer à la connexion	Bei Anmeldung starten	Iniciar al entrar en el sistema
 start_capture_immediately_when_launched	Start capture immediately when launched manually	手动打开时直接开始截图	手動開啟時直接開始擷取	手動起動時にすぐキャプチャ	직접 실행하면 바로 캡처	Capturer dès le lancement manuel	Bei manuellem Start sofort aufnehmen	Capturar al abrir manualmente la aplicación
@@ -193,15 +178,18 @@ prefix_file_name_with	File name prefix	文件名前加上	檔案名稱前加上	
 capture_behavior	Capture	截图	截圖	キャプチャ	캡처	Capture	Aufnahme	Captura
 exit_confirmation	Confirm when leaving capture	退出截图时确认	結束截圖時確認	キャプチャ終了時に確認する	캡처를 종료할 때 확인	Confirmer en quittant la capture	Beenden bestätigen	Confirmar al salir de la captura
 auto_detection	Detect	自动识别	自動辨識	自動検出	자동 감지	Détection	Erkennung	Detección
+# only macos
 detect_accessibility	Without Accessibility access, only windows are detected.	未开启辅助功能权限时，只能识别窗口。	未開啟輔助使用權限時，只能辨識視窗。	アクセシビリティ権限がない場合はウインドウのみ検出します。	손쉬운 사용 권한이 없으면 창만 감지합니다.	Sans accès à l’accessibilité, seules les fenêtres sont détectées.	Ohne Bedienungshilfen werden nur Fenster erkannt.	Sin permiso de accesibilidad, solo se detectan ventanas.
+# only shared
 allow_rotating_capture_selection	Enable rotation	启用旋转	啟用旋轉	回転を有効にする	회전 사용	Activer la rotation	Drehen aktivieren	Activar rotación
 remember_last_annotation_tool_styles	Remember the last tool in each group	记住上次使用的工具图标	記住上次使用的工具圖示	グループごとに前回のツールを記憶	그룹별로 마지막 도구 기억	Mémoriser le dernier outil de chaque groupe	Letztes Werkzeug jeder Gruppe merken	Recordar la última herramienta de cada grupo
-smart_shapes_hint	Draw a circle, ellipse, triangle, rectangle, line or arrow. For a two-stroke arrow, draw a line, then a V pointing forward at its end.	用画笔画圆、椭圆、三角形、矩形、直线或箭头。箭头可分两笔：先画直线，再在收笔端画一个朝前的尖角。	用畫筆畫圓、橢圓、三角形、矩形、直線或箭頭。箭頭可分兩筆：先畫直線，再在收筆端畫一個朝前的尖角。	円、楕円、三角形、長方形、直線、矢印を整形します。矢印は直線を引き、終点に進行方向を向く山形を描いても作れます。	원, 타원, 삼각형, 사각형, 직선, 화살표를 인식합니다. 직선을 그린 뒤 끝점에 진행 방향을 향한 화살촉을 그려도 됩니다.	Tracez un cercle, une ellipse, un triangle, un rectangle, une ligne ou une flèche. Pour une flèche en deux traits, tracez une ligne puis sa pointe à l’extrémité.	Kreis, Ellipse, Dreieck, Rechteck, Linie oder Pfeil zeichnen. Für einen Pfeil in zwei Zügen zuerst eine Linie und dann die Spitze am Linienende zeichnen.	Dibuja un círculo, una elipse, un triángulo, un rectángulo, una línea o una flecha. Para una flecha en dos trazos, dibuja una línea y luego la punta en su extremo final.
-smart_shapes	Recognize shapes drawn with the pen	智能识别画笔手绘图形	智慧辨識畫筆手繪圖形	ペンで描いた図形を自動認識	펜으로 그린 도형 자동 인식	Reconnaître les formes dessinées au stylo	Mit dem Stift gezeichnete Formen erkennen	Reconocer formas dibujadas con el lápiz
+smart_shapes	Recognize shapes	识别手绘图形	辨識手繪圖形	図形を認識	도형 인식	Reconnaître les formes	Formen erkennen	Reconocer formas
+# only windows
 mode	Mode	截屏方式	截圖方式	方式	방식	Mode	Modus	Modo
 use_fast_dxgi_by_default	Use Fast (DXGI) by default. For compatibility, use Low memory (GDI).	推荐使用极速（DXGI）。有特殊需求或兼容问题时，使用省内存（GDI）。	建議使用極速（DXGI）。有特殊需求或相容問題時，使用省記憶體（GDI）。	通常は高速（DXGI）、互換性に問題がある場合は省メモリ（GDI）を推奨します。	고속(DXGI)을 권장합니다. 호환성 문제 시 메모리 절약(GDI)을 사용하세요.	Mode rapide (DXGI) recommandé. En cas de problème, utilisez GDI.	Schnell (DXGI) empfohlen. Bei Problemen Sparsam (GDI) verwenden.	Usa el modo rápido (DXGI). Si hay problemas de compatibilidad, usa GDI.
 fast_dxgi	Fast (DXGI)	极速（DXGI）	極速（DXGI）	高速（DXGI）	고속 (DXGI)	Rapide (DXGI)	Schnell (DXGI)	Rápido (DXGI)
 low_memory_gdi	Low memory (GDI)	省内存（GDI）	省記憶體（GDI）	省メモリ（GDI）	메모리 절약 (GDI)	Économe (GDI)	Sparsam (GDI)	Ligero (GDI)
+# only shared
 keep_pinned_windows_always_on	Keep pins on top	贴图默认置顶	貼圖預設置頂	ピンを常に手前に表示	고정 이미지를 항상 위에	Épingles toujours au premier plan	Pins immer im Vordergrund	Imágenes fijadas siempre visibles
 allow_pinning_plain_clipboard_text	Pin clipboard text	剪贴板文字贴图	剪貼簿文字貼圖	クリップボードのテキストをピン留めする	클립보드의 텍스트 고정	Épingler le texte du presse-papiers	Text aus der Zwischenablage anheften	Fijar el texto del portapapeles
 # only record
@@ -239,7 +227,7 @@ ocr_downloading	Downloading and verifying OCR files…	正在下载并校验文�
 ocr_failure	Could not install OCR. Check the network and folder.	安装失败，请检查网络和目录权限。	安裝失敗，請檢查網路和目錄權限。	ネットワークとフォルダを確認してください。	네트워크 및 폴더 권한을 확인하세요.	Vérifiez le réseau et le dossier.	Netzwerk und Ordner prüfen.	Comprueba la red y la carpeta.
 ocr_uninstall	Remove	删除模块	移除模組	削除	제거	Supprimer	Entfernen	Quitar
 ocr_get	Download and install	下载并安装	下載並安裝	ダウンロードして導入	다운로드 및 설치	Télécharger et installer	Laden und installieren	Descargar e instalar
-enable_ocr_recognition_and_quick	Enable OCR recognition and quick copy	启用 OCR 识别与快捷复制	啟用 OCR 辨識與快速複製	文字認識とクイックコピーを有効化	문자 인식 및 빠른 복사 사용	Activer l’OCR et la copie rapide	Texterkennung und Schnellkopie aktivieren	Activar OCR y copia rápida
+pref_translate_enabled	Enable translation	启用翻译	啟用翻譯	翻訳を有効にする	번역 사용	Activer la traduction	Übersetzung aktivieren	Activar traducción
 preserve_table_columns_automatically_tab	Preserve table columns automatically (Tab / Markdown)	识别表格时自动保持列对齐 (Tab / Markdown)	辨識表格時自動對齊欄位 (Tab / Markdown)	表の列を自動整列 (Tab / Markdown)	표 열 자동 정렬 (Tab / Markdown)	Aligner les colonnes (Tab / Markdown)	Spalten ausrichten (Tab / Markdown)	Alinear columnas (Tab / Markdown)
 # only shared
 hotkey_priority	Prioritize shortcuts	抢占快捷键	搶佔快速鍵	ショートカットを優先	단축키 우선 사용	Priorité aux raccourcis	Tastenkürzel bevorzugen	Priorizar atajos
@@ -250,8 +238,10 @@ in_capture_shortcuts	Built-in shortcuts	内置快捷键	內建快速鍵	内蔵�
 can_match_global_hotkeys_esc	Can match global hotkeys. Esc or Backspace clears.	截图或编辑时生效，可与全局快捷键相同。Esc 或 Backspace 清除。	擷取或編輯時生效，可與全域快捷鍵相同。Esc 或 Backspace 清除。	グローバルキーと共用できます。Esc または Backspace で解除。	전역 단축키와 같아도 됩니다. Esc 또는 Backspace로 해제합니다.	Les mêmes touches sont permises. Échap ou retour arrière efface.	Globale Kürzel sind erlaubt. Esc oder Rücktaste löscht.	Admite los mismos atajos globales. Esc o Retroceso para borrar.
 already_in_use	Already in use	快捷键冲突	快捷鍵衝突	使用中	이미 사용 중	Déjà utilisé	Schon vergeben	Ya en uso
 choose_another_shortcut	Choose another shortcut	请换一个组合键	請換一個組合鍵	他のキーを指定	다른 조합 선택	Autre raccourci	Anderes Kürzel	Elige otro atajo
+# only record
 hotkey_required	This option cannot be left blank.	此选项不可设置为空	此選項不可設為空白	この項目は空欄にできません。	이 항목은 비워 둘 수 없습니다.	Cette option ne peut pas être vide.	Dieses Feld darf nicht leer sein.	Esta opción no se puede dejar en blanco.
 press_key_esc_cancels	Press key (Esc cancels)	请按键 (Esc 取消)	請按鍵 (Esc 取消)	キー入力 (Esc で取消)	키 입력 (Esc로 취소)	Touches (Échap annule)	Taste (Esc zum Abbruch)	Teclas (Esc cancela)
+# only shared
 press_key_esc_clears	Press key (Esc clears)	请按键 (Esc 清空)	請按鍵 (Esc 清除)	キー入力 (Esc で解除)	키 입력 (Esc로 해제)	Touches (Échap efface)	Tasten (Esc löscht)	Teclas (Esc borra)
 none	None	未设置	未設定	未設定	없음	Aucun	Nicht belegt	Sin asignar
 yield_apps	App rules and full-screen exceptions	让出快捷键的程序和全屏例外	讓出快速鍵的程式和全螢幕例外	ホットキーを譲るアプリ	단축키를 양보할 앱	Laisser les raccourcis à	Tastenkürzel überlassen	Ceder los atajos a
@@ -285,7 +275,6 @@ finish_capture_or_recording_and	Finish capture or recording and close your pins 
 cannot_install_check_folder_permissions	Cannot install. Check folder permissions or update manually.	无法安装，请检查目录权限或手动更新。	無法安裝，請檢查目錄權限或手動更新。	インストールできません。権限を確認するか手動で更新してください。	설치할 수 없습니다. 권한을 확인하거나 직접 업데이트하세요.	Échec de l’installation. Vérifiez les droits ou installez manuellement.	Installation fehlgeschlagen. Rechte prüfen oder manuell aktualisieren.	Error al instalar. Revisa los permisos o actualiza manualmente.
 # only shared
 language_choices	System|English|简体中文|繁體中文|日本語|한국어|Français|Deutsch|Español	跟随系统|English|简体中文|繁體中文|日本語|한국어|Français|Deutsch|Español	跟隨系統|English|简体中文|繁體中文|日本語|한국어|Français|Deutsch|Español	システムに従う|English|简体中文|繁體中文|日本語|한국어|Français|Deutsch|Español	시스템 설정|English|简体中文|繁體中文|日本語|한국어|Français|Deutsch|Español	Système|English|简体中文|繁體中文|日本語|한국어|Français|Deutsch|Español	System|English|简体中文|繁體中文|日本語|한국어|Français|Deutsch|Español	Sistema|English|简体中文|繁體中文|日本語|한국어|Français|Deutsch|Español
-theme_choices	Auto|Light|Dark	跟随系统|浅色|深色	跟隨系統|淺色|深色	システムに従う|ライト|ダーク	시스템 설정|밝게|어둡게	Système|Clair|Sombre	System|Hell|Dunkel	Sistema|Claro|Oscuro
 # only record
 rec_starting	Starting…	准备中…	準備中…	準備中…	준비 중…	Préparation…	Vorbereitung…	Preparando…
 rec_saving	Saving…	正在保存…	正在儲存…	保存中…	저장 중…	Enregistrement…	Wird gespeichert…	Guardando…
@@ -354,21 +343,41 @@ keep_history	Enable pin history	启用贴图历史回溯	啟用貼圖歷史回�
 history_disk_hint	History is cached on disk to save memory and cleared on exit.	历史图片临时存到硬盘以节省内存，退出后自动清除。	歷史圖片暫存至硬碟以節省記憶體，退出後自動清除。	履歴はディスクに一時保存し、終了時に削除します。	기록을 디스크에 임시 저장하고 종료 시 삭제합니다.	Historique temporaire sur disque, effacé à la fermeture.	Verlauf auf der Festplatte zwischenspeichern und beim Beenden löschen.	El historial temporal en disco se borra al salir.
 history_memory_hint	History stays in memory only and is cleared on exit.	历史图片仅保存在内存中，退出后自动清除。	歷史圖片僅存於記憶體，退出後自動清除。	履歴はメモリのみに保持し、終了時に削除します。	기록은 메모리에만 저장되며 종료 시 삭제됩니다.	Historique en mémoire uniquement, effacé à la fermeture.	Verlauf nur im Arbeitsspeicher, beim Beenden gelöscht.	El historial solo se guarda en memoria y se borra al salir.
 clear_history	Clear history	清空历史	清除歷史	履歴を消去	기록 지우기	Effacer l’historique	Verlauf löschen	Borrar historial
+# only mcp
 mcp_enabled	Enable MCP	启用 MCP	啟用 MCP	MCP を有効化	MCP 사용	Activer MCP	MCP aktivieren	Activar MCP
 mcp_hint	Local clients can capture and record your screen via stdio. Only connect trusted clients.	本机客户端可通过标准输入输出调用截图和录屏。请只连接信任的客户端。	本機用戶端可透過標準輸入輸出截圖和錄影。請只連接受信任的用戶端。	信頼できるクライアントだけに画面撮影を許可してください。	신뢰하는 클라이언트만 화면 캡처를 허용하세요.	N’autorisez que les clients de confiance à capturer votre écran.	Nur vertrauenswürdigen Clients Bildschirmzugriff erlauben.	Permitir capturas solo a clientes de confianza.
 mcp_copy_config	Copy connection settings	复制连接配置	複製連線設定	接続設定をコピー	연결 설정 복사	Copier les paramètres	Verbindungsdaten kopieren	Copiar configuración
-cut_strip	Cut strip: drag, Enter to apply, Esc to exit tool	局部挖除：拖动选条，回车应用，Esc 退出工具	局部挖除：拖曳選取，Enter 套用，Esc 退出工具	ドラッグで範囲選択、Enter で切り取り、Esc でツール終了	드래그로 선택, Enter로 제거, Esc로 도구 종료	Retirer une bande : glisser, Entrée pour appliquer, Échap pour quitter	Streifen ziehen, Enter zum Entfernen, Esc zum Beenden	Arrastra una franja, Intro para quitarla, Esc para salir
-cut_confirm	Apply cut and keep editing	挖除并继续编辑	移除並繼續編輯	切り取って編集を続ける	제거 후 계속 편집	Retirer et continuer à modifier	Entfernen und weiter bearbeiten	Quitar y seguir editando
-translate_picture	Translate the text in the picture	翻译图中的文字	翻譯圖中的文字	画像内の文字を翻訳	그림 속 글자 번역	Traduire le texte de l’image	Text im Bild übersetzen	Traducir el texto de la imagen
-translate_service	Translation service	翻译接口	翻譯介面	翻訳サービス	번역 서비스	Service de traduction	Übersetzungsdienst	Servicio de traducción
+# only shared
+cut_strip	Cut tool	裁切工具	裁切工具	切り取りツール	잘라내기 도구	Outil de découpe	Schneidewerkzeug	Herramienta de corte
+cut_confirm	Apply cut	确认裁切	確認裁切	切り取りを適用	잘라내기 적용	Appliquer la découpe	Schnitt anwenden	Aplicar corte
+# only ocr
+translate_picture	Translate	翻译	翻譯	翻訳	번역	Traduire	Übersetzen	Traducir
+translate_service	Translation	翻译	翻譯	翻訳	번역	Traduction	Übersetzung	Traducción
 translate_url	Endpoint	接口地址	介面位址	接続先 URL	서비스 주소	Adresse de l’API	API-Adresse	Dirección de API
 translate_model	Model	模型	模型	モデル	모델	Modèle	Modell	Modelo
 translate_key	API key	API 密钥	API 金鑰	API キー	API 키	Clé API	API-Schlüssel	Clave API
-translate_note	Only the text read from the picture is sent to this service. The picture itself never leaves the computer.	只把识别出的文字发给该服务，图片本身不会离开本机。	只把辨識出的文字傳給該服務，圖片本身不會離開本機。	画像から読み取った文字だけを送信します。画像そのものは送信されません。	그림에서 읽은 글자만 전송되며 그림 자체는 전송되지 않습니다.	Seul le texte lu dans l’image est envoyé au service. L’image ne quitte jamais l’ordinateur.	Nur der aus dem Bild gelesene Text wird an den Dienst gesendet. Das Bild selbst verlässt den Rechner nicht.	Solo se envía al servicio el texto leído de la imagen. La imagen no sale del equipo.
-translate_no_service	Set up the translation service in Preferences first.	请先在设置里填写翻译接口。	請先在設定裡填寫翻譯介面。	先に設定で翻訳サービスを入力してください。	먼저 설정에서 번역 서비스를 입력하세요.	Configurez d’abord le service de traduction dans les préférences.	Bitte zuerst den Übersetzungsdienst in den Einstellungen einrichten.	Configura primero el servicio de traducción en las preferencias.
+translate_note	Only recognized text is sent to the translation service.	仅将识别出的文字发给翻译服务。	只將辨識出的文字傳送給翻譯服務。	翻訳サービスに送信するのは認識した文字のみです。	인식한 텍스트만 번역 서비스로 전송합니다.	Seul le texte reconnu est envoyé au service.	Nur erkannter Text wird an den Dienst gesendet.	Solo se envía al servicio el texto reconocido.
+translate_no_service	Set up translation in Preferences.	请先在首选项的翻译页配置接口。	請先在偏好設定的翻譯頁設定介面。	環境設定の翻訳ページで設定してください。	설정의 번역 탭에서 서비스를 설정하세요.	Configurez la traduction dans les préférences.	Übersetzung in den Einstellungen einrichten.	Configura la traducción en las preferencias.
 translate_working	Translating…	翻译中…	翻譯中…	翻訳中…	번역 중…	Traduction…	Übersetze…	Traduciendo…
 translate_failed	Translation failed	翻译失败	翻譯失敗	翻訳に失敗しました	번역 실패	Échec de la traduction	Übersetzung fehlgeschlagen	Error de traducción
 translate_no_text	No text to translate	没有可翻译的文字	沒有可翻譯的文字	翻訳できる文字がありません	번역할 글자가 없습니다	Aucun texte à traduire	Kein Text zum Übersetzen	No hay texto para traducir
-translate_need_offline	Translation needs a local OCR engine (PP-OCR).	翻译需要本地 OCR 引擎（PP-OCR）。	翻譯需要本機 OCR 引擎（PP-OCR）。	翻訳にはローカル OCR エンジン（PP-OCR）が必要です。	번역에는 로컬 OCR 엔진(PP-OCR)이 필요합니다.	La traduction nécessite un moteur OCR local (PP-OCR).	Für die Übersetzung wird eine lokale OCR-Engine (PP-OCR) benötigt.	La traducción requiere un motor OCR local (PP-OCR).
-translate_key_hint	Leave empty to keep the saved key	留空则保留已保存的密钥	留空則保留已儲存的密鑰	空欄にすると保存済みのキーを保持します	비워 두면 저장된 키를 유지합니다	Laissez vide pour garder la clé enregistrée	Leer lassen, um den gespeicherten Schlüssel zu behalten	Déjalo vacío para conservar la clave guardada
+translate_need_offline	Choose a local OCR engine to translate.	请先选择本地 OCR 引擎。	請先選擇本機 OCR 引擎。	ローカル OCR を選択してください。	로컬 OCR 엔진을 선택하세요.	Sélectionnez un moteur OCR local.	Lokale Texterkennung auswählen.	Selecciona un motor OCR local.
+translate_key_hint	Leave blank to keep the key for this address.	已保存密钥，地址不变时留空沿用。	已儲存金鑰，位址不變時留空沿用。	同じ URL では空欄で保存済みのキーを使用。	같은 주소에서는 비워 두면 저장한 키를 사용합니다.	Laissez vide pour conserver la clé de cette adresse.	Leer lassen, um den Schlüssel dieser Adresse zu behalten.	Deja en blanco para conservar la clave de esta dirección.
+translate_to	Translate to	目标语言	目標語言	翻訳先	번역 언어	Langue cible	Zielsprache	Idioma de destino
+translate_follow	App language	跟随界面	跟隨介面	アプリの言語	앱 언어	Langue de l’application	App-Sprache	Idioma de la aplicación
+translate_hint	HTTPS /v1/chat/completions or local HTTP without a key.	支持 HTTPS 的 /v1/chat/completions，本机可用 HTTP 免密。	支援 HTTPS 的 /v1/chat/completions，本機可用 HTTP 免密。	HTTPS の /v1/chat/completions、ローカルは HTTP とキーなしも可。	HTTPS /v1/chat/completions 또는 키 없는 로컬 HTTP.	HTTPS /v1/chat/completions ou HTTP local sans clé.	HTTPS /v1/chat/completions oder lokal HTTP ohne Schlüssel.	HTTPS /v1/chat/completions o HTTP local sin clave.
+translate_saved	Saved	已保存	已儲存	保存しました	저장됨	Enregistré	Gespeichert	Guardado
+translate_invalid	Save failed. Check the address, model and key.	保存失败，请检查接口地址、模型和密钥。	儲存失敗，請檢查介面位址、模型和金鑰。	保存できません。URL、モデル、キーを確認してください。	저장 실패. 주소와 모델, 키를 확인하세요.	Échec. Vérifiez l’adresse, le modèle et la clé.	Adresse, Modell und Schlüssel prüfen.	Error al guardar. Revisa la dirección, el modelo y la clave.
+translate_key_needed	A remote service needs an API key.	远程服务需要填写 API 密钥。	遠端服務需要填寫 API 金鑰。	外部サービスには API キーが必要です。	원격 서비스에는 API 키가 필요합니다.	Clé API requise pour un service distant.	Für externe Dienste ist ein API-Schlüssel erforderlich.	El servicio remoto requiere una clave de API.
+ocr_live	Extract text after selecting an area	框选后自动提取文字	框選後自動擷取文字	範囲選択後にテキストを自動抽出	영역 선택 후 자동으로 텍스트 추출	Extraire le texte après la sélection	Text nach der Auswahl automatisch erkennen	Extraer texto al seleccionar un área
 translate_prompt_lines	Translate every line below into %s. Keep the number in front of each line, answer with one line per line in the same order, and write nothing else.	把下面每一行翻译成%s。每行保留前面的编号，按原来的顺序一行一行给出译文，不要写别的。	把下面每一行翻譯成%s。每行保留前面的編號，按原來的順序一行一行給出譯文，不要寫別的。	次の各行を%sに翻訳してください。各行の前の番号はそのままにし、元の順序で一行ずつ訳文を出してください。それ以外は何も書かないでください。	아래 각 줄을 %s(으)로 번역하세요. 각 줄 앞의 번호는 그대로 두고, 원래 순서대로 한 줄씩 번역문을 내세요. 다른 내용은 쓰지 마세요.	Traduisez chaque ligne ci-dessous en %s. Gardez le numéro devant chaque ligne, répondez ligne par ligne dans le même ordre, et n'écrivez rien d'autre.	Übersetze jede der folgenden Zeilen nach %s. Lass die Nummer vor jeder Zeile stehen, antworte in derselben Reihenfolge Zeile für Zeile und schreibe nichts weiter.	Traduce cada línea siguiente a %s. Conserva el número delante de cada línea, responde línea por línea en el mismo orden y no escribas nada más.
+translate_provider	Provider	翻译提供商	翻譯提供者	翻訳サービス	번역 서비스	Fournisseur	Anbieter	Proveedor
+translate_custom	Custom	自定义	自訂	カスタム	사용자 지정	Personnalisé	Benutzerdefiniert	Personalizado
+translate_region	Azure region	Azure 区域	Azure 區域	Azure リージョン	Azure 지역	Région Azure	Azure-Region	Región de Azure
+translate_optional	Key (optional)	密钥（可选）	金鑰（選填）	キー（任意）	키(선택)	Clé (facultative)	Schlüssel (optional)	Clave (opcional)
+translate_google	No key uses Google web. Add a key for Cloud Translation.	留空使用 Google 网页翻译，填入密钥后使用 Cloud Translation。	留空使用 Google 網頁翻譯，輸入金鑰後使用 Cloud Translation。	空欄なら Google ウェブ翻訳、キーがあれば Cloud Translation を使います。	키가 없으면 Google 웹 번역, 있으면 Cloud Translation을 사용합니다.	Sans clé, Google Web. Avec clé, Cloud Translation.	Ohne Schlüssel Google Web, mit Schlüssel Cloud Translation.	Sin clave se usa Google web. Con clave, Cloud Translation.
+translate_bing	No key uses Bing. For Azure, add a key and region if needed.	留空使用必应网页翻译。使用 Azure 时填写密钥，按需填写区域。	留空使用 Bing 網頁翻譯。使用 Azure 時填入金鑰，視需要填寫區域。	空欄なら Bing。Azure ではキーと必要に応じてリージョンを入力します。	키가 없으면 Bing을 사용합니다. Azure 키와 필요한 경우 지역을 입력하세요.	Sans clé, Bing. Pour Azure, ajoutez la clé et la région si nécessaire.	Ohne Schlüssel Bing. Für Azure Schlüssel und ggf. Region angeben.	Sin clave se usa Bing. Para Azure, indica la clave y la región si procede.
+translate_memory	No key required. Best for short text.	无需密钥，适合翻译短文本。	無需金鑰，適合翻譯短文。	キー不要。短文に適しています。	키 없이 짧은 글을 번역할 수 있습니다.	Sans clé, adapté aux textes courts.	Ohne Schlüssel, für kurze Texte.	Sin clave. Ideal para textos cortos.
+translate_stored	Using your saved key. Leave blank to keep it.	正在使用已保存的密钥，留空保留原密钥。	使用已儲存的金鑰，留空保留原金鑰。	保存済みのキーを使用中。空欄で保持します。	저장된 키를 사용 중입니다. 비워 두면 유지됩니다.	Clé enregistrée en cours d’utilisation. Laissez vide pour la conserver.	Gespeicherter Schlüssel aktiv. Zum Beibehalten leer lassen.	Se usa la clave guardada. Deja el campo vacío para conservarla.
+translate_too_long	Too much text. Select a smaller area.	文字过多，请缩小选区。	文字過多，請縮小選區。	文字が多すぎます。範囲を狭めてください。	글자가 너무 많습니다. 영역을 줄이세요.	Texte trop long. Réduisez la sélection.	Zu viel Text. Auswahl verkleinern.	Demasiado texto. Reduce la selección.
+translate_limited	Translation limit reached. Try again later.	翻译请求已达上限，请稍后重试。	翻譯請求已達上限，請稍後重試。	翻訳の上限に達しました。後でもう一度お試しください。	번역 한도에 도달했습니다. 잠시 후 다시 시도하세요.	Limite de traduction atteinte. Réessayez plus tard.	Übersetzungslimit erreicht. Später erneut versuchen.	Límite de traducción alcanzado. Inténtalo más tarde.

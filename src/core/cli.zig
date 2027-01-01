@@ -2,6 +2,7 @@
 // file-system conversions never round-trip through a scratch string.
 const std = @import("std");
 const types = @import("../platform/platform.zig");
+const Words = @import("words.zig");
 const features = @import("features");
 const ToolKind = @import("../editor/tools.zig").ToolKind;
 const actions = @import("action.zig");
@@ -21,11 +22,11 @@ const selection = 2048;
 const network = 4096;
 const notify = 8192;
 const controls = [_][]const u8{ "select", "start", "stop", "pause", "resume", "status" };
-const pin_actions = [_][]const u8{ "copy", "save", "edit", "ocr", "reset", "close", "restore", "last", "text", "thumbnail", "toggle", "horizontal", "vertical", "grid" };
+const pin_actions = [_][]const u8{ "copy", "save", "edit", if (features.ocr) "ocr" else "", "reset", "close", "restore", "last", "text", "thumbnail", "toggle", "horizontal", "vertical", "grid" };
 // Match snip_core.h's public button IDs. Keep unsupported entries inaccessible.
 const buttons = [_][]const u8{
-    "rect", "ellipse", "line", "arrow", "pen",      "marker", "mosaic", "text", "number", "spot", "lens", "",
-    "undo", "redo",    "long", "ocr",   "ocr-copy", "record", "pin",    "save", "cancel", "copy",
+    "rect", "ellipse", "line", "arrow",                         "pen",                                "marker",                              "mosaic", "text", "number", "spot", "lens", "",
+    "undo", "redo",    "long", if (features.ocr) "ocr" else "", if (features.ocr) "ocr-copy" else "", if (features.record) "record" else "", "pin",    "save", "cancel", "copy",
 };
 pub const help =
     "usage: sniplite command [options] [--json] [--notify]\n" ++
@@ -40,12 +41,17 @@ pub const help =
     (if (features.update) " | update [--install]" else "") ++
     (if (features.mcp) " | mcp [config|tools]" else "") ++ "\n";
 
-const verbs = [_][]const u8{ "start", "status", "quit", "settings", "capture", "pin", "pick", "ocr" };
-const pages = [_][]const u8{ "general", "capture", "pin", "record", "picker", "ocr", "hotkeys", "permissions", "update", "about", "ocr-install" };
+// Keep slot numbers aligned with Verb even when a component is omitted.
+const verbs = [std.meta.fieldNames(Verb).len][]const u8{
+    "start",                         "status",      "quit",                                "settings",                            "capture", "pin",  "pick",
+    if (features.ocr) "ocr" else "", "",            if (features.update) "update" else "", if (features.record) "record" else "", "pins",    "edit", "long",
+    "save-window",                   "save-screen", "select",                              "draw",                                "export",
+};
+const pages = [_][]const u8{ "general", "capture", "pin", if (features.record) "record" else "", "picker", if (features.ocr) "ocr" else "", "hotkeys", "permissions", if (features.update) "update" else "", "about", if (features.ocr) "ocr-install" else "" };
 const keys = [_][]const u8{
-    "--hotkey",          "--copy-hotkey", "--quick-hotkey",  "--pin-hotkey",
-    "--toggle-hotkey",   "--pick-hotkey", "--record-hotkey", "--ocr-hotkey",
-    "--ocr-copy-hotkey", "--long-hotkey", "--window-hotkey", "--size-hotkey",
+    "--hotkey",                                    "--copy-hotkey", "--quick-hotkey",                               "--pin-hotkey",
+    "--toggle-hotkey",                             "--pick-hotkey", if (features.record) "--record-hotkey" else "", if (features.ocr) "--ocr-hotkey" else "",
+    if (features.ocr) "--ocr-copy-hotkey" else "", "--long-hotkey", "--window-hotkey",                              "--size-hotkey",
     "--restore-hotkey",
 };
 
@@ -78,8 +84,11 @@ fn eq(arg: anytype, name: []const u8) bool {
     return arg[name.len] == 0;
 }
 
-fn index(arg: anytype, table: []const []const u8) ?u8 {
-    for (table, 0..) |word, i| if (eq(arg, word)) return @intCast(i);
+fn index(arg: anytype, table: Words) ?u8 {
+    for (0..table.len()) |i| {
+        const word = table.at(i);
+        if (word.len != 0 and eq(arg, word)) return @intCast(i);
+    }
     return null;
 }
 
@@ -116,23 +125,22 @@ pub fn parse(comptime windows: bool, args: anytype, req: *Request) bool {
     if (args.len < 2) return false;
     const cmd = args[1];
     var i: usize = 2;
-    if (index(cmd, &verbs)) |v| {
+    if (index(cmd, Words.init(&verbs))) |v| {
         req.verb = @fromBackingInt(v + 1);
-    } else if (eq(cmd, "record") and features.record) {
-        req.verb = .record;
-    } else if (eq(cmd, "pins")) {
-        req.verb = .pins;
-    } else if (eq(cmd, "edit")) {
-        req.verb = .edit;
-    } else if (eq(cmd, "select")) {
-        req.verb = .select;
-    } else if (eq(cmd, "export")) {
-        req.verb = .export_image;
-    } else if (eq(cmd, "draw")) {
+    } else if (eq(cmd, "exit")) {
+        req.verb = .quit;
+    } else if (eq(cmd, "--settings")) {
+        req.verb = .settings;
+    } else if (eq(cmd, "--once")) {
+        req.verb = .capture;
+        req.flags = once;
+    } else if (cmd[0] == '-') {
+        i = 1;
+    } else return false;
+    if (req.verb == .draw) {
         if (args.len < 4) return false;
-        req.verb = .draw;
         const d = &req.draw;
-        d.tool = (index(args[2], buttons[0..11]) orelse return false) + 1;
+        d.tool = (index(args[2], Words.init(buttons[0..11])) orelse return false) + 1;
         if (d.tool == 8 or d.tool == 9) {
             const p = numbers(2, args[3]) orelse return false;
             d.start = .{ .x = p[0], .y = p[1] };
@@ -143,25 +151,7 @@ pub fn parse(comptime windows: bool, args: anytype, req: *Request) bool {
             d.end = .{ .x = p[2], .y = p[3] };
         }
         i = 4;
-    } else if (eq(cmd, "long")) {
-        req.verb = .long;
-    } else if (eq(cmd, "save-window")) {
-        req.verb = .save_window;
-    } else if (eq(cmd, "save-screen")) {
-        req.verb = .save_screen;
-    } else if (eq(cmd, "exit")) {
-        req.verb = .quit;
-    } else if (eq(cmd, "--settings")) {
-        req.verb = .settings;
-    } else if (features.update and eq(cmd, "update")) {
-        req.verb = .update;
-    } else if (eq(cmd, "--once")) {
-        req.verb = .capture;
-        req.flags = once;
-    } else if (cmd[0] == '-') {
-        i = 1;
-    } else return false;
-    if (!features.ocr and req.verb == .ocr) return false;
+    }
     var page = false;
     while (i < args.len) : (i += 1) {
         const a = args[i];
@@ -177,8 +167,7 @@ pub fn parse(comptime windows: bool, args: anytype, req: *Request) bool {
                 } else if (windows and eq(a, "--dxgi")) {
                     req.flags |= force_dxgi;
                 } else {
-                    const key = index(a, keys[0..actions.HOTKEY_COUNT]) orelse return false;
-                    if ((!features.record and key == 6) or (!features.ocr and (key == 7 or key == 8))) return false;
+                    const key = index(a, Words.init(keys[0..actions.HOTKEY_COUNT])) orelse return false;
                     i += 1;
                     if (i == args.len or args[i][0] == 0) return false;
                     req.keys[key] = @intCast(i);
@@ -186,13 +175,12 @@ pub fn parse(comptime windows: bool, args: anytype, req: *Request) bool {
             },
             .settings => {
                 if (page) return false;
-                req.page = if (eq(a, "advanced")) 0 else index(a, &pages) orelse return false;
+                req.page = if (eq(a, "advanced")) 0 else index(a, Words.init(&pages)) orelse return false;
                 if (windows and req.page == 7) return false;
-                if ((!features.record and req.page == 3) or (!features.ocr and (req.page == 5 or req.page == 10)) or
-                    (!features.update and req.page == 8)) return false;
                 page = true;
             },
             .ocr, .copy_ocr => {
+                if (!features.ocr) return false;
                 if (eq(a, "--copy")) {
                     req.verb = .copy_ocr;
                 } else if (eq(a, "--allow-network")) {
@@ -212,7 +200,7 @@ pub fn parse(comptime windows: bool, args: anytype, req: *Request) bool {
                     } else return false;
                 } else return false;
             },
-            .update => if (eq(a, "--install")) {
+            .update => if (features.update and eq(a, "--install")) {
                 req.install = true;
             } else return false,
             .select => {
@@ -255,20 +243,20 @@ pub fn parse(comptime windows: bool, args: anytype, req: *Request) bool {
                 } else return false;
             },
             .pins, .edit => {
+                const names = if (req.verb == .pins) Words.init(&pin_actions) else Words.init(&buttons);
                 if (features.ocr and req.page != 0 and eq(a, "--allow-network")) {
-                    const name = if (req.verb == .pins) pin_actions[req.page - 1] else buttons[req.page - 1];
+                    const name = names.at(req.page - 1);
                     if (req.flags & network != 0 or (!std.mem.eql(u8, name, "ocr") and !std.mem.eql(u8, name, "ocr-copy"))) return false;
                     req.flags |= network;
                     continue;
                 }
                 if (req.page != 0 or a[0] == 0) return false;
-                const names: []const []const u8 = if (req.verb == .pins) &pin_actions else &buttons;
                 req.page = (index(a, names) orelse return false) + 1;
-                if ((!features.ocr and (eq(a, "ocr") or eq(a, "ocr-copy"))) or (!features.record and eq(a, "record"))) return false;
             },
             .record => {
+                if (!features.record) return false;
                 if (req.page == 0) {
-                    req.page = (index(a, &controls) orelse return false) + 1;
+                    req.page = (index(a, Words.init(&controls)) orelse return false) + 1;
                 } else if (req.page <= 2 and eq(a, "--gif")) {
                     req.flags |= gif;
                 } else if (req.page == 2 and eq(a, "--rect")) {
@@ -311,7 +299,7 @@ pub fn parse(comptime windows: bool, args: anytype, req: *Request) bool {
     if (req.verb == .select and req.flags & region == 0) return false;
     if (req.verb == .export_image and req.path == 0) return false;
     if (req.verb == .draw and req.draw.tool == 8 and req.path == 0) return false;
-    if (req.verb == .record and req.page == 0) req.page = 1;
+    if (features.record and req.verb == .record and req.page == 0) req.page = 1;
     if ((req.verb == .edit or req.verb == .pins) and req.page == 0) return false;
     if (req.flags & (full | region) == full | region or req.flags & (force_gdi | force_dxgi) == force_gdi | force_dxgi) return false;
     if (req.verb == .capture and req.path == 0 and req.flags & pin == 0) req.flags |= clip;

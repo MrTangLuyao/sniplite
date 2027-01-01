@@ -31,7 +31,6 @@ fn rounded(x: f32) i32 {
 
 // Rotate the small premultiplied label independently of the selection pixels.
 pub fn rotate_label(rot: Rotation, src: []const u32, w: i32, h: i32, dst: []u32, width: i32, height: i32) void {
-    const stride: usize = @intCast(w);
     var y: i32 = 0;
     while (y < height) : (y += 1) {
         const dy = f(2 * y + 1 - height) * 0.5;
@@ -41,27 +40,30 @@ pub fn rotate_label(rot: Rotation, src: []const u32, w: i32, h: i32, dst: []u32,
             const sx = f(w - 1) * 0.5 + rot.c * dx + rot.s * dy;
             const sy = f(h - 1) * 0.5 - rot.s * dx + rot.c * dy;
             const out = &dst[@intCast(y * width + x)];
-            if (sx < -1 or sy < -1 or sx >= f(w) or sy >= f(h)) {
-                out.* = 0;
-                continue;
-            }
-            const ix: i32 = @intFromFloat(@floor(sx));
-            const iy: i32 = @intFromFloat(@floor(sy));
-            var col: @Vector(4, f32) = @splat(0);
-            const fx = sx - f(ix);
-            const fy = sy - f(iy);
-            inline for (0..4) |k| {
-                const u = ix + @as(i32, k % 2);
-                const v = iy + @as(i32, k / 2);
-                if (u >= 0 and v >= 0 and u < w and v < h) {
-                    const alpha = (if (k % 2 == 0) 1 - fx else fx) * (if (k < 2) 1 - fy else fy);
-                    const px: @Vector(4, u8) = @bitCast(src[@as(usize, @intCast(v)) * stride + @as(usize, @intCast(u))]);
-                    col += @as(@Vector(4, f32), @floatFromInt(px)) * @as(@Vector(4, f32), @splat(alpha));
-                }
-            }
-            out.* = @bitCast(@as(@Vector(4, u8), @intFromFloat(@round(col))));
+            out.* = sample_label(src, w, h, sx, sy);
         }
     }
+}
+
+// Bilinear sampling for premultiplied text on a transparent background.
+pub fn sample_label(src: []const u32, w: i32, h: i32, sx: f32, sy: f32) u32 {
+    if (sx < -1 or sy < -1 or sx >= f(w) or sy >= f(h)) return 0;
+    const stride: usize = @intCast(w);
+    const ix: i32 = @intFromFloat(@floor(sx));
+    const iy: i32 = @intFromFloat(@floor(sy));
+    var col: @Vector(4, f32) = @splat(0);
+    const fx = sx - f(ix);
+    const fy = sy - f(iy);
+    inline for (0..4) |k| {
+        const u = ix + @as(i32, k % 2);
+        const v = iy + @as(i32, k / 2);
+        if (u >= 0 and v >= 0 and u < w and v < h) {
+            const alpha = (if (k % 2 == 0) 1 - fx else fx) * (if (k < 2) 1 - fy else fy);
+            const px: @Vector(4, u8) = @bitCast(src[@as(usize, @intCast(v)) * stride + @as(usize, @intCast(u))]);
+            col += @as(@Vector(4, f32), @floatFromInt(px)) * @as(@Vector(4, f32), @splat(alpha));
+        }
+    }
+    return @bitCast(@as(@Vector(4, u8), @intFromFloat(@round(col))));
 }
 
 // Keep the exact pivot, including half-pixel centers of odd selections.

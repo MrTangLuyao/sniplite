@@ -76,6 +76,79 @@ static HRESULT rt_bitmap(const rt_api *api, const win_ocr_job_t *job, rt_object 
     return hr;
 }
 
+/* IOcrLine exposes the text but only its words have bounds. Keep one
+ * rectangle per line, matching the other offline recognizers. */
+static HRESULT rt_bounds(rt_object *line, snip_rect_t *bounds) {
+    typedef struct { float x, y, width, height; } rt_rect;
+    rt_object *words = NULL;
+    UINT32 count = 0;
+    HRESULT hr = RT_GET(line, 6, &words);
+    if (SUCCEEDED(hr)) hr = RT_CALL(words, 7, (void *, UINT32 *), &count);
+    snip_rect_t box = {INT_MAX, INT_MAX, 0, 0};
+    for (UINT32 i = 0; SUCCEEDED(hr) && i < count; ++i) {
+        rt_object *word = NULL;
+        rt_rect r;
+        hr = RT_CALL(words, 6, (void *, UINT32, rt_object **), i, &word);
+        if (SUCCEEDED(hr)) hr = RT_CALL(word, 6, (void *, rt_rect *), &r);
+        rt_release(word);
+        if (FAILED(hr)) break;
+        box.left = min(box.left, (int)r.x);
+        box.top = min(box.top, (int)r.y);
+        box.right = max(box.right, (int)(r.x + r.width));
+        box.bottom = max(box.bottom, (int)(r.y + r.height));
+    }
+    rt_release(words);
+    *bounds = box;
+    return hr;
+}
+
+static HRESULT rt_line(const rt_api *api, rt_object *line, offline_lines_t *out, bool need_bounds) {
+    snip_rect_t box = {0};
+    HRESULT hr;
+    if (need_bounds) {
+        hr = rt_bounds(line, &box);
+        if (FAILED(hr) || box.left >= box.right || box.top >= box.bottom) return hr;
+    }
+    void *text = NULL;
+    hr = RT_CALL(line, 7, (void *, void **), &text);
+    if (SUCCEEDED(hr)) {
+        UINT32 n = 0;
+        const WCHAR *chars = api->chars(text, &n);
+        if (n) {
+            UINT32 i = out->count;
+            int size = WideCharToMultiByte(CP_UTF8, 0, chars, n, NULL, 0, NULL, NULL);
+            if (!size || i >= ARRAYSIZE(out->texts)) hr = E_FAIL;
+            else if (!(out->texts[i] = malloc((size_t)size))) hr = E_OUTOFMEMORY;
+            else {
+                out->rects[i] = box;
+                out->lens[i] = WideCharToMultiByte(CP_UTF8, 0, chars, n, out->texts[i], size, NULL, NULL);
+                out->total += out->lens[i] + 2;
+                out->count++;
+                if (!out->lens[i]) hr = E_FAIL;
+            }
+        }
+    }
+    if (text) api->drop(text);
+    return hr;
+}
+
+static HRESULT rt_lines(const rt_api *api, rt_object *result, win_ocr_job_t *job) {
+    offline_lines_t *out = calloc(1, sizeof(*out));
+    if (!out) return E_OUTOFMEMORY;
+    rt_object *lines = NULL;
+    UINT32 count = 0;
+    HRESULT hr = RT_GET(result, 6, &lines);
+    if (SUCCEEDED(hr)) hr = RT_CALL(lines, 7, (void *, UINT32 *), &count);
+    for (UINT32 i = 0; SUCCEEDED(hr) && i < count; ++i) {
+        rt_object *line = NULL;
+        hr = RT_CALL(lines, 6, (void *, UINT32, rt_object **), i, &line);
+        if (SUCCEEDED(hr)) hr = rt_line(api, line, out, job->lines || job->table);
+        rt_release(line);
+    }
+    rt_release(lines);
+    return finish_lines(job, out, hr);
+}
+
 static HRESULT system_recognize(win_ocr_job_t *job) {
     HMODULE lib = LoadLibraryExW(L"combase.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!lib) return E_NOTIMPL;
@@ -91,7 +164,6 @@ static HRESULT system_recognize(win_ocr_job_t *job) {
     }
     static const GUID async_iid = {0x00000036,0x0000,0x0000,{0xc0,0x00,0x00,0x00,0x00,0x00,0x00,0x46}};
     rt_object *engine = NULL, *image = NULL, *op = NULL, *info = NULL, *result = NULL;
-    void *text = NULL;
     HRESULT hr = rt_engine(&api, job->options.language, &engine);
     if (SUCCEEDED(hr)) hr = rt_bitmap(&api, job, &image);
     if (SUCCEEDED(hr)) hr = RT_CALL(engine, 6, (void *, void *, rt_object **), image, &op);
@@ -109,19 +181,7 @@ static HRESULT system_recognize(win_ocr_job_t *job) {
         }
         if (SUCCEEDED(hr)) hr = RT_GET(op, 8, &result);
     }
-    if (SUCCEEDED(hr)) hr = RT_CALL(result, 8, (void *, void **), &text);
-    if (SUCCEEDED(hr)) {
-        UINT32 n = 0;
-        const WCHAR *chars = api.chars(text, &n);
-        int size = n ? WideCharToMultiByte(CP_UTF8, 0, chars, n, NULL, 0, NULL, NULL) : 0;
-        if (!size) hr = S_FALSE;
-        else if (!(job->text = malloc((size_t)size + 1))) hr = E_OUTOFMEMORY;
-        else {
-            job->length = WideCharToMultiByte(CP_UTF8, 0, chars, n, job->text, size, NULL, NULL);
-            job->text[job->length] = 0;
-        }
-    }
-    if (text) api.drop(text);
+    if (SUCCEEDED(hr)) hr = rt_lines(&api, result, job);
     rt_release(result);
     rt_release(info);
     rt_release(op);

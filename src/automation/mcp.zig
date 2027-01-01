@@ -7,7 +7,7 @@ const A = std.mem.Allocator;
 fn eq(a: Text, b: Text) bool {
     return std.mem.eql(u8, a, b);
 }
-const tools = @embedFile("tools.json");
+
 const version = @import("../version.zig").number;
 const Result = extern struct {
     image: ?[*]u8 = null,
@@ -68,11 +68,44 @@ fn initialize(alloc: A, params: Value) !void {
     }, .{}));
 }
 
-fn list() !void {
-    // Keep the checked-in schema readable but emit exactly one line.
-    var rows = std.mem.tokenizeScalar(u8, tools, '\n');
-    while (rows.next()) |row| try emit(std.mem.trim(u8, row, " \t\r"));
-}
+// Store the same single line sent over stdio, keeping tools.json readable.
+const tools = blk: {
+    @setEvalBranchQuota(100000);
+    var rows = std.mem.tokenizeScalar(u8, @embedFile("tools.json"), '\n');
+    var line: Text = "";
+    while (rows.next()) |row| line = line ++ std.mem.trim(u8, row, " \t\r");
+    break :blk line;
+};
+
+const Key = enum {
+    rect,
+    out,
+    interactive,
+    clip,
+    pin,
+    action,
+    gif,
+    tool,
+    points,
+    color,
+    size,
+    text,
+    bend,
+    fill,
+    image,
+    allow_network,
+    page,
+    full,
+    selection,
+    copy,
+
+    fn flag(key: Key) [:0]const u8 {
+        return switch (key) {
+            .allow_network => "--allow-network",
+            inline else => |k| "--" ++ @tagName(k),
+        };
+    }
+};
 
 const Command = struct {
     argv: [16][*:0]const u8 = undefined,
@@ -92,22 +125,22 @@ const Command = struct {
         if (t == .export_image and !eq(name, "sniplite_export")) return error.Unknown;
         const args = get(params, "arguments");
         if (args != .object and args != .null) return error.Invalid;
-        const keys: []const Text = switch (t) {
-            .capture => &.{ "rect", "out", "interactive", "clip", "pin" },
-            .record => &.{ "action", "rect", "gif", "out" },
-            .select => &.{"rect"},
-            .draw => &.{ "tool", "points", "color", "size", "text", "bend", "fill" },
-            .export_image => &.{"out"},
-            .pin => &.{"image"},
-            .pins, .edit => &.{ "action", "allow_network" },
-            .settings => &.{"page"},
-            .ocr => &.{ "image", "rect", "full", "selection", "copy", "allow_network" },
+        const keys: []const Key = switch (t) {
+            .capture => &.{ .rect, .out, .interactive, .clip, .pin },
+            .record => &.{ .action, .rect, .gif, .out },
+            .select => &.{.rect},
+            .draw => &.{ .tool, .points, .color, .size, .text, .bend, .fill },
+            .export_image => &.{.out},
+            .pin => &.{.image},
+            .pins, .edit => &.{ .action, .allow_network },
+            .settings => &.{.page},
+            .ocr => &.{ .image, .rect, .full, .selection, .copy, .allow_network },
             else => &.{},
         };
         if (args == .object) {
             for (args.object.keys()) |key| {
                 for (keys) |k| {
-                    if (eq(k, key)) break;
+                    if (eq(@tagName(k), key)) break;
                 } else return error.Invalid;
             }
         }
@@ -124,25 +157,23 @@ const Command = struct {
         var interactive = false;
         for (keys) |key| {
             if (args != .object) break;
-            const value = args.object.get(key) orelse continue;
-            if (eq(key, "allow_network") or eq(key, "selection") or eq(key, "full")) {
-                if (value != .bool) return error.Invalid;
-                if (value.bool) self.append(if (eq(key, "allow_network")) "--allow-network" else if (eq(key, "selection")) "--selection" else "--full");
-                continue;
-            }
-            if (eq(key, "fill") or eq(key, "gif") or eq(key, "interactive") or eq(key, "clip") or eq(key, "pin") or eq(key, "copy")) {
-                if (value != .bool) return error.Invalid;
-                if (!value.bool) continue;
-                if (eq(key, "interactive")) interactive = true else self.append(try std.fmt.allocPrintSentinel(a, "--{s}", .{key}, 0));
-                continue;
+            const value = args.object.get(@tagName(key)) orelse continue;
+            switch (key) {
+                .allow_network, .selection, .full, .fill, .gif, .interactive, .clip, .pin, .copy => {
+                    if (value != .bool) return error.Invalid;
+                    if (!value.bool) continue;
+                    if (key == .interactive) interactive = true else self.append(key.flag());
+                    continue;
+                },
+                else => {},
             }
             if (value != .string) return error.Invalid;
             const text = value.string;
-            if (!eq(key, "text") and (std.mem.startsWith(u8, text, "--") or std.ascii.eqlIgnoreCase(text, "-h") or eq(text, "/?"))) return error.Invalid;
-            if (text.len == 0 or text.len > 1023 or text[0] == '-' and !eq(key, "rect") and !eq(key, "bend") and !eq(key, "text") or std.mem.indexOfScalar(u8, text, 0) != null) return error.Invalid;
-            if ((t == .draw and !eq(key, "tool") and !eq(key, "points")) or
-                (eq(key, "out") and t != .export_image) or (eq(key, "rect") and t != .select))
-                self.append(try std.fmt.allocPrintSentinel(a, "--{s}", .{key}, 0));
+            if (key != .text and (std.mem.startsWith(u8, text, "--") or std.ascii.eqlIgnoreCase(text, "-h") or eq(text, "/?"))) return error.Invalid;
+            if (text.len == 0 or text.len > 1023 or text[0] == '-' and key != .rect and key != .bend and key != .text or std.mem.indexOfScalar(u8, text, 0) != null) return error.Invalid;
+            if ((t == .draw and key != .tool and key != .points) or
+                (key == .out and t != .export_image) or (key == .rect and t != .select))
+                self.append(key.flag());
             self.append(try a.dupeSentinel(u8, text, 0));
         }
         if (t == .export_image and str(args, "out").len == 0) {
@@ -207,7 +238,7 @@ fn process(a: A, line: Text, mode: c_int) !void {
         return emit("\n");
     }
     if (mode == 2) {
-        try list();
+        try emit(tools);
         return emit("\n");
     }
     const prefix = "{\"jsonrpc\":\"2.0\",\"id\":";
@@ -235,7 +266,7 @@ fn process(a: A, line: Text, mode: c_int) !void {
     if (!ready) return fail("-32002", "Not initialized");
     if (eq(method, "tools/list")) {
         try emit(",\"result\":");
-        try list();
+        try emit(tools);
         return emit("}\n");
     }
     if (eq(method, "tools/call")) return call(a, params);

@@ -6,6 +6,7 @@
 //
 
 const std = @import("std");
+const LabelBuffer = @import("../../core/label_buffer.zig");
 const types = @import("../../platform/platform.zig");
 const pixel = @import("../../graphics/pixel.zig");
 const draw = @import("../../graphics/draw.zig");
@@ -62,18 +63,20 @@ pub const ToolbarButtonId = enum(u8) {
 pub const Actions = struct {
     cutting: bool = false,
     can_cut: bool = true,
+    can_translate: bool = true,
     pending: bool = false,
     undo: bool,
     redo: bool,
     capture_region: bool,
     platform: *const types.Platform,
 
-    pub fn visible(id: ToolbarButtonId, pin: bool, ocr: bool) bool {
+    pub fn visible(id: ToolbarButtonId, pin: bool, ocr: bool, translation: bool) bool {
         return switch (id) {
             .none => false,
             .action_long => !pin,
             .action_rec => !pin and @import("features").record,
-            .action_ocr, .action_ocr_copy, .action_trans => ocr and @import("features").ocr,
+            .action_ocr, .action_ocr_copy => ocr and @import("features").ocr,
+            .action_trans => translation and @import("features").ocr,
             else => true,
         };
     }
@@ -87,7 +90,7 @@ pub const Actions = struct {
             .action_redo => self.redo,
             .action_rec => self.capture_region and self.platform.can_record(),
             .action_long => self.capture_region and self.platform.long_capture_start != null,
-            .action_trans => self.capture_region and self.platform.http_post_async != null and self.platform.ocr_lines_async != null,
+            .action_trans => self.can_translate and self.platform.http_post_async != null and self.platform.ocr_lines_async != null,
             else => true,
         };
     }
@@ -112,11 +115,12 @@ pub const PropActionId = enum(u8) {
     caption_frame,
     select_font,
     caption_tail,
+    smart_shapes,
 };
 
 // The command dispatcher and the localized hints share the same bindings.
 pub const button_keys = [@backingInt(ToolbarButtonId.action_trans) + 1]config.EditorAction{
-    .none, .rect, .ellipse, .line, .arrow,    .pen,    .marker, .mosaic, .text, .number, .spot, .lens, .none,
+    .none, .rect, .ellipse, .line, .arrow,    .pen,    .marker, .mosaic, .text, .number, .spot, .lens,  .none,
     .undo, .redo, .long,    .ocr,  .ocr_copy, .record, .pin,    .save,   .none, .copy,   .none, .trans,
 };
 
@@ -159,7 +163,7 @@ pub const Hover = struct {
         var key: [32]u8 = undefined;
         const shortcut = cfg.editor_label(action, &key);
         if (shortcut.len == 0) return name;
-        return std.fmt.bufPrint(buf, "{s}{s}{s}", .{ name, if (id == .action_ok) " / " else "  ", shortcut }) catch name;
+        return LabelBuffer.join(buf, .{ name, if (id == .action_ok) " / " else "  ", shortcut }) catch name;
     }
 
     pub fn label(self: Hover, cfg: *const config.Config, state: PropBarState, buf: []u8) []const u8 {
@@ -179,7 +183,7 @@ pub const Hover = struct {
                     break :blk zoom_caption(buf, state);
                 }
                 const drag = l.tr(.drag_or_scroll_to_adjust);
-                break :blk std.fmt.bufPrint(buf, "{s}  {d} px", .{ drag, state.size_value() }) catch drag;
+                break :blk LabelBuffer.join(buf, .{ drag, "  ", state.size_value(), " px" }) catch drag;
             },
             .action => |id| switch (id) {
                 .none => "",
@@ -189,6 +193,7 @@ pub const Hover = struct {
                 .bordered => l.tr(.fill_with_border_choose_border),
                 .opacity => l.tr(.highlighter_opacity),
                 .random_mosaic => l.tr(.random_mosaic),
+                .smart_shapes => l.tr(.smart_shapes),
                 .text_bold => l.tr(.bold),
                 .text_italic => l.tr(.italic),
                 .text_shadow => l.tr(.text_shadow),
@@ -197,13 +202,13 @@ pub const Hover = struct {
                 .caption_tail => l.tr(.caption_tail),
                 .select_font => blk: {
                     const name = state.font_name(cfg);
-                    break :blk std.fmt.bufPrint(buf, "{s}  {s}", .{ l.tr(.select_font), name }) catch name;
+                    break :blk LabelBuffer.join(buf, .{ l.tr(.select_font), "  ", name }) catch name;
                 },
                 .bring_front => l.tr(.bring_to_front),
                 .send_back => l.tr(.send_to_back),
                 .color_sampler => if (state.disabled(id)) l.tr(.select_swatch_first) else l.tr(.pick_for_selected_swatch_esc),
             },
-            .color => |i| std.fmt.bufPrint(buf, "#{s}  {s}", .{ pixel.hex_rgb(cfg.palette[i]), l.tr(.right_click_to_edit) }) catch "",
+            .color => |i| LabelBuffer.join(buf, .{ "#", pixel.hex_rgb(cfg.palette[i]), "  ", l.tr(.right_click_to_edit) }) catch "",
             .variant => |i| blk: {
                 if (i >= state.variant_count()) break :blk "";
                 if (state.variant_count() != 9) break :blk button_label(tool_button(state.variant_tool(i)), cfg, false, buf);
@@ -214,7 +219,7 @@ pub const Hover = struct {
                 };
                 if (i < 3) break :blk pattern;
                 const arrow = if (i < 6) l.tr(.tapered_arrow) else l.tr(.uniform_width_arrow);
-                break :blk std.fmt.bufPrint(buf, "{s}, {s}", .{ arrow, pattern }) catch pattern;
+                break :blk LabelBuffer.join(buf, .{ arrow, ", ", pattern }) catch pattern;
             },
         };
     }
@@ -244,6 +249,7 @@ pub const PropBarState = struct {
     tool: ToolKind = .none,
     groups: Groups = .{},
     show_ocr: bool = true,
+    show_translate: bool = true,
     pin_edit: bool = false,
     composed: bool = false,
     cutting: bool = false,
@@ -401,12 +407,17 @@ pub const SizeEditor = struct {
             const r = self.item(i);
             if (self.field == i) draw.fill_rect(&surf, r.inflate(-px(4, scale)), pal.sel_bg);
             var buf: [16]u8 = undefined;
-            const label = std.fmt.bufPrint(&buf, "{c} {d}", .{ labels[i], n }) catch continue;
+            const label = LabelBuffer.join(&buf, .{ labels[i..][0..1], " ", n }) catch continue;
             text_draw.render_native_text(&surf, platform, @divTrunc(r.left + r.right, 2), @divTrunc(r.top + r.bottom, 2), 12 * scale, false, label, if (self.field == i) pal.accent_ink else pal.ink, 255, true);
         }
         icon(&surf, self.item(4), 18 * scale, .close, pal.ink);
         icon(&surf, self.item(5), 18 * scale, .ok, pal.ok_green);
     }
+};
+
+const menu_ids = [_]ToolbarButtonId{
+    .tool_ellipse, .tool_line,  .tool_marker,     .tool_number,  .tool_spot,   .tool_lens,
+    .action_redo,  .action_ocr, .action_ocr_copy, .action_trans, .action_long, .action_rec,
 };
 
 pub const Popup = struct {
@@ -420,7 +431,7 @@ pub const Popup = struct {
     grab: ?i32 = null,
     opacity: bool = false,
     families: []const [:0]const u8 = &.{},
-    commands: [11]ToolbarButtonId = @splat(.none),
+    commands: [menu_ids.len]ToolbarButtonId = @splat(.none),
 
     fn edge(self: *const Popup) i32 {
         return self.rect.right - if (self.rows < self.count) @divTrunc(self.row, 2) else @as(i32, 0);
@@ -506,8 +517,8 @@ fn button_icon(btn: ToolbarButtonId) icons.IconKind {
 pub const ToolbarLayout = struct {
     bar_rect: Rect = .{},
     prop_rect: Rect = .{},
-    buttons: [20]ToolbarButtonId = @splat(.none),
-    button_rects: [20]Rect = @splat(.{}),
+    buttons: [button_keys.len]ToolbarButtonId = @splat(.none),
+    button_rects: [button_keys.len]Rect = @splat(.{}),
     sep_rects: [6]Rect = @splat(.{}),
     sep_count: usize = 0,
     size_rects: [3]Rect = @splat(.{}),
@@ -588,6 +599,7 @@ pub const ToolbarLayout = struct {
                     row.action(.bordered, 1);
                 }
                 if (tool == .marker) row.action(.opacity, 1);
+                if (tool == .pen) row.action(.smart_shapes, 1);
                 row.separate();
             } else if (tool == .text or tool == .number) {
                 if (tool == .text) {
@@ -611,9 +623,17 @@ pub const ToolbarLayout = struct {
     pub fn compute(sel: Rect, bounds: Rect, scale: f32, show_props: bool, state: PropBarState, position: ?types.Point) ToolbarLayout {
         var b = ToolbarLayout{ .stroke = state.groups.stroke };
         const gap = px(6, scale);
-        const count: i32 = 15 + @as(i32, @intFromBool(Actions.visible(.action_long, state.pin_edit, state.show_ocr))) +
-            @as(i32, @intFromBool(Actions.visible(.action_rec, state.pin_edit, state.show_ocr))) +
-            3 * @as(i32, @intFromBool(Actions.visible(.action_ocr, state.pin_edit, state.show_ocr)));
+        const order = [_]ToolbarButtonId{
+            tool_button(state.groups.shape), if (b.stroke < 3) .tool_line else .tool_arrow, tool_button(state.groups.brush),
+            .tool_mosaic,                    .tool_text,                                    .tool_number,
+            .tool_spot,                      .tool_lens,                                    .action_undo,
+            .action_redo,                    .action_cut,                                   .action_long,
+            .action_rec,                     .action_ocr,                                   .action_ocr_copy,
+            .action_trans,                   .action_pin,                                   .action_save,
+            .action_close,                   .action_ok,
+        };
+        var count: i32 = 0;
+        for (order) |id| count += @intFromBool(Actions.visible(id, state.pin_edit, state.show_ocr, state.show_translate));
         const split = count * px(30, scale) + 2 * (px(9, scale) + px(4, scale)) > bounds.width();
         var bs = @min(px(30, scale), 255);
         var tw: i32 = 0;
@@ -656,18 +676,9 @@ pub const ToolbarLayout = struct {
         }
         b.bar_rect = box(x, y, tw, th);
         var row = Run{ .bar = &b, .x = x + b.pad, .y = y + b.pad };
-        const order = [_]ToolbarButtonId{
-            tool_button(state.groups.shape), if (b.stroke < 3) .tool_line else .tool_arrow, tool_button(state.groups.brush),
-            .tool_mosaic,                    .tool_text,                                    .tool_number,
-            .tool_spot,                      .tool_lens,                                    .action_undo,
-            .action_redo,                    .action_cut,                                   .action_long,
-            .action_rec,                     .action_ocr,                                   .action_ocr_copy,
-            .action_trans,                   .action_pin,                                   .action_save,
-            .action_close,                   .action_ok,
-        };
         var n: usize = 0;
         for (order, 0..) |id, i| {
-            if (!Actions.visible(id, state.pin_edit, state.show_ocr)) continue;
+            if (!Actions.visible(id, state.pin_edit, state.show_ocr, state.show_translate)) continue;
             if (i == 8 and split) {
                 row.x = x + b.pad;
                 row.y += bs;
@@ -694,15 +705,11 @@ pub const ToolbarLayout = struct {
 
     // Shift+F10 exposes the 1.x shortcuts without adding a permanent button.
     pub fn more(self: *const ToolbarLayout, bounds: Rect, sel: Rect, state: PropBarState, actions: Actions, cfg: *const config.Config, host: *const types.Platform) Popup {
-        const ids = [_]ToolbarButtonId{
-            .tool_ellipse, .tool_line,  .tool_marker,     .tool_number, .tool_spot,  .tool_lens,
-            .action_redo,  .action_ocr, .action_ocr_copy, .action_trans, .action_long, .action_rec,
-        };
         var menu = Popup{ .hover = 0 };
         var width = self.button * 6;
         const row = @divTrunc(self.button * 4, 5);
-        for (ids) |id| {
-            if (!Actions.visible(id, state.pin_edit, state.show_ocr) or !actions.enabled(id)) continue;
+        for (menu_ids) |id| {
+            if (!Actions.visible(id, state.pin_edit, state.show_ocr, state.show_translate) or !actions.enabled(id)) continue;
             menu.commands[menu.count] = id;
             menu.count += 1;
             width = @max(width, command_row(id, cfg, host, null, .{ .bottom = row }, 0));
@@ -950,7 +957,7 @@ pub fn render_popup(pixels: []u32, menu: Popup, state: PropBarState, pal: *const
             family_label(&s, platform orelse continue, label, float(menu.row) * 0.54, menu.families[i], pal.button_ink(false, selected));
         } else if (menu.opacity) {
             var buf: [8]u8 = undefined;
-            const label = std.fmt.bufPrint(&buf, "{d}%", .{(i + 1) * 10}) catch continue;
+            const label = LabelBuffer.join(&buf, .{ (i + 1) * 10, "%" }) catch continue;
             text_draw.render_native_text(&s, platform, @divTrunc(r.left + r.right, 2), @divTrunc(r.top + r.bottom, 2), float(menu.row) * 0.46, false, label, pal.ink, 255, true);
         } else {
             const pad = @divTrunc(r.height(), 4);
@@ -969,6 +976,57 @@ pub fn slider_track(r: Rect, lens: bool) [2]i32 {
     const pad = @max(1, @divTrunc(r.height(), if (lens) @as(i32, 5) else 3));
     const x = r.left + pad;
     return .{ x, if (lens) x + @divTrunc(r.height() * 12, 5) else @max(x + 1, r.right - pad - 1) };
+}
+
+// Four concave arcs and round tips, sampled at pixel centers.
+fn sparkle(s: *const draw.Surface, cx: f32, cy: f32, radius: f32, ink: u32) void {
+    const tip = radius * 0.11;
+    const arc = radius - tip;
+    const pad = radius + 0.5;
+    const r = (Rect{
+        .left = @intFromFloat(@floor(cx - pad)),
+        .top = @intFromFloat(@floor(cy - pad)),
+        .right = @intFromFloat(@ceil(cx + pad)),
+        .bottom = @intFromFloat(@ceil(cy + pad)),
+    }).intersect(s.clip);
+    var mask: [128]u8 = undefined;
+    if (r.is_empty() or r.width() > mask.len) return;
+    var y = r.top;
+    while (y < r.bottom) : (y += 1) {
+        const dy = @abs(float(y) + 0.5 - cy);
+        var x = r.left;
+        while (x < r.right) : (x += 1) {
+            const dx = @abs(float(x) + 0.5 - cx);
+            const a = arc - @max(dx, dy);
+            const b = @min(dx, dy);
+            // Fold all eight octants onto one arc and use a round tip beyond its endpoint.
+            const d = if (a < 0) -@sqrt(a * a + b * b) else @sqrt(a * a + (arc - b) * (arc - b)) - arc;
+            mask[@intCast(x - r.left)] = @intFromFloat(255 * @min(1, @max(0, d + tip + 0.5)) + 0.5);
+        }
+        pixel.blend_mask_span(s.pixel_ptr(r.left, y), &mask, @intCast(r.width()), ink, 255);
+    }
+}
+
+const Letter = enum(u8) { italic, shadow };
+const Letters = icons.paths_for(Letter, letter_paths);
+
+fn letter_paths(letter: Letter) []const icons.IconOp {
+    return switch (letter) {
+        // The italic has its horizontal origin at the center of the button.
+        .italic => &.{
+            .{ .pts = &.{ -0.08, 0.13, 0.30, 0.13 } },
+            .{ .pts = &.{ -0.30, 0.87, 0.08, 0.87 } },
+            .{ .pts = &.{ 0.11, 0.13, -0.11, 0.87 } },
+        },
+        .shadow => &.{
+            .{ .pts = &.{ 0.13, 0.83, 0.45, 0.11, 0.77, 0.83 } },
+            .{ .pts = &.{ 0.24, 0.60, 0.66, 0.60 } },
+        },
+    };
+}
+
+fn bold_bowl(s: *const draw.Surface, l: f32, t: f32, b: f32, shoulder: f32, right: f32, inset: f32, w: f32, ink: u32) void {
+    draw.draw_polyline(s, &.{ l, t, shoulder, t, right, t + inset, right, b - inset, shoulder, b, l, b }, w, ink, 255, false);
 }
 
 // Keep typography controls independent of the system font and text layout.
@@ -1002,6 +1060,11 @@ fn style_icon(s: *const draw.Surface, r: Rect, id: PropActionId, shape: ToolKind
                 },
             }
         },
+        .smart_shapes => {
+            const size = side * 0.85;
+            sparkle(s, cx + size * 0.15, cy + size * 0.125, size * 0.41, ink);
+            sparkle(s, cx - size * 0.35, cy - size * 0.325, size * 0.21, ink);
+        },
         .opacity => {
             draw.draw_disc(s, cx - radius * 0.34, cy, radius * 0.66, ink, 110);
             draw.draw_disc(s, cx + radius * 0.34, cy, radius * 0.66, ink, 210);
@@ -1013,16 +1076,10 @@ fn style_icon(s: *const draw.Surface, r: Rect, id: PropActionId, shape: ToolKind
             const m = y + side * 0.49;
             const b = y + side * 0.88;
             draw.draw_line(s, l, t, l, b, w, ink, 255);
-            draw.draw_polyline(s, &.{ l, t, l + side * 0.35, t, l + side * 0.50, t + side * 0.08, l + side * 0.50, m - side * 0.08, l + side * 0.35, m, l, m }, w, ink, 255, false);
-            draw.draw_polyline(s, &.{ l, m, l + side * 0.41, m, l + side * 0.56, m + side * 0.09, l + side * 0.56, b - side * 0.09, l + side * 0.41, b, l, b }, w, ink, 255, false);
+            bold_bowl(s, l, t, m, l + side * 0.35, l + side * 0.50, side * 0.08, w, ink);
+            bold_bowl(s, l, m, b, l + side * 0.41, l + side * 0.56, side * 0.09, w, ink);
         },
-        .text_italic => {
-            const t = y + side * 0.13;
-            const b = y + side * 0.87;
-            draw.draw_line(s, cx - side * 0.08, t, cx + side * 0.30, t, width, ink, 255);
-            draw.draw_line(s, cx - side * 0.30, b, cx + side * 0.08, b, width, ink, 255);
-            draw.draw_line(s, cx + side * 0.11, t, cx - side * 0.11, b, width, ink, 255);
-        },
+        .text_italic => Letters.paint(s, @backingInt(Letter.italic), cx, y, side, width, ink, 255),
         .text_outline => {
             const a = [_]f32{ x + side * 0.12, y + side * 0.87, cx, y + side * 0.10, x + side * 0.88, y + side * 0.87 };
             for ([_]u32{ ink, bg }, 0..) |color, i| {
@@ -1045,10 +1102,7 @@ fn style_icon(s: *const draw.Surface, r: Rect, id: PropActionId, shape: ToolKind
         .text_shadow => {
             for ([_]u8{ 95, 255 }) |alpha| {
                 const off = if (alpha == 255) 0 else @max(1.6, side * 0.14);
-                const l = x + off;
-                const t = y + off;
-                draw.draw_polyline(s, &.{ l + side * 0.13, t + side * 0.83, l + side * 0.45, t + side * 0.11, l + side * 0.77, t + side * 0.83 }, width, ink, alpha, false);
-                draw.draw_line(s, l + side * 0.24, t + side * 0.60, l + side * 0.66, t + side * 0.60, width, ink, alpha);
+                Letters.paint(s, @backingInt(Letter.shadow), x + off, y + off, side, width, ink, alpha);
             }
         },
         else => {},
@@ -1057,7 +1111,7 @@ fn style_icon(s: *const draw.Surface, r: Rect, id: PropActionId, shape: ToolKind
 
 fn zoom_label(buf: []u8, milli: i32) []const u8 {
     const n: u32 = @intCast(milli);
-    const value = std.fmt.bufPrint(buf, "{d}.{d:0>3}", .{ n / 1000, n % 1000 }) catch return "";
+    const value = LabelBuffer.join(buf, .{ n / 1000, ".", LabelBuffer.padded(n % 1000, 3) }) catch return "";
     const len = std.mem.trimEnd(u8, std.mem.trimEnd(u8, value, "0"), ".").len;
     if (len + "×".len > buf.len) return "";
     @memcpy(buf[len..][0.."×".len], "×");
@@ -1068,7 +1122,7 @@ fn zoom_caption(buf: []u8, state: PropBarState) []const u8 {
     if (!state.has_picked) return zoom_label(buf, state.size_value());
     var current: [16]u8 = undefined;
     var limit: [16]u8 = undefined;
-    return std.fmt.bufPrint(buf, "{s} / {s}", .{ zoom_label(&current, state.size_value()), zoom_label(&limit, state.size_range()[1]) }) catch "";
+    return LabelBuffer.join(buf, .{ zoom_label(&current, state.size_value()), " / ", zoom_label(&limit, state.size_range()[1]) }) catch "";
 }
 
 pub fn render_propbar(pixels: []u32, b: *const ToolbarLayout, state: PropBarState, cfg: *const config.Config, pal: *const UiPalette, platform: ?*const types.Platform, hover: Rect) void {
@@ -1120,6 +1174,7 @@ pub fn render_propbar(pixels: []u32, b: *const ToolbarLayout, state: PropBarStat
             .caption_frame => state.caption_frame,
             .caption_tail => state.caption_frame and state.caption_tail,
             .random_mosaic => state.random_mosaic,
+            .smart_shapes => cfg.smart_shapes,
             .color_sampler => state.sampling_color,
             else => false,
         };
@@ -1193,12 +1248,12 @@ pub fn render_tooltip(
 }
 
 fn badge_text(buf: *[52]u8, sel_w: i32, sel_h: i32, range: []const u8, angle: ?i32) []const u8 {
-    const dims = std.fmt.bufPrint(buf, "{d} × {d} {s}", .{ sel_w, sel_h, range }) catch return "";
+    const dims = LabelBuffer.join(buf, .{ sel_w, " × ", sel_h, " ", range }) catch return "";
     var length = dims.len;
     if (angle) |t| {
         const a = @abs(t);
         const sign: []const u8 = if (t < 0) "-" else "";
-        const suffix = if (a % 10 == 0) std.fmt.bufPrint(buf[length..], "  {s}{d}°", .{ sign, a / 10 }) catch return "" else std.fmt.bufPrint(buf[length..], "  {s}{d}.{d}°", .{ sign, a / 10, a % 10 }) catch return "";
+        const suffix = if (a % 10 == 0) LabelBuffer.join(buf[length..], .{ "  ", sign, a / 10, "°" }) catch return "" else LabelBuffer.join(buf[length..], .{ "  ", sign, a / 10, ".", a % 10, "°" }) catch return "";
         length += suffix.len;
     }
     return buf[0..length];
@@ -1285,7 +1340,7 @@ pub const LongBar = extern struct {
         if (b.automatic == 2) return l.tr(.scrolling_automatically);
         if (b.automatic == 3) return l.tr(.scroll_manually);
         if (b.rows == height) return l.tr(.scroll_to_capture);
-        return std.fmt.bufPrint(buf, "{d} × {d}", .{ width, b.rows }) catch "";
+        return LabelBuffer.join(buf, .{ width, " × ", b.rows }) catch "";
     }
 
     pub fn layout(b: *LongBar, x: i32, y: i32, pixels: ?[*]u32, platform: *const types.Platform, dark: bool, lang: u32, ocr: bool, width: i32, height: i32) i32 {
