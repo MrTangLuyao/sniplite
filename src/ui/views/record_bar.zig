@@ -85,11 +85,14 @@ fn size_text(buf: []u8, bytes: u64) []const u8 {
     return LabelBuffer.join(buf, .{ tenths / 10, ".", tenths % 10, " MB" }) catch "";
 }
 
-fn elapsed_text(buf: []u8, seconds: u32) []const u8 {
+pub fn clock_text(buf: []u8, b: *const Bar) []const u8 {
+    const elapsed: u32 = @intCast(@max(0, b.seconds));
+    const seconds = if (b.limit_seconds == 0) elapsed else b.limit_seconds -| elapsed;
+    const prefix: []const u8 = if (b.limit_seconds == 0) "" else "-";
     const minutes = std.fmt.digits2(@intCast(seconds / 60 % 60));
     const tail = minutes ++ ":" ++ std.fmt.digits2(@intCast(seconds % 60));
-    if (seconds < 3600) return LabelBuffer.join(buf, .{tail}) catch "";
-    return LabelBuffer.join(buf, .{ seconds / 3600, ":", tail }) catch "";
+    if (seconds < 3600) return LabelBuffer.join(buf, .{ prefix, tail }) catch "";
+    return LabelBuffer.join(buf, .{ prefix, seconds / 3600, ":", tail }) catch "";
 }
 
 // Left-align a run but keep its baseline centered vertically. Reuse the
@@ -123,8 +126,7 @@ fn status(b: *const Bar, s: *const draw.Surface, platform: *const types.Platform
         _ = label(s, platform, scale, x, cy, end - x, l.tr(if (b.phase == .finalizing) .rec_saving else .rec_starting), note);
         return;
     }
-    const sec: u32 = @intCast(@max(0, b.seconds));
-    const clock = elapsed_text(&buf, sec);
+    const clock = clock_text(&buf, b);
     const sub = label(s, platform, scale, x, cy, end - x, clock, if (b.phase == .paused) dot else pal.ink) + px(7, scale);
     var bytes: [32]u8 = undefined;
     const suffix = if (b.phase == .paused) l.tr(.rec_paused) else LabelBuffer.join(&buf, .{ fmt, "  ", size_text(&bytes, b.file_bytes) }) catch "";

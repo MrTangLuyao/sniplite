@@ -165,6 +165,7 @@ const WidgetId = enum(u16) {
     rec_toolbar = 412,
     rec_include_toolbar = 413,
     rec_hdr = 414,
+    rec_limit = 415,
     // Color Picker
     pick_hex = 500,
     pick_rgb = 501,
@@ -549,6 +550,7 @@ pub const PrefsUi = struct {
                     const audio = self.options(locale, &.{ .silent, .system_audio, .microphone, .system_and_microphone });
                     form.combo(.rec_audio, .audio, audio, @intCast(cfg.rec_audio));
                 }
+                form.combo(.rec_limit, .rec_stop_after, self.options(locale, &.{ .never, .rec_limit_30, .rec_limit_60, .rec_limit_120 }), cfg.rec_limit_index);
                 form.check(.rec_border, .show_recording_area_border, cfg.rec_border);
                 form.check(.rec_cursor, .capture_mouse_cursor, cfg.rec_cursor);
                 if (cfg.rec_cursor and self.click_effects_available) {
@@ -1391,6 +1393,9 @@ pub const PrefsUi = struct {
             },
             .rec_audio => if (features.record) {
                 cfg.rec_audio = @intCast(@min(idx, 3));
+            },
+            .rec_limit => if (features.record and idx < config.RECORD_LIMIT_MINUTES.len) {
+                cfg.rec_limit_index = idx;
             },
             .rec_fps => if (features.record) {
                 cfg.rec_fps_index = cfg.rec_format.rate_index(idx);
