@@ -11,6 +11,7 @@
 - Cut horizontal or vertical strips from a capture and undo or redo each cut. (@skylineneon, #183)
 - Translate text directly on the captured image. (@lanmachong, #195)
 - Improve short scrolling captures with a moving scrollbar. (@TheCryGirl, #196)
+- Allow scrolling capture to start in manual mode with `auto_scroll=0`. (@TheCryGirl, #197)
 
 ## [2.0]
 

@@ -2535,7 +2535,8 @@ static BOOL edit_stitch(macos_context_t *mac, int32_t display) {
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(appChanged:)
         name:NSWorkspaceDidActivateApplicationNotification object:nil];
     [self hotkeys:YES];
-    if (_bar.automatic && NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == _pid)
+    if (_bar.automatic && snip_core_settings().auto_scroll &&
+        NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == _pid)
         [self command:SNIP_LONG_AUTO];
     return YES;
 }
