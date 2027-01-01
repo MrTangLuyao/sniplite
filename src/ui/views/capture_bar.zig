@@ -528,9 +528,10 @@ pub const ToolbarLayout = struct {
     action_ids: [9]PropActionId = @splat(.none),
     action_count: usize = 0,
     stroke: u8 = 0,
-    button: i32 = 30,
-    pad: i32 = 4,
-    sep: i32 = 9,
+    // The sizing pass fills these before placing any controls.
+    button: i32 = 0,
+    pad: i32 = 0,
+    sep: i32 = 0,
 
     const Run = struct {
         bar: *ToolbarLayout,

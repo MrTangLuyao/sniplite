@@ -380,8 +380,7 @@ bool win_clipboard_write_text(void *ctx, const char *text_utf8, size_t len) {
 }
 
 /* Encode BGRA pixels to PNG or JPEG via lazily loaded Windows Imaging Component. */
-static bool init_wic_frame(IWICBitmapEncoder *encoder, IWICBitmapFrameEncode **frame, const GUID *format) {
-    unsigned quality = IsEqualGUID(format, &kFmtJpeg) ? snip_core_jpeg_quality() : 0;
+static bool init_wic_frame(IWICBitmapEncoder *encoder, IWICBitmapFrameEncode **frame, unsigned quality) {
     IPropertyBag2 *options = NULL;
     HRESULT hr = IWICBitmapEncoder_CreateNewFrame(encoder, frame, quality ? &options : NULL);
     if (SUCCEEDED(hr) && quality) {
@@ -398,7 +397,7 @@ static bool init_wic_frame(IWICBitmapEncoder *encoder, IWICBitmapFrameEncode **f
 }
 
 static bool save_via_wic(const wchar_t *wpath, BYTE *memory, DWORD *capacity,
-                         const GUID *container_fmt,
+                         bool jpeg,
                          const uint32_t *px,
                          int32_t w,
                          int32_t h,
@@ -415,9 +414,9 @@ static bool save_via_wic(const wchar_t *wpath, BYTE *memory, DWORD *capacity,
         if (SUCCEEDED(IWICImagingFactory_CreateStream(factory, &stream)) &&
             SUCCEEDED(wpath ? IWICStream_InitializeFromFilename(stream, wpath, GENERIC_WRITE) :
                                IWICStream_InitializeFromMemory(stream, memory, *capacity)) &&
-            SUCCEEDED(IWICImagingFactory_CreateEncoder(factory, container_fmt, NULL, &encoder)) &&
+            SUCCEEDED(IWICImagingFactory_CreateEncoder(factory, jpeg ? &kFmtJpeg : &kFmtPng, NULL, &encoder)) &&
             SUCCEEDED(IWICBitmapEncoder_Initialize(encoder, (IStream *)stream, WICBitmapEncoderNoCache)) &&
-            init_wic_frame(encoder, &frame, container_fmt) &&
+            init_wic_frame(encoder, &frame, jpeg ? snip_core_jpeg_quality() : 0) &&
             SUCCEEDED(IWICBitmapFrameEncode_SetSize(frame, (UINT)w, (UINT)h))) {
             WICPixelFormatGUID pix_fmt = kPix32Bgra;
             if (SUCCEEDED(IWICBitmapFrameEncode_SetPixelFormat(frame, &pix_fmt))) {
@@ -460,7 +459,7 @@ static bool save_via_wic(const wchar_t *wpath, BYTE *memory, DWORD *capacity,
 
 #if SNIP_HAS_OCR
 bool win_ocr_png(const uint32_t *pixels, int w, int h, BYTE *out, DWORD *capacity) {
-    return save_via_wic(NULL, out, capacity, &kFmtPng, pixels, w, h, w);
+    return save_via_wic(NULL, out, capacity, false, pixels, w, h, w);
 }
 #endif
 
@@ -583,7 +582,7 @@ static bool encode_file(const WCHAR *path, snip_image_format_t format, const uin
                         int w, int h, int stride) {
     if (!px || w <= 0 || h <= 0 || stride < w || (UINT)stride > (MAXDWORD - 54) / 4 / (UINT)h) return false;
     if (format == SNIP_FORMAT_BMP) return save_bmp_direct(path, px, w, h, stride);
-    return save_via_wic(path, NULL, NULL, format == SNIP_FORMAT_JPEG ? &kFmtJpeg : &kFmtPng, px, w, h, stride);
+    return save_via_wic(path, NULL, NULL, format == SNIP_FORMAT_JPEG, px, w, h, stride);
 }
 
 static bool save_png(HANDLE file, const uint8_t *png, size_t size) {

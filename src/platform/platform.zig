@@ -122,7 +122,8 @@ pub const Display = extern struct {
 // Snapshot of active displays for a capture session.
 pub const DisplayList = extern struct {
     count: i32 = 0,
-    displays: [MAX_DISPLAYS]Display = @splat(.{}),
+    // Both hosts fill in the scale of each active display. Keep unused slots zeroed.
+    displays: [MAX_DISPLAYS]Display = @splat(.{ .scale_factor = 0 }),
     cursor: Point = .{},
     has_cursor: bool = false,
     // Unscaled BGRA for a zoomed pin, valid until capture_end.

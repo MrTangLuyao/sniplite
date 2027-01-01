@@ -366,8 +366,9 @@ fn apply(cfg: *Config, id: u8, value: Text, preview: bool) void {
         .detect => cfg.detect_mode = @fromBackingInt(choice(value, detects, preview) orelse return),
         .capture => cfg.capture_gdi = if (preview) boolean(value, true) else eq(value, "gdi"),
         .jpeg_quality => {
-            const q = std.fmt.parseInt(u8, value, 10) catch return;
-            if (std.mem.indexOfScalar(u8, &config.JPEG_QUALITIES, q) != null) cfg.jpeg_quality = q;
+            const q = decimal(value) orelse return;
+            if (q <= 100 and std.mem.indexOfScalar(u8, &config.JPEG_QUALITIES, @intCast(q)) != null)
+                cfg.jpeg_quality = @intCast(q);
         },
         .image_format => cfg.default_format = if (eq(value, "jpg") or eq(value, "jpeg") or eq(value, "1")) .jpeg else .png,
         .rec_format => if (features.record) {

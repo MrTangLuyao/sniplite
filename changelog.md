@@ -11,10 +11,11 @@
 - Cut horizontal or vertical strips from a capture and undo or redo each cut. (@skylineneon, #183)
 - Translate text directly on the captured image. (@lanmachong, #195)
 - Improve short scrolling captures with a moving scrollbar. (@TheCryGirl, #196)
-- Allow scrolling capture to start in manual mode with `auto_scroll=0`. (@TheCryGirl, #197)
+- Start scrolling captures manually by default. Enable automatic scrolling in Preferences. (@TheCryGirl, #197)
 - Add an optional shortcut to pin a region immediately after selection. (@TheCryGirl, #198)
 - Add a separate quick save shortcut for the current selection. (@TheCryGirl, #199)
 - Allow choosing the quality of saved JPEG images. (@TheCryGirl, #200)
+- Fix missing translation results on Windows.
 
 ## [2.0]
 

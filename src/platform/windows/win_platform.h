@@ -54,11 +54,15 @@ bool win_name_taken(const WCHAR *path, DWORD error);
 uint32_t win_system_language(void);
 
 #define BAND_HEIGHT 64
-#define WM_OCR_INSTALLED (WM_APP + 41)
-#define WM_DOWNLOAD_PROGRESS (WM_APP + 42) /* One message per SNIP_DOWNLOAD_* kind. */
-#define WM_OCR_READY (WM_APP + 12)
-#define WM_UPDATE_READY (WM_APP + 14)
-#define WM_HTTP_READY (WM_APP + 43)
+enum {
+    WM_OCR_READY = WM_APP + 12,
+    WM_HTTP_READY,
+    WM_UPDATE_READY,
+    WM_OCR_INSTALLED = WM_APP + 41,
+    // Reserve a distinct message for every download kind.
+    WM_DOWNLOAD_PROGRESS,
+    WM_DOWNLOAD_LAST = WM_DOWNLOAD_PROGRESS + SNIP_DOWNLOAD_UPDATE
+};
 
 /* Retained layer state stored per display on Windows. */
 typedef struct {

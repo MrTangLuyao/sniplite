@@ -186,6 +186,7 @@ detect_accessibility	Without Accessibility access, only windows are detected.	�
 # only shared
 allow_rotating_capture_selection	Enable rotation	启用旋转	啟用旋轉	回転を有効にする	회전 사용	Activer la rotation	Drehen aktivieren	Activar rotación
 remember_last_annotation_tool_styles	Remember the last tool in each group	记住上次使用的工具图标	記住上次使用的工具圖示	グループごとに前回のツールを記憶	그룹별로 마지막 도구 기억	Mémoriser le dernier outil de chaque groupe	Letztes Werkzeug jeder Gruppe merken	Recordar la última herramienta de cada grupo
+auto_scroll	Start scrolling automatically	长截图自动滚动	長截圖自動捲動	スクロールキャプチャ時に自動スクロール	스크롤 캡처 시 자동 스크롤	Démarrer le défilement automatiquement	Bei Scrollaufnahmen automatisch scrollen	Iniciar el desplazamiento automático
 smart_shapes	Recognize shapes	识别手绘图形	辨識手繪圖形	図形を認識	도형 인식	Reconnaître les formes	Formen erkennen	Reconocer formas
 # only windows
 mode	Mode	截屏方式	截圖方式	方式	방식	Mode	Modus	Modo

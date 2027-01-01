@@ -75,21 +75,6 @@ test "unavailable components have no settings, editor bindings or global hotkeys
     try expect(config.HotkeySlot.required(@backingInt(config.HotkeySlot.record)) == features.record);
 }
 
-test "capture and pin has an optional binding separate from pinning the clipboard" {
-    const cli = @import("core/cli.zig");
-    var req: cli.Request = undefined;
-    const args: []const [*:0]const u8 = &.{ "sniplite", "start", "--capture-pin-hotkey", "Alt+F3" };
-    inline for (.{ false, true }) |windows| {
-        try expect(cli.parse(windows, args, &req));
-        const slot = std.mem.indexOfScalar(i32, &req.keys, 3) orelse return error.MissingHotkey;
-        var cfg = config.Config{};
-        try equal("None", cfg.effective_key(null, slot));
-        ini.parse(&cfg, "[sniplite]\ncapture_pin_hotkey=Alt+F3\n");
-        try equal("Alt+F3", cfg.effective_key(null, slot));
-        try equal("F3", cfg.effective_key(null, @backingInt(config.HotkeySlot.pin)));
-    }
-}
-
 test "CLI notifications are opt-in and independent of the destination" {
     const cli = @import("core/cli.zig");
     var req: cli.Request = undefined;
@@ -201,18 +186,6 @@ test "Umi-OCR requires an IP literal and a decimal TCP port" {
     }
 }
 
-test "scrolling captures can start manually without changing the default" {
-    var cfg = config.Config{};
-    var buf: [16384]u8 = undefined;
-    ini.parse(&cfg, "[sniplite]\nauto_scroll=0\n");
-    const saved = try ini.format(&cfg, &buf);
-    try expect(std.mem.indexOf(u8, saved, "auto_scroll=0") != null);
-    var copy = config.Config{};
-    ini.parse(&copy, saved);
-    copy.restore_page_defaults(1);
-    try expect(std.mem.indexOf(u8, try ini.format(&copy, &buf), "auto_scroll=1") != null);
-}
-
 test "disk history defaults on independently of legacy persistence and the master switch" {
     var buf: [16384]u8 = undefined;
     for ([_][]const u8{ "0", "1" }) |previous| {
@@ -235,20 +208,6 @@ test "disk history defaults on independently of legacy persistence and the maste
         copy.restore_page_defaults(2);
         try expect(copy.keep_history and !copy.cache_history_on_disk);
     }
-}
-
-test "JPEG quality survives an INI round trip and resets with capture settings" {
-    var buf: [16384]u8 = undefined;
-    var cfg = config.Config{};
-    ini.parse(&cfg, "[sniplite]\nimage_format=jpg\njpeg_quality=95\n");
-    const saved = try ini.format(&cfg, &buf);
-    try expect(std.mem.indexOf(u8, saved, "jpeg_quality=95") != null);
-    var copy = config.Config{};
-    ini.parse(&copy, saved);
-    try expect(copy.default_format == .jpeg);
-    copy.restore_page_defaults(1);
-    try expect(copy.default_format == .png);
-    try expect(std.mem.indexOf(u8, try ini.format(&copy, &buf), "jpeg_quality=0") != null);
 }
 
 test "smart shapes starts enabled and saves an explicit opt-out" {

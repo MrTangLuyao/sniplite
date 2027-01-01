@@ -121,7 +121,8 @@ fn rect(text: anytype) ?types.Rect {
 // Both hosts retain their own IPC representation. Parse the product rules
 // once before converting to either wire format.
 pub fn parse(comptime windows: bool, args: anytype, req: *Request) bool {
-    req.* = .{};
+    req.* = .{ .draw = undefined };
+    @import("config.zig").init_defaults(&req.draw);
     if (args.len < 2) return false;
     const cmd = args[1];
     var i: usize = 2;

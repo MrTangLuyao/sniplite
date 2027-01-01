@@ -909,6 +909,9 @@ pub const OverlaySession = struct {
         }
 
         self.alt_held = event.modifiers & types.MOD_ALT != 0;
+        // A double-click must not cancel the translation started by its first click.
+        if (features.ocr and event.kind == .double_click and event.button == .left and self.phase == .editing and
+            (self.trans_request != null or self.translate.hasLines()) and self.tb_layout.hit_button(event.x, event.y) == .action_trans) return;
         // A reused window can receive a double-click as the first press
         // of a new capture. Selection and controls still need that press.
         if (event.kind == .double_click and self.intent != .picker and (self.phase == .choosing or self.alt_held or self.continuing_brush() or event.modifiers & types.MOD_CTRL != 0 or
@@ -3843,6 +3846,7 @@ pub const OverlaySession = struct {
         const locale = i18n.Locale{ .language = self.cfg.active_language() };
         if (!self.can_read_lines()) return self.showNotice(locale.tr(.translate_need_offline), 2600);
         if (!self.cfg.ai_configured()) return self.showNotice(locale.tr(.translate_no_service), 2600);
+        if (self.is_editing_text()) self.select_tool(.none);
         if (self.dirty_canvas or self.dirty_badge) self.flush_layers();
         const req = self.allocator.create(TranslateCtx) catch return self.showNotice(locale.tr(.translate_failed), 2200);
         req.* = .{

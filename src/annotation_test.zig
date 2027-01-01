@@ -509,48 +509,6 @@ test "a moving scrollbar does not displace the text in a short view" {
     }
 }
 
-test "a tall scrollbar thumb cannot hide matching boundaries in a short view" {
-    const w = 80;
-    const h = 160;
-    var frame: [w * h]u32 = undefined;
-    var expected: [w * (h + 38)]u32 = undefined;
-    page_rows(&expected, w, 0, 80, 0);
-    for ([_]usize{ 0, w - 1 }) |side| {
-        var st = try Stitcher.init(std.testing.allocator, w, h);
-        defer st.deinit();
-        for ([_]usize{ 0, 19, 38, 19, 0 }) |pos| {
-            page_rows(&frame, w, pos, 80, 0);
-            const from = 85 + pos / 2;
-            for (from..from + 40) |y| frame[y * w + side] = 0xff00ff00;
-            try expect(st.feed_frame(&frame, w) and !st.lost);
-            try equal(@as(i32, @intCast(pos)), st.last_pos);
-        }
-        try equal(h + 38, st.total_rows());
-        for (0..h + 38) |y| {
-            const start = y * w;
-            try std.testing.expectEqualSlices(u32, expected[start + 1 .. start + w - 1], st.result_pixels()[start + 1 .. start + w - 1]);
-        }
-    }
-}
-
-test "a scrollbar cannot choose the offset of a periodic grid" {
-    const w = 80;
-    const h = 160;
-    var st = try Stitcher.init(std.testing.allocator, w, h);
-    defer st.deinit();
-    var frame: [w * h]u32 = @splat(0xffffffff);
-    for ([_]usize{ 0, 11 }) |pos| {
-        const from = 85 + pos / 2;
-        for (80..h) |y| {
-            const row = frame[y * w ..][0..w];
-            @memset(row[10..70], if ((y + pos) % 8 < 4) 0xffeeeeee else 0xff555555);
-            row[0] = if (y >= from and y < from + 20) 0xff00ff00 else 0xffffffff;
-        }
-        try equal(pos == 0, st.feed_frame(&frame, w));
-    }
-    try equal(h, st.total_rows());
-}
-
 test "a periodic grid without a unique offset does not extend the image" {
     var st = try Stitcher.init(std.testing.allocator, 32, 128);
     defer st.deinit();

@@ -76,7 +76,8 @@ pub fn render(sources: []const Source, plan: Plan, pixels: [*]u32, linear: ?[*]u
             src.width > plan.width - src.x or src.height > plan.height - src.y) return false;
         covered += @as(usize, @intCast(src.width)) * @as(usize, @intCast(src.height));
     }
-    const lut = if (linear != null) hdr.sdr_codes(plan.white) else undefined;
+    var lut: [256]u16 = undefined;
+    if (linear != null) lut = hdr.sdr_codes(plan.white);
     if (covered != count) {
         @memset(pixels[0..count], 0xffffffff);
         if (linear) |out| @memset(@as([*][4]u16, @ptrCast(out))[0..count], .{ lut[255], lut[255], lut[255], 0x3c00 });

@@ -6,7 +6,7 @@
 
 const std = @import("std");
 const Pages = @import("pages.zig").Pages;
-const pixel = @import("../graphics/pixel.zig");
+const cpu = @import("../graphics/cpu.zig");
 
 pub const STRIP_COUNT = 8;
 pub const MAX_CANVAS_ROWS = 32000;
@@ -112,13 +112,14 @@ pub const Stitcher = struct {
 
     // Hash all strips of a captured frame using the active CPU ASM hash kernel.
     fn hash_frame(self: *Stitcher, frame: [*]const u32, stride_pixels: usize) void {
+        const hash = cpu.kernels().row_hash_strip;
+        const width = self.strip_width;
+        var offsets: [STRIP_COUNT]usize = undefined;
+        for (&offsets, 0..) |*x, s| x.* = s * (self.width - width) / (STRIP_COUNT - 1);
         for (0..self.height) |y| {
             const row = frame + y * stride_pixels;
             const out = self.frame_hashes[y * STRIP_COUNT ..];
-            for (0..STRIP_COUNT) |s| {
-                const x = s * (self.width - self.strip_width) / (STRIP_COUNT - 1);
-                out[s] = pixel.row_hash_strip(row + x, self.strip_width);
-            }
+            for (offsets, 0..) |x, s| out[s] = hash(row + x, width);
         }
     }
 
@@ -250,8 +251,8 @@ pub const Stitcher = struct {
             const offset = @as(usize, @intCast(anchor - pos)) * STRIP_COUNT;
             const saved = @as(usize, @intCast(anchor + self.origin_row)) * STRIP_COUNT;
             const overlap = self.frame_hashes[offset..][0..len];
-            for (overlap, self.prev_hashes[offset..][0..len], self.canvas_hashes[saved..][0..len]) |now, prev, canvas| {
-                if (now != prev and now != canvas) return false;
+            for (overlap, self.prev_hashes[offset..][0..len], self.canvas_hashes[saved..][0..len]) |now, previous_y, canvas| {
+                if (now != previous_y and now != canvas) return false;
             }
 
             // A desktop read can straddle a repaint. If the apparently
@@ -288,8 +289,8 @@ pub const Stitcher = struct {
         var row = start;
         while (row < end) : (row += 1) {
             const y: usize = @intCast(row - pos);
-            const prev = @as(usize, @intCast(row + self.origin_row)) * STRIP_COUNT;
-            const before = self.canvas_hashes[prev..][0..STRIP_COUNT];
+            const previous_y = @as(usize, @intCast(row + self.origin_row)) * STRIP_COUNT;
+            const before = self.canvas_hashes[previous_y..][0..STRIP_COUNT];
             const after = self.frame_hashes[y * STRIP_COUNT ..][0..STRIP_COUNT];
             if (std.mem.eql(u32, before, after)) continue;
             const offset = @as(usize, @intCast(row + self.origin_row)) * self.width;
@@ -297,7 +298,7 @@ pub const Stitcher = struct {
             if (row >= solid_end and std.mem.allEqual(u32, before, before[0])) {
                 var to = row + 1;
                 while (to < end) : (to += 1) {
-                    const at = prev + @as(usize, @intCast(to - row)) * STRIP_COUNT;
+                    const at = previous_y + @as(usize, @intCast(to - row)) * STRIP_COUNT;
                     if (!std.mem.eql(u32, before, self.canvas_hashes[at..][0..STRIP_COUNT])) break;
                 }
                 if (to - row >= 4) solid_end = to;
@@ -326,45 +327,71 @@ pub const Stitcher = struct {
         return &table[i];
     }
 
-    // Solid cells may repeat every strip for dozens of rows. Index their
-    // boundaries once, reusing the existing row hashes and vote buffers.
-    fn boundary(hashes: []const u32, y: usize) ?u32 {
-        const start = (y - 1) * STRIP_COUNT;
-        const pair = hashes[start..][0 .. STRIP_COUNT * 2];
+    // STRIP_COUNT selects the interior. Each margin must contribute its own transitions.
+    fn boundary(hashes: []const u32, y: usize, edge: usize) ?u32 {
+        const pair = hashes[(y - 1) * STRIP_COUNT ..][0 .. 2 * STRIP_COUNT];
         const before = pair[0..STRIP_COUNT];
         const after = pair[STRIP_COUNT..];
-        if (std.mem.eql(u32, before, after)) return null;
-        // A moving scrollbar can hide a matching boundary or make a repeated
-        // one look unique. Use interior changes when available and let aligned
-        // verify the overlap. Keep both edges for content confined to a margin.
-        const trim: usize = @intFromBool(!std.mem.eql(u32, before[1 .. STRIP_COUNT - 1], after[1 .. STRIP_COUNT - 1]));
         var key: u32 = 0;
-        for (before[trim .. STRIP_COUNT - trim]) |value| key = (key ^ value) *% 16777619;
-        for (after[trim .. STRIP_COUNT - trim]) |value| key = (key ^ value) *% 16777619;
+        if (edge != STRIP_COUNT) {
+            if (before[edge] == after[edge]) return null;
+            key = (before[edge] *% 16777619) ^ after[edge];
+        } else if (std.mem.eql(u32, before[1 .. STRIP_COUNT - 1], after[1 .. STRIP_COUNT - 1])) return null;
+        for (before[1 .. STRIP_COUNT - 1], after[1 .. STRIP_COUNT - 1]) |a, b| key = ((key ^ a) *% 16777619 ^ b) *% 16777619;
         return key;
     }
 
-    fn match_boundaries(self: *Stitcher, top: usize, bottom: usize) ?i32 {
+    fn match_boundaries(self: *Stitcher, top: usize, bottom: usize, edge: usize) ?i32 {
         var len: usize = 32;
-        while (len < self.height * 2) len *= 2;
+        const moving = self.height - top - bottom;
+        while (len < moving * 2) len *= 2;
         const table = self.table[0..len];
         @memset(table, .{});
-        @memset(self.votes, 0);
+        const votes = self.votes[0 .. moving * 2];
+        @memset(votes, 0);
+        var distinct: usize = 0;
+        var previous_y: usize = 0;
+        var spacing: usize = 0;
         for (top + 1..self.height - bottom) |y| {
-            const key = boundary(self.prev_hashes, y) orelse continue;
+            const key = boundary(self.prev_hashes, y, edge) orelse continue;
+            if (previous_y != 0) {
+                const step = y - previous_y;
+                if (spacing == 0) spacing = step else if (spacing != step) spacing = self.height;
+            }
+            previous_y = y;
             const slot = hash_slot(table, 0, key);
+            distinct += @intFromBool(slot.count == 0);
             slot.key = key;
             if (slot.count < slot.rows.len) slot.rows[slot.count] = @intCast(y);
             slot.count += 1;
         }
+        if (distinct < 4) return null;
+        // A uniform sequence that wraps around cannot distinguish shifts one cycle apart.
+        const period = spacing * distinct;
+        if (edge == STRIP_COUNT and period < moving) cycle: {
+            // Repeated background rows between unique labels do not form a cycle.
+            var offset = spacing;
+            while (offset < period) : (offset += spacing) {
+                const a = self.prev_hashes[top * STRIP_COUNT ..][1 .. STRIP_COUNT - 1];
+                const b = self.prev_hashes[(top + offset) * STRIP_COUNT ..][1 .. STRIP_COUNT - 1];
+                if (std.mem.eql(u32, a, b)) break :cycle;
+            }
+            for (top..self.height - bottom - period) |i| {
+                const a = self.prev_hashes[i * STRIP_COUNT ..][1 .. STRIP_COUNT - 1];
+                const b = self.prev_hashes[(i + period) * STRIP_COUNT ..][1 .. STRIP_COUNT - 1];
+                if (!std.mem.eql(u32, a, b)) break;
+            } else return null;
+        }
         var peak: u32 = 0;
         for (top + 1..self.height - bottom) |y| {
-            const key = boundary(self.frame_hashes, y) orelse continue;
-            if (key == boundary(self.prev_hashes, y)) continue;
+            const key = boundary(self.frame_hashes, y, edge) orelse continue;
             const slot = hash_slot(table, 0, key);
             if (slot.count > slot.rows.len) continue;
-            for (slot.rows[0..slot.count]) |prev| {
-                const count = &self.votes[self.height - y + @as(usize, @intCast(prev))];
+            // An unchanged boundary is already present at this row in the index.
+            const rows = slot.rows[0..slot.count];
+            if (std.mem.indexOfScalar(i16, rows, @intCast(y)) != null) continue;
+            for (rows) |prev| {
+                const count = &votes[moving + @as(usize, @intCast(prev)) - y];
                 count.* += 1;
                 peak = @max(peak, count.*);
             }
@@ -373,12 +400,13 @@ pub const Stitcher = struct {
         // a unique verified overlap and bound the work on periodic patterns.
         var candidate: ?i32 = null;
         var checked: usize = 0;
-        for (self.votes, 0..) |count, i| {
+        if (peak < 4) return null;
+        for (votes, 0..) |count, i| {
             if (count < 4 or count * 2 < peak) continue;
             if (checked == 6) return null;
             checked += 1;
-            const delta = @as(i32, @intCast(i)) - @as(i32, @intCast(self.height));
-            if (!self.aligned(delta, top, bottom)) continue;
+            const delta = @as(i32, @intCast(i)) - @as(i32, @intCast(moving));
+            if (!self.aligned(delta, top, bottom, edge)) continue;
             if (candidate != null) return null;
             candidate = delta;
         }
@@ -425,10 +453,14 @@ pub const Stitcher = struct {
         if (!small and !sparse) {
             if (self.match_strips()) |delta| return self.merge_frame(frame, stride_pixels, delta, top, bottom);
         }
-        if (self.match_boundaries(top, bottom)) |delta| return self.merge_frame(frame, stride_pixels, delta, top, bottom);
+        // Repeated interiors need four distinct transitions on the same margin.
+        // Verify that margin and the interior, allowing a thumb on the opposite side.
+        for ([_]usize{ STRIP_COUNT, 0, STRIP_COUNT - 1 }) |edge| {
+            if (self.match_boundaries(top, bottom, edge)) |delta| return self.merge_frame(frame, stride_pixels, delta, top, bottom);
+        }
         if (small and !sparse) {
             if (self.match_strips()) |delta| {
-                if (self.aligned(delta, top, bottom))
+                if (self.aligned(delta, top, bottom, STRIP_COUNT))
                     return self.merge_frame(frame, stride_pixels, delta, top, bottom);
             }
         }
@@ -438,14 +470,14 @@ pub const Stitcher = struct {
 
     // On a short selection a repeated label can outvote a single changing
     // digit. Verify the overlap between the fixed bands before extending it.
-    fn aligned(self: *const Stitcher, delta: i32, top: usize, bottom: usize) bool {
+    fn aligned(self: *const Stitcher, delta: i32, top: usize, bottom: usize, edge: usize) bool {
         const n = self.height - top - bottom;
         const shift = @abs(delta);
         if (shift >= n) return false;
         const a = top + if (delta < 0) shift else 0;
         const b = top + if (delta < 0) 0 else shift;
         // A scroll thumb at the edge moves independently of the document.
-        // Only one outer strip can disagree, and it cannot provide evidence.
+        // Only a strip that did not provide the evidence can disagree.
         var left: usize = 0;
         var right: usize = STRIP_COUNT;
         for (0..n - shift) |i| {
@@ -453,14 +485,23 @@ pub const Stitcher = struct {
             const before = self.prev_hashes[(b + i) * STRIP_COUNT ..][0..STRIP_COUNT];
             if (std.mem.eql(u32, after[left..right], before[left..right])) continue;
             if (left != 0 or right != STRIP_COUNT) return false;
-            if (after[0] != before[0]) left = 1 else right -= 1;
+            const ignored: usize = if (after[0] != before[0]) 0 else STRIP_COUNT - 1;
+            if (ignored == edge) return false;
+            // The exposed track around a moving thumb must align somewhere.
+            // Never throw away a wholly different column of labels.
+            if (i == 0) {
+                for (1..n - shift) |row| {
+                    if (self.frame_hashes[(a + row) * STRIP_COUNT + ignored] == self.prev_hashes[(b + row) * STRIP_COUNT + ignored]) break;
+                } else return false;
+            }
+            if (ignored == 0) left = 1 else right -= 1;
             if (!std.mem.eql(u32, after[left..right], before[left..right])) return false;
         }
         var matches: usize = 0;
         for (a + 1..a + n - shift) |i| {
-            const prev = self.frame_hashes[(i - 1) * STRIP_COUNT ..][left..right];
+            const previous_y = self.frame_hashes[(i - 1) * STRIP_COUNT ..][left..right];
             const row = self.frame_hashes[i * STRIP_COUNT ..][left..right];
-            if (std.mem.eql(u32, prev, row)) continue;
+            if (std.mem.eql(u32, previous_y, row)) continue;
             matches += 1;
             if (matches == 4) return true;
         }

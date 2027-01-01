@@ -140,6 +140,7 @@ const WidgetId = enum(u16) {
     hdr_output = 212,
     image_format = 213,
     quick_save_selection = 214,
+    auto_scroll = 215,
     jpeg_quality = 216,
     // Pin
     pin_top = 300,
@@ -488,6 +489,7 @@ pub const PrefsUi = struct {
                 form.combo(.detect_mode, .auto_detection, self.options(locale, &.{ .windows_controls, .whole_windows, .smart_ui_elements }), @intCast(@backingInt(cfg.detect_mode)));
                 form.check(.rotate_sel, .allow_rotating_capture_selection, cfg.rotate_selection);
                 form.check(.remember_tools, .remember_last_annotation_tool_styles, cfg.remember_tools);
+                form.check(.auto_scroll, .auto_scroll, cfg.auto_scroll);
 
                 if (!permissions) {
                     y += dip(scale, 10);
@@ -1316,6 +1318,7 @@ pub const PrefsUi = struct {
             .app_name => &cfg.app_name_prefix,
             .rotate_sel => &cfg.rotate_selection,
             .remember_tools => &cfg.remember_tools,
+            .auto_scroll => &cfg.auto_scroll,
             .uniform_arrow => &cfg.uniform_arrow,
             .engine_primary, .engine_gdi => {
                 cfg.capture_gdi = id == .engine_gdi;
