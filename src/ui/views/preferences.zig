@@ -187,6 +187,7 @@ const WidgetId = enum(u16) {
     hk_slot_10 = 710,
     hk_slot_11,
     hk_slot_12,
+    hk_slot_13,
     hk_copy,
     hk_save,
     hk_pin,
@@ -601,7 +602,7 @@ pub const PrefsUi = struct {
                 self.field_rect = .{ .left = x0, .top = y, .right = x0 + pane_w - apply_w - gap, .bottom = y + row_h };
                 self.add_button(x0 + pane_w - apply_w, &y, apply_w, row_h, gap, .field_apply, locale.tr(.apply));
                 y += dip(scale, 8);
-                const hk_labels: [config.HOTKEY_COUNT]i18n.StringId = .{ .page_capture, .capture_and_copy, .save_full_screen, .pin_clipboard, .toggle_pins, .color_picker, .record_screen, .ocr_text, .ocr_copy, .long_screenshot, .save_active_window, .selection_position_and_size, .restore_pin };
+                const hk_labels: [config.HOTKEY_COUNT]i18n.StringId = .{ .page_capture, .capture_and_copy, .save_full_screen, .pin_clipboard, .toggle_pins, .color_picker, .record_screen, .ocr_text, .ocr_copy, .long_screenshot, .save_active_window, .selection_position_and_size, .restore_pin, .capture_and_pin };
                 for (0..config.HOTKEY_COUNT + config.EDITOR_COUNT) |row| {
                     // Preserve the 1.x display order without changing persisted slot numbers.
                     const i = switch (row) {

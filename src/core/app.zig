@@ -136,6 +136,7 @@ fn run(state: *CoreState, action: actions.Action, from_hotkey: bool) void {
         .ocr_copy => _ = state.session.begin(.ocr_copy),
         .long_capture => _ = state.session.begin(.long),
         .copy_selection => _ = state.session.begin(.copy),
+        .capture_pin => _ = state.session.begin(.pin),
         .record_screen => _ = state.session.begin(.record),
         .record_gif => _ = state.session.begin(.gif),
         .toggle_pins => state.session.toggle_pins(),

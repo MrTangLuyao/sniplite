@@ -6,6 +6,8 @@ Commands suppress routine desktop notifications by default. Add `--notify` to sh
 
 ## Capture and edit
 
+Bind **Capture and pin** under **Preferences > Hotkeys** to pin a region as soon as you select it. It starts unassigned. The clipboard pin shortcut stays on `F3` by default. For a temporary binding, use `sniplite start --capture-pin-hotkey Alt+F3`.
+
 ```sh
 sniplite capture --rect 40,60,900,600 --out shot.png --clip --pin
 sniplite select 40,60,900,600

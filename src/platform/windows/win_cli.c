@@ -42,7 +42,7 @@ static int result = PENDING;
 enum { SHORT_REPLY = 2048 };
 static char reply[SNIP_HAS_OCR ? 65536 : SHORT_REPLY];
 static const char names[][12] = {
-    "capture","copy","quick","pin","toggle_pins","picker","record","ocr","ocr_copy","long","window","size","restore"
+    "capture","copy","quick","pin","toggle_pins","picker","record","ocr","ocr_copy","long","window","size","restore","capture_pin"
 };
 _Static_assert(ARRAYSIZE(names) >= SNIP_HOTKEY_COUNT, "hotkey names");
 

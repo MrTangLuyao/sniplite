@@ -43,10 +43,10 @@ pub const help =
 const verbs = [_][]const u8{ "start", "status", "quit", "settings", "capture", "pin", "pick", "ocr" };
 const pages = [_][]const u8{ "general", "capture", "pin", "record", "picker", "ocr", "hotkeys", "permissions", "update", "about", "ocr-install" };
 const keys = [_][]const u8{
-    "--hotkey",          "--copy-hotkey", "--quick-hotkey",  "--pin-hotkey",
-    "--toggle-hotkey",   "--pick-hotkey", "--record-hotkey", "--ocr-hotkey",
-    "--ocr-copy-hotkey", "--long-hotkey", "--window-hotkey", "--size-hotkey",
-    "--restore-hotkey",
+    "--hotkey",          "--copy-hotkey",        "--quick-hotkey",  "--pin-hotkey",
+    "--toggle-hotkey",   "--pick-hotkey",        "--record-hotkey", "--ocr-hotkey",
+    "--ocr-copy-hotkey", "--long-hotkey",        "--window-hotkey", "--size-hotkey",
+    "--restore-hotkey",  "--capture-pin-hotkey",
 };
 
 pub const Draw = extern struct {
