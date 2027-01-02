@@ -24,6 +24,7 @@ typedef struct {
     int32_t w;
     int32_t h;
     bool timer_running, active, raised;
+    bool snapshot_down;
     HWND field;
     UINT field_id;
 #if SNIP_HAS_OCR
@@ -637,12 +638,23 @@ static LRESULT CALLBACK prefs_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
             snip_core_prefs_mouse(SNIP_POINTER_UP, 0, 0, 0, win_prefs_now_ms());
             return 0;
         case WM_KILLFOCUS:
+            g_prefs.snapshot_down = false;
             snip_core_prefs_blur();
             win_apply_preferences();
             InvalidateRect(hwnd, NULL, FALSE);
             return 0;
+        case WM_SYSKEYUP:
+        case WM_KEYUP:
         case WM_SYSKEYDOWN:
         case WM_KEYDOWN: {
+            bool released = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+            if (wparam == VK_SNAPSHOT) {
+                /* Windows can send Print Screen on key-up alone. Avoid recording
+                 * it twice if we already received a key-down with modifiers. */
+                bool was_down = g_prefs.snapshot_down;
+                g_prefs.snapshot_down = !released;
+                if (released && was_down) break;
+            } else if (released) break;
 #if SNIP_HAS_OCR
             if (wparam == VK_TAB && snip_core_ai_visible()) {
                 tab_translation(GetKeyState(VK_SHIFT) < 0 ? 0 : 2);

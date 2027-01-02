@@ -144,6 +144,20 @@ test "legacy empty record binding wins conflicts and repairs the INI on save" {
     }
 }
 
+test "capture accepts Print Screen without a modifier and detects conflicts" {
+    const capture = @backingInt(config.HotkeySlot.capture);
+    var cfg = config.Config{};
+    var ui = Prefs{ .recording_hk_slot = capture };
+    var changed = false;
+    const print_screen = 0x2C;
+    try expect(ui.on_key(&cfg, print_screen, 0, &changed) and changed);
+    try equal("PrtSc", cfg.hotkey_slice(capture));
+    try expect(ui.recording_hk_slot == -1);
+    ui.recording_hk_slot = pick;
+    try expect(ui.on_key(&cfg, print_screen, 0, &changed));
+    try expect(!changed and ui.hotkey_conflict and ui.recording_hk_slot == pick);
+}
+
 test "required hotkeys cancel clearing, optional shortcuts still clear" {
     var cfg = config.Config{};
     ini.parse(&cfg, "[sniplite]\nrecord_hotkey=F9\npick_hotkey=Ctrl+Shift+R\n");
