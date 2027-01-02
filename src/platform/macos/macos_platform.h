@@ -135,6 +135,10 @@ const uint16_t *macos_pin_hdr_pixels(void *ctx);
 const uint16_t *macos_hdr_pixels(macos_display_slot_t *slot);
 bool macos_capture_map_cpu(void *ctx, int32_t display_index, snip_display_t *display);
 void macos_capture_end(void *ctx);
+bool macos_capture_mask_window(void *ctx, int32_t display, snip_rect_t rect,
+                               uint32_t *pixels, int32_t width, int32_t height);
+bool macos_capture_window_shape(void *ctx, int32_t display, snip_rect_t rect,
+                                snip_rect_t *out_rect, int32_t *out_radius);
 void macos_snap_query_async(void *ctx,
                             int32_t display_index,
                             snip_point_t point,

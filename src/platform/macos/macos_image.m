@@ -130,13 +130,26 @@ CGImageRef macos_create_cgimage_from_bgra(const uint32_t *px, int32_t w, int32_t
             memcpy(copy + (size_t)y * w, px + (size_t)y * stride, row_bytes);
         }
     }
+    if (snip_core_has_transparency(copy, w, h, w)) {
+        for (int32_t i = 0; i < w * h; ++i) {
+            uint32_t pixel = copy[i];
+            unsigned alpha = pixel >> 24;
+            if (alpha == 255) continue;
+            if (!alpha) { copy[i] = 0; continue; }
+            copy[i] = (alpha << 24) |
+                      ((((pixel >> 16) & 255) * alpha / 255) << 16) |
+                      ((((pixel >> 8) & 255) * alpha / 255) << 8) |
+                      ((pixel & 255) * alpha / 255);
+        }
+    }
     return macos_take_bgra(copy, w, h);
 }
 
 /* Only borrow through ImageIO finalization. A padded crop may have no
  * trailing padding on its last row, so pack it before handing it to CG. */
 static CGImageRef for_encoding(const uint32_t *px, int32_t w, int32_t h, int32_t stride) {
-    if (stride != w) return macos_create_cgimage_from_bgra(px, w, h, stride);
+    if (stride != w || (px && snip_core_has_transparency(px, w, h, stride)))
+        return macos_create_cgimage_from_bgra(px, w, h, stride);
     return px && w > 0 && h > 0 ? packed_image(px, w, h, NULL) : NULL;
 }
 

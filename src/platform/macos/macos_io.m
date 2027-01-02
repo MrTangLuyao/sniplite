@@ -1547,7 +1547,10 @@ bool macos_pin_image(macos_context_t *mac, int display_index, snip_rect_t frame,
         frame = (snip_rect_t){0};
         fit = true;
     }
-    CGImageRef img = composed ? NULL : CGImageRetain(current_crop(mac, w, h));
+    CGImageRef img = NULL;
+    if (px && snip_core_has_transparency(px, w, h, stride))
+        img = macos_create_cgimage_from_bgra(px, w, h, stride);
+    if (!img) img = composed ? NULL : CGImageRetain(current_crop(mac, w, h));
     if (!img && (composed || !fit || editingPin)) img = macos_native_crop(mac, display_index, frame, w, h);
     if (!img) img = macos_create_cgimage_from_bgra(px, w, h, stride);
     if (!img) return false;

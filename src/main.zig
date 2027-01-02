@@ -18,6 +18,13 @@ pub const annotation = @import("editor/annotation.zig");
 pub const toolbar = @import("ui/views/capture_bar.zig");
 pub const events = @import("core/events.zig");
 pub const overlay = @import("capture/session.zig");
+pub const shape = @import("capture/shape.zig");
+
+comptime {
+    _ = shape.snip_core_mask_round_rect;
+    _ = shape.snip_core_flatten_white;
+    _ = shape.snip_core_has_transparency;
+}
 pub const stitcher = @import("capture/stitcher.zig");
 pub const config = @import("core/config.zig");
 pub const i18n = @import("core/i18n.zig");

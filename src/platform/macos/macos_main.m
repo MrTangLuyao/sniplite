@@ -964,6 +964,8 @@ int main(int argc, const char **argv) {
         plat.picker_sample = macos_picker_sample;
         plat.tooltip_timer = macos_tooltip_timer;
         plat.nudge_cursor = macos_nudge_cursor;
+        plat.capture_mask_window = macos_capture_mask_window;
+        plat.capture_window_shape = macos_capture_window_shape;
 
         if (!snip_core_init(&plat)) {
             return 1;

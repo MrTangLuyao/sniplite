@@ -202,6 +202,10 @@ void win_snap_query_async(void *ctx,
                           snip_point_t point,
                           snip_snap_callback_t callback,
                           void *user_data);
+bool win_capture_mask_window(void *ctx, int32_t display, snip_rect_t rect,
+                             uint32_t *pixels, int32_t width, int32_t height);
+bool win_capture_window_shape(void *ctx, int32_t display, snip_rect_t rect,
+                              snip_rect_t *out_rect, int32_t *out_radius);
 
 /* Overlay window creation and retained layer compositing (win_compositor.c). */
 bool win_exclude_from_capture(HWND hwnd);

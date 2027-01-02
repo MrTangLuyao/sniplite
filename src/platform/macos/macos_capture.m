@@ -918,3 +918,114 @@ void macos_snap_query_async(void *ctx,
         });
     });
 }
+
+static bool near_pixel_rect(snip_rect_t a, snip_rect_t b) {
+    return abs(a.left - b.left) <= 4 && abs(a.top - b.top) <= 4 &&
+           abs(a.right - b.right) <= 4 && abs(a.bottom - b.bottom) <= 4;
+}
+
+static int pixel_rect_mismatch(snip_rect_t a, snip_rect_t b) {
+    int dl = abs(a.left - b.left), dt = abs(a.top - b.top);
+    int dr = abs(a.right - b.right), db = abs(a.bottom - b.bottom);
+    int m = dl > dt ? dl : dt;
+    if (dr > m) m = dr;
+    if (db > m) m = db;
+    return m;
+}
+
+bool macos_capture_mask_window(void *ctx, int32_t display, snip_rect_t rect,
+                               uint32_t *pixels, int32_t width, int32_t height) {
+    macos_context_t *mac = ctx;
+    if (!mac || !pixels || width <= 0 || height <= 0 || !mac->snap_windows) return false;
+    if (display >= mac->display_count) return false;
+    CGFloat primary_h = NSScreen.screens.firstObject.frame.size.height;
+    bool matched = false;
+    int best_delta = 5;
+    float best_scale = 1;
+    for (size_t i = 0; i < mac->snap_count; ++i) {
+        SnapWindow window = mac->snap_windows[i];
+        snip_rect_t local;
+        float scale = 1;
+        if (display >= 0) {
+            macos_display_slot_t *slot = &mac->slots[display];
+            scale = slot->scale_factor > 0 ? slot->scale_factor : 1;
+            local = cg_rect_to_display_pixels(window.frame, slot->screen.frame, primary_h, scale,
+                                              slot->pixel_width, slot->pixel_height);
+        } else if (display == -1) {
+            local = (snip_rect_t){
+                (int32_t)llround(window.frame.origin.x),
+                (int32_t)llround(window.frame.origin.y),
+                (int32_t)llround(window.frame.origin.x + window.frame.size.width),
+                (int32_t)llround(window.frame.origin.y + window.frame.size.height)
+            };
+        } else {
+            return false;
+        }
+        if (!near_pixel_rect(local, rect)) continue;
+        NSScreen *screen = display >= 0 ? mac->slots[display].screen : NSScreen.mainScreen;
+        if (screen && CGRectEqualToRect(window.frame, CGRectMake(screen.frame.origin.x,
+                primary_h - (screen.frame.origin.y + screen.frame.size.height),
+                screen.frame.size.width, screen.frame.size.height)))
+            continue;
+        int delta = pixel_rect_mismatch(local, rect);
+        if (best_delta >= 0 && delta >= best_delta) continue;
+        best_delta = delta;
+        best_scale = scale;
+        matched = true;
+    }
+    if (!matched) return false;
+    int radius = (int)llround(10.0 * best_scale);
+    if (radius < 1) radius = 1;
+    snip_core_mask_round_rect(pixels, width, height, radius);
+    return true;
+}
+
+bool macos_capture_window_shape(void *ctx, int32_t display, snip_rect_t rect,
+                                snip_rect_t *out_rect, int32_t *out_radius) {
+    macos_context_t *mac = ctx;
+    if (!mac || !out_rect || !out_radius || !mac->snap_windows) return false;
+    if (display >= mac->display_count) return false;
+    CGFloat primary_h = NSScreen.screens.firstObject.frame.size.height;
+    bool matched = false;
+    int best_delta = 5;
+    float best_scale = 1;
+    snip_rect_t best_local = {0};
+    for (size_t i = 0; i < mac->snap_count; ++i) {
+        SnapWindow window = mac->snap_windows[i];
+        snip_rect_t local;
+        float scale = 1;
+        if (display >= 0) {
+            macos_display_slot_t *slot = &mac->slots[display];
+            scale = slot->scale_factor > 0 ? slot->scale_factor : 1;
+            local = cg_rect_to_display_pixels(window.frame, slot->screen.frame, primary_h, scale,
+                                              slot->pixel_width, slot->pixel_height);
+        } else if (display == -1) {
+            local = (snip_rect_t){
+                (int32_t)llround(window.frame.origin.x),
+                (int32_t)llround(window.frame.origin.y),
+                (int32_t)llround(window.frame.origin.x + window.frame.size.width),
+                (int32_t)llround(window.frame.origin.y + window.frame.size.height)
+            };
+        } else {
+            return false;
+        }
+        if (!near_pixel_rect(local, rect)) continue;
+        NSScreen *screen = display >= 0 ? mac->slots[display].screen : NSScreen.mainScreen;
+        if (screen && CGRectEqualToRect(window.frame, CGRectMake(screen.frame.origin.x,
+                primary_h - (screen.frame.origin.y + screen.frame.size.height),
+                screen.frame.size.width, screen.frame.size.height)))
+            continue;
+        int delta = pixel_rect_mismatch(local, rect);
+        if (matched && delta >= best_delta) continue;
+        best_delta = delta;
+        best_scale = scale;
+        best_local = local;
+        matched = true;
+    }
+    if (!matched) return false;
+    int radius = (int)llround(10.0 * best_scale);
+    if (radius < 1) radius = 1;
+    *out_rect = best_local;
+    *out_radius = radius;
+    return true;
+}

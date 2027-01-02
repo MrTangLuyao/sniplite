@@ -14,6 +14,9 @@ extern "C" {
 #endif
 
 #define SNIP_HOTKEY_COUNT 14
+void snip_core_mask_round_rect(uint32_t *pixels, int32_t width, int32_t height, int32_t radius);
+void snip_core_flatten_white(uint32_t *pixels, int32_t width, int32_t height);
+bool snip_core_has_transparency(const uint32_t *pixels, int32_t width, int32_t height, int32_t stride);
 int32_t snip_core_history_direction(uint32_t key, uint32_t modifiers);
 unsigned snip_core_history_mode(void);
 bool snip_core_mcp_enabled(void);
