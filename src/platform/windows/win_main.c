@@ -942,6 +942,8 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR cmdline, int show) 
     plat.picker_sample = win_picker_sample;
     plat.tooltip_timer = win_tooltip_timer;
     plat.nudge_cursor = win_nudge_cursor;
+    plat.capture_mask_window = win_capture_mask_window;
+    plat.capture_window_shape = win_capture_window_shape;
 
     if (!snip_core_init(&plat)) {
         return 1;

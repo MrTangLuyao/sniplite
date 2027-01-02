@@ -118,9 +118,43 @@ static bool publish_image(win_context_t *win, HGLOBAL dib, const uint8_t *png, s
     return !native && !dib;
 }
 
+static bool save_via_wic(const wchar_t *wpath, BYTE *memory, DWORD *capacity,
+                         bool jpeg, const uint32_t *px, int32_t w, int32_t h, int32_t stride);
+
+static bool encode_png_memory(const uint32_t *px, int32_t w, int32_t h, int32_t stride, BYTE **png, DWORD *size) {
+    DWORD capacity = (DWORD)((size_t)w * (size_t)h * 5 + 4096);
+    BYTE *bytes;
+    *png = NULL;
+    *size = 0;
+    if (capacity < 1024) return false;
+    bytes = malloc(capacity);
+    if (!bytes) return false;
+    if (!save_via_wic(NULL, bytes, &capacity, false, px, w, h, stride) || !capacity) {
+        free(bytes);
+        return false;
+    }
+    *png = bytes;
+    *size = capacity;
+    return true;
+}
+
+static void flatten_if_needed(uint32_t *px, int32_t w, int32_t h) {
+    if (snip_core_has_transparency(px, w, h, w)) snip_core_flatten_white(px, w, h);
+}
+
+static void keep_alpha_or_opaque(uint32_t *px, int32_t w, int32_t h) {
+    if (!snip_core_has_transparency(px, w, h, w)) win_opaque(px, (size_t)w * (size_t)h);
+}
+
 /* Write a top-down BGRA image onto the Windows clipboard as CF_DIB. */
 bool win_clipboard_write_image(void *ctx, const uint32_t *px, int32_t w, int32_t h, int32_t stride) {
-    bool ok = publish_image(ctx, clipboard_dib(px, w, h, stride), NULL, 0);
+    BYTE *png = NULL;
+    DWORD png_size = 0;
+    bool ok;
+    if (snip_core_has_transparency(px, w, h, stride))
+        encode_png_memory(px, w, h, stride, &png, &png_size);
+    ok = publish_image(ctx, clipboard_dib(px, w, h, stride), png, png_size);
+    free(png);
     if (!ok && snip_core_is_capturing()) {
         win_label_t text;
         win_notice(win_label(text, WL_COPY_FAILED), NOTICE_IMAGE_ERROR_MS);
@@ -582,6 +616,17 @@ static bool encode_file(const WCHAR *path, snip_image_format_t format, const uin
                         int w, int h, int stride) {
     if (!px || w <= 0 || h <= 0 || stride < w || (UINT)stride > (MAXDWORD - 54) / 4 / (UINT)h) return false;
     if (format == SNIP_FORMAT_BMP) return save_bmp_direct(path, px, w, h, stride);
+    if (format == SNIP_FORMAT_JPEG && snip_core_has_transparency(px, w, h, stride)) {
+        uint32_t *flat = malloc((size_t)w * (size_t)h * sizeof(uint32_t));
+        bool ok;
+        if (!flat) return false;
+        for (int32_t y = 0; y < h; ++y)
+            memcpy(flat + (size_t)y * w, px + (size_t)y * stride, (size_t)w * sizeof(uint32_t));
+        flatten_if_needed(flat, w, h);
+        ok = save_via_wic(path, NULL, NULL, true, flat, w, h, w);
+        free(flat);
+        return ok;
+    }
     return save_via_wic(path, NULL, NULL, format == SNIP_FORMAT_JPEG, px, w, h, stride);
 }
 
@@ -870,8 +915,41 @@ static RECT pin_view(RECT r) {
     return (RECT){r.left, r.top, r.left + 1, r.top + 1};
 }
 
+static uint32_t premul_pixel(uint32_t pixel) {
+    unsigned alpha = pixel >> 24;
+    if (alpha == 255) return pixel;
+    if (!alpha) return 0;
+    return (alpha << 24) |
+           ((((pixel >> 16) & 255) * alpha / 255) << 16) |
+           ((((pixel >> 8) & 255) * alpha / 255) << 8) |
+           ((pixel & 255) * alpha / 255);
+}
+
+static bool blit_pin_alpha(win_pin_data_t *p, uint32_t *dst, int dst_stride, RECT r, bool coarse) {
+    int w = r.right - r.left, h = r.bottom - r.top;
+    if (!dst || w <= 0 || h <= 0) return false;
+    for (int y = 0; y < h; ++y) {
+        uint32_t *out = dst + (size_t)(r.top + y) * dst_stride + r.left;
+        int sy = h == p->image.h ? y : (int)((int64_t)y * p->image.h / h);
+        if (sy >= p->image.h) sy = p->image.h - 1;
+        for (int x = 0; x < w; ++x) {
+            int sx = w == p->image.w ? x : (int)((int64_t)x * p->image.w / w);
+            if (sx >= p->image.w) sx = p->image.w - 1;
+            (void)coarse;
+            out[x] = premul_pixel(p->image.pixels[sy * p->image.w + sx]);
+        }
+    }
+    return true;
+}
+
 static bool draw_pin_image(win_pin_data_t *p, HDC dst, RECT r, bool coarse) {
     int w = r.right - r.left, h = r.bottom - r.top;
+    if (snip_core_has_transparency(p->image.pixels, p->image.w, p->image.h, p->image.w)) {
+        GdiFlush();
+        bool ok = blit_pin_alpha(p, pin_stage.pixels, pin_stage.w, r, coarse);
+        GdiFlush();
+        return ok;
+    }
     HDC src = CreateCompatibleDC(NULL);
     if (!src) return false;
     SelectObject(src, p->image.dib);
@@ -890,7 +968,7 @@ static bool draw_pin_image(win_pin_data_t *p, HDC dst, RECT r, bool coarse) {
 static bool draw_pin(win_pin_data_t *p, HDC dst, RECT r, bool coarse, RECT *badge) {
     if (!draw_pin_image(p, dst, r, coarse)) return false;
     HBRUSH brush = GetStockObject(DC_BRUSH);
-    if (p->border) {
+    if (p->border && !snip_core_has_transparency(p->image.pixels, p->image.w, p->image.h, p->image.w)) {
         SetDCBrushColor(dst, GetForegroundWindow() == p->hwnd ? RGB(26, 140, 255) : RGB(128, 128, 128));
         FrameRect(dst, &r, brush);
     }
@@ -1031,7 +1109,8 @@ static bool present_pin(win_pin_data_t *p, RECT bounds, bool coarse) {
     RECT badge = {0};
     bool drawn = draw_pin(p, dc, image, coarse, &badge);
     POINT position = {view.left, view.top}, origin = {0};
-    BLENDFUNCTION blend = {AC_SRC_OVER, 0, (BYTE)(p->opacity * 255 / 100), 0};
+    bool glass = snip_core_has_transparency(p->image.pixels, p->image.w, p->image.h, p->image.w);
+    BLENDFUNCTION blend = {AC_SRC_OVER, 0, (BYTE)(p->opacity * 255 / 100), glass ? AC_SRC_ALPHA : 0};
     BOOL ok = drawn && UpdateLayeredWindow(p->hwnd, NULL, &position, &size, dc, &origin, 0, &blend, ULW_ALPHA);
     if (ok) update_shadow(p, dc, bounds, view);
     DeleteDC(dc);
@@ -1948,7 +2027,7 @@ static bool read_recent(recall_item item, pin_bitmap_t *out, WCHAR **caption) {
         return false;
     }
     if (r.white) snip_core_scrgb_to_sdr(image.hdr, image.pixels, r.width, r.height, r.white);
-    else win_opaque(image.pixels, count);
+    else keep_alpha_or_opaque(image.pixels, r.width, r.height);
     *out = image;
     *caption = text;
     return true;
@@ -2408,7 +2487,7 @@ bool win_pin_open(win_context_t *win, const wchar_t *path, SIZE *size) {
     pin_bitmap_t image = {0};
     WCHAR *original = NULL;
     if (!(path && *path ? read_pin_file(&image, path) : read_pin_clipboard(win, &image, &original))) return false;
-    win_opaque(image.pixels, (size_t)image.w * image.h);
+    keep_alpha_or_opaque(image.pixels, image.w, image.h);
     if (size) *size = (SIZE){ image.w, image.h };
     return present_new_pin(win, 0, 0, image, true, original);
 }

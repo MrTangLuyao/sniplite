@@ -26,6 +26,7 @@ const desktop = @import("desktop.zig");
 const config = @import("../core/config.zig");
 const i18n = @import("../core/i18n.zig");
 
+const shape = @import("shape.zig");
 const rotation_ui = @import("rotation.zig");
 const Rotation = rotation_ui.Rotation;
 const Point = types.Point;
@@ -100,6 +101,8 @@ pub const OverlaySession = struct {
     snap_index: usize = 0,
     snap_manual: bool = false,
     snap_point: Point = .{},
+    round_radius: i32 = 0,
+    round_active: bool = false,
     pin_edit: bool = false,
     cut: ?struct { anchor: ?Point = null, band: Rect = .{} } = null,
     pin_offset: Point = .{},
@@ -193,6 +196,7 @@ pub const OverlaySession = struct {
     toolbar_buf: []u32 = &.{},
     propbar_buf: []u32 = &.{},
     handles_buf: []u32 = &.{},
+    round_buf: []u32 = &.{},
     tooltip_buf: []u32 = &.{},
     magnifier_buf: []u32 = &.{},
     badge_buf: []u32 = &.{},
@@ -280,7 +284,7 @@ pub const OverlaySession = struct {
         self.drag_image = null;
         @import("pages.zig").release(self.stitch_canvas);
         self.stitch_canvas = &.{};
-        for ([_]*[]u32{ &self.canvas_buf, &self.drag_buf, &self.toolbar_buf, &self.propbar_buf, &self.handles_buf, &self.tooltip_buf, &self.magnifier_buf, &self.badge_buf }) |buffer| {
+        for ([_]*[]u32{ &self.canvas_buf, &self.drag_buf, &self.toolbar_buf, &self.propbar_buf, &self.handles_buf, &self.round_buf, &self.tooltip_buf, &self.magnifier_buf, &self.badge_buf }) |buffer| {
             self.allocator.free(buffer.*);
             buffer.* = &.{};
         }
@@ -480,6 +484,8 @@ pub const OverlaySession = struct {
         self.last_arrow_size = 0;
         self.last_badge_angle = null;
         self.snap_manual = false;
+        self.round_radius = 0;
+        self.round_active = false;
         self.groups = if (self.cfg.remember_tools) .{
             .shape = @fromBackingInt(@intCast(self.cfg.shape_tool)),
             .brush = @fromBackingInt(@intCast(self.cfg.brush_tool)),
@@ -839,6 +845,23 @@ pub const OverlaySession = struct {
         self.dirty_layers = true;
         self.dirty_badge = true;
         self.flush_layers();
+    }
+
+    // A rounded window keeps its own silhouette as the selection frame.
+    fn refresh_window_shape(self: *OverlaySession, snap: bool) void {
+        self.round_radius = 0;
+        if (self.pin_edit or self.rotation.radians != 0 or self.selection.is_empty()) return;
+        const query = self.platform.capture_window_shape orelse return;
+        const rect = self.output_rect();
+        var box = rect;
+        var radius: i32 = 0;
+        const ok = query(self.platform.context, self.output_index(), rect, &box, &radius);
+        if (!ok or radius <= 0) return;
+        if (snap) {
+            const local = if (self.view) |view| desktop.move(box, -view.bounds.left, -view.bounds.top) else box;
+            if (selectable(local)) self.selection = local;
+        }
+        self.round_radius = radius;
     }
 
     fn clear_pressed(self: *OverlaySession) void {
@@ -3333,19 +3356,34 @@ pub const OverlaySession = struct {
         const image = self.scene();
         if (!transparent and self.view != null and @import("builtin").os.tag == .macos and self.source_range() != .sdr) {
             const disp = &self.displays.displays[@intCast(self.active_display)];
-            if (image.read_region(-1, disp, target)) |result| return result;
+            if (image.read_region(-1, disp, target)) |result| return self.masked_output(result, transparent);
         }
         if (self.view != null or transparent) {
             const source = if (self.annotations.needs_background(null) or self.translate.hasLines()) self.ensure_cpu_pixels() orelse return null else &self.displays.displays[@intCast(self.active_display)];
-            return image.render(source, transparent, target);
+            const rendered = image.render(source, transparent, target) orelse return null;
+            return self.masked_output(rendered, transparent);
         }
         if (!transparent and !self.pin_edit) {
             const disp = &self.displays.displays[@intCast(self.active_display)];
             if (@import("builtin").os.tag == .macos or !disp.is_hdr or disp.hdr_rgba16f != null) {
-                if (image.read_region(self.active_display, disp, target)) |result| return result;
+                if (image.read_region(self.active_display, disp, target)) |result| return self.masked_output(result, transparent);
             }
         }
-        return image.render(self.ensure_cpu_pixels() orelse return null, transparent, target);
+        const rendered = image.render(self.ensure_cpu_pixels() orelse return null, transparent, target) orelse return null;
+        return self.masked_output(rendered, transparent);
+    }
+
+    fn masked_output(self: *OverlaySession, img: capture_image.Image, transparent: bool) capture_image.Image {
+        var out = img;
+        if (!transparent) self.mask_window_capture(&out);
+        return out;
+    }
+
+    fn mask_window_capture(self: *OverlaySession, img: *capture_image.Image) void {
+        if (self.pin_edit or self.annotations.base != null or self.rotation.radians != 0) return;
+        if (img.width != self.selection.width() or img.height != self.selection.height()) return;
+        const mask = self.platform.capture_mask_window orelse return;
+        _ = mask(self.platform.context, self.output_index(), self.output_rect(), img.pixels.ptr, img.width, img.height);
     }
 
     const Destination = enum(i32) { automatic, dialog, clipboard };
@@ -4295,6 +4333,14 @@ pub const OverlaySession = struct {
     pub fn flush_layers(self: *OverlaySession) void {
         if (self.phase == .idle) return;
         if (self.drag_image != null and self.phase != .moving_anno) self.dirty_canvas = true;
+        const old_selection = self.selection;
+        const old_radius = self.round_radius;
+        const snap_shape = self.phase == .choosing or self.phase == .editing;
+        self.refresh_window_shape(snap_shape);
+        if (!self.selection.equals(old_selection) or self.round_radius != old_radius) {
+            self.dirty_layers = true;
+            self.dirty_badge = true;
+        }
         if (!self.dirty_layers and !self.dirty_canvas and !self.dirty_toolbar and !self.hover_main and !self.hover_prop and !self.dirty_popup and !self.dirty_tooltip and !self.dirty_magnifier and !self.dirty_badge) {
             return;
         }
@@ -4376,8 +4422,34 @@ pub const OverlaySession = struct {
             }
 
             const bw: i32 = @max(@as(i32, @intFromFloat(@round(1.5 * s))), 1);
-            for (frame_kinds, edges(sel.inflate(bw), sel)) |kind, r| {
-                layers.show(kind, r, framed);
+            var painted_round = false;
+            if (framed and self.round_radius > 0 and layers.upload != null) {
+                const rw = sel.width();
+                const rh = sel.height();
+                const needed: usize = @intCast(rw * rh);
+                if (self.prepare_scratch(&self.round_buf, needed)) {
+                    shape.paint_round_frame(self.round_buf[0..needed], rw, rh, self.round_radius, bw, pal.frame_blue, 0x70);
+                    const top = layers.get(.frame_top);
+                    layers.image(top, self.round_buf.ptr, rw, rh);
+                    layers.place(top, sel, true);
+                    layers.show(.frame_bottom, .{}, false);
+                    layers.show(.frame_left, .{}, false);
+                    layers.show(.frame_right, .{}, false);
+                    self.round_active = true;
+                    painted_round = true;
+                }
+            }
+            if (!painted_round) {
+                if (self.round_active) {
+                    if (self.platform.layer_set_solid) |solid| {
+                        const frame_bgra = 0xFF000000 | pal.frame_blue;
+                        for (frame_kinds) |kind| solid(self.platform.context, layers.get(kind), frame_bgra);
+                    }
+                    self.round_active = false;
+                }
+                for (frame_kinds, edges(sel.inflate(bw), sel)) |kind, r| {
+                    layers.show(kind, r, framed);
+                }
             }
 
             // Sampling must also expose the pixels underneath both bars.
@@ -4417,7 +4489,17 @@ pub const OverlaySession = struct {
                 self.handle_angle = angle;
             }
             for (annotation.box_handles(self.selection), 0..) |coord, i| {
-                const pt = self.rotation.map(self.selection, coord, false);
+                var handle = coord;
+                if (self.round_radius > 0 and self.rotation.radians == 0) {
+                    const corner_x = handle.x == self.selection.left or handle.x == self.selection.right;
+                    const corner_y = handle.y == self.selection.top or handle.y == self.selection.bottom;
+                    if (corner_x and corner_y) {
+                        const inset = @max(1, self.round_radius - @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(self.round_radius)) * 0.70710677))));
+                        if (handle.x == self.selection.left) handle.x += inset else handle.x -= inset;
+                        if (handle.y == self.selection.top) handle.y += inset else handle.y -= inset;
+                    }
+                }
+                const pt = self.rotation.map(self.selection, handle, false);
                 const h = layers.get(@fromBackingInt(@intCast(@backingInt(types.LayerKind.handles) + i)));
                 if (redraw) {
                     layers.image(h, self.handles_buf.ptr, side, side);

@@ -264,6 +264,12 @@ typedef struct {
     const uint16_t *(*pin_hdr_pixels)(void *context);
     /* Cancel only the current translation. Complete its callback exactly once. */
     void (*cancel_http)(void *context);
+    /* If rect matches a shaped window, write straight-alpha corners into pixels. */
+    bool (*capture_mask_window)(void *context, int32_t display, snip_rect_t rect,
+                                uint32_t *pixels, int32_t width, int32_t height);
+    /* If rect matches a rounded window, snap to that window and report its corner radius. */
+    bool (*capture_window_shape)(void *context, int32_t display, snip_rect_t rect,
+                                 snip_rect_t *out_rect, int32_t *out_radius);
 } snip_platform_t;
 
 #ifdef __cplusplus

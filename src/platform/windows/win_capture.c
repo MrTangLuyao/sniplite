@@ -1702,3 +1702,163 @@ void win_snap_query_async(void *ctx,
     }
     show_snap();
 }
+
+#ifndef DWMWA_WINDOW_CORNER_PREFERENCE
+#define DWMWA_WINDOW_CORNER_PREFERENCE 33
+#endif
+#ifndef DWMWCP_DEFAULT
+#define DWMWCP_DEFAULT 0
+#define DWMWCP_DONOTROUND 1
+#define DWMWCP_ROUND 2
+#define DWMWCP_ROUNDSMALL 3
+#endif
+
+static bool same_rect(RECT a, RECT b) {
+    return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom;
+}
+
+/* A hand-drawn window box is often one or two pixels off the DWM frame. */
+static bool near_rect(RECT a, RECT b) {
+    return abs(a.left - b.left) <= 4 && abs(a.top - b.top) <= 4 &&
+           abs(a.right - b.right) <= 4 && abs(a.bottom - b.bottom) <= 4;
+}
+
+static int rect_mismatch(RECT a, RECT b) {
+    int dl = abs(a.left - b.left), dt = abs(a.top - b.top);
+    int dr = abs(a.right - b.right), db = abs(a.bottom - b.bottom);
+    int m = dl > dt ? dl : dt;
+    if (dr > m) m = dr;
+    if (db > m) m = db;
+    return m;
+}
+
+static int window_corner_radius(HWND hwnd) {
+    if (!hwnd || IsZoomed(hwnd)) return 0;
+    DWORD pref = DWMWCP_DEFAULT;
+    HRESULT hr = DwmGetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &pref, sizeof(pref));
+    if (FAILED(hr) || pref == DWMWCP_DONOTROUND) return 0;
+    UINT dpi = 96;
+    UINT (WINAPI *get_dpi)(HWND) = (UINT (WINAPI *)(HWND))GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow");
+    if (get_dpi) dpi = get_dpi(hwnd);
+    if (!dpi) dpi = 96;
+    int dip = pref == DWMWCP_ROUNDSMALL ? 4 : 8;
+    return MulDiv(dip, (int)dpi, 96);
+}
+
+static bool mask_window_region(HWND hwnd, RECT bounds, uint32_t *pixels, int width, int height) {
+    HRGN rgn = CreateRectRgn(0, 0, 0, 0);
+    if (!rgn) return false;
+    int kind = GetWindowRgn(hwnd, rgn);
+    if (kind != SIMPLEREGION && kind != COMPLEXREGION) {
+        DeleteObject(rgn);
+        return false;
+    }
+    RECT box;
+    if (!GetRgnBox(rgn, &box) || (box.right - box.left == bounds.right - bounds.left &&
+                                  box.bottom - box.top == bounds.bottom - bounds.top && kind == SIMPLEREGION)) {
+        DeleteObject(rgn);
+        return false;
+    }
+    RECT window;
+    if (!GetWindowRect(hwnd, &window)) {
+        DeleteObject(rgn);
+        return false;
+    }
+    int dx = bounds.left - window.left, dy = bounds.top - window.top;
+    bool shaped = false;
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            if (PtInRegion(rgn, x - dx, y - dy)) {
+                pixels[y * width + x] |= 0xff000000u;
+            } else {
+                pixels[y * width + x] = 0;
+                shaped = true;
+            }
+        }
+    }
+    DeleteObject(rgn);
+    return shaped;
+}
+
+bool win_capture_mask_window(void *ctx, int32_t display, snip_rect_t rect,
+                             uint32_t *pixels, int32_t width, int32_t height) {
+    win_context_t *win = ctx;
+    if (!win || !pixels || width <= 0 || height <= 0 || width != rect.right - rect.left ||
+        height != rect.bottom - rect.top) return false;
+    RECT screen = { rect.left, rect.top, rect.right, rect.bottom };
+    RECT monitor = screen;
+    if (display >= 0) {
+        if (display >= win->display_count) return false;
+        monitor = win->slots[display].monitor_rect;
+        OffsetRect(&screen, monitor.left, monitor.top);
+    } else if (display != -1) {
+        return false;
+    }
+    const win_snap_window_t *best = NULL;
+    RECT best_box = {0};
+    int best_delta = 5;
+    for (int i = 0; i < win->snap_count; ++i) {
+        const win_snap_window_t *window = &win->snap_windows[i];
+        RECT clipped, box = window->bounds;
+        if (!near_rect(window->bounds, screen)) {
+            if (!IntersectRect(&clipped, &window->bounds, &monitor) || !near_rect(clipped, screen))
+                continue;
+            box = clipped;
+        }
+        int delta = rect_mismatch(box, screen);
+        if (delta < best_delta) {
+            best = window;
+            best_box = box;
+            best_delta = delta;
+        }
+    }
+    if (!best) return false;
+    if (same_rect(best_box, screen) &&
+        width == best_box.right - best_box.left && height == best_box.bottom - best_box.top &&
+        mask_window_region(best->hwnd, best->bounds, pixels, width, height))
+        return true;
+    int radius = window_corner_radius(best->hwnd);
+    if (radius <= 0) return false;
+    snip_core_mask_round_rect(pixels, width, height, radius);
+    return true;
+}
+
+bool win_capture_window_shape(void *ctx, int32_t display, snip_rect_t rect,
+                              snip_rect_t *out_rect, int32_t *out_radius) {
+    win_context_t *win = ctx;
+    if (!win || !out_rect || !out_radius || rect.right <= rect.left || rect.bottom <= rect.top) return false;
+    RECT screen = { rect.left, rect.top, rect.right, rect.bottom };
+    RECT monitor = screen;
+    if (display >= 0) {
+        if (display >= win->display_count) return false;
+        monitor = win->slots[display].monitor_rect;
+        OffsetRect(&screen, monitor.left, monitor.top);
+    } else if (display != -1) {
+        return false;
+    }
+    const win_snap_window_t *best = NULL;
+    RECT best_box = {0};
+    int best_delta = 5;
+    for (int i = 0; i < win->snap_count; ++i) {
+        const win_snap_window_t *window = &win->snap_windows[i];
+        RECT clipped, box = window->bounds;
+        if (!near_rect(window->bounds, screen)) {
+            if (!IntersectRect(&clipped, &window->bounds, &monitor) || !near_rect(clipped, screen))
+                continue;
+            box = clipped;
+        }
+        int delta = rect_mismatch(box, screen);
+        if (delta < best_delta) {
+            best = window;
+            best_box = box;
+            best_delta = delta;
+        }
+    }
+    if (!best) return false;
+    int radius = window_corner_radius(best->hwnd);
+    if (radius <= 0) return false;
+    if (display >= 0) OffsetRect(&best_box, -monitor.left, -monitor.top);
+    *out_rect = (snip_rect_t){ best_box.left, best_box.top, best_box.right, best_box.bottom };
+    *out_radius = radius;
+    return true;
+}

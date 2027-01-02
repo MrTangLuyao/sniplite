@@ -531,6 +531,21 @@ pub const Platform = extern struct {
 
     pin_hdr_pixels: ?*const fn (ctx: ?*anyopaque) callconv(.c) ?[*]const u16 = null,
     cancel_http: ?*const fn (ctx: ?*anyopaque) callconv(.c) void = null,
+    capture_mask_window: ?*const fn (
+        ctx: ?*anyopaque,
+        display: i32,
+        rect: Rect,
+        pixels: [*]u32,
+        width: i32,
+        height: i32,
+    ) callconv(.c) bool = null,
+    capture_window_shape: ?*const fn (
+        ctx: ?*anyopaque,
+        display: i32,
+        rect: Rect,
+        out_rect: *Rect,
+        out_radius: *i32,
+    ) callconv(.c) bool = null,
 
     pub fn can_record(self: *const Platform) bool {
         if (!@import("features").record or self.record_start == null) return false;

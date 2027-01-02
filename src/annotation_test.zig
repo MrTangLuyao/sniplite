@@ -9,6 +9,7 @@ const alt = types.MOD_ALT;
 
 test {
     _ = @import("desktop_test.zig");
+    _ = @import("capture/shape.zig");
 }
 
 test "a tall pin can always zoom back to its initial fit" {
