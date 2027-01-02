@@ -50,6 +50,62 @@ fn drag(s: *Session, x: i32, y: i32, dx: i32, dy: i32, mods: u32) void {
     pointer(s, .up, x + dx, y + dy, mods);
 }
 
+fn right_click(s: *Session, x: i32, y: i32) void {
+    s.on_pointer(&.{ .kind = .down, .button = .right, .x = x, .y = y });
+    s.on_pointer(&.{ .kind = .up, .button = .right, .x = x, .y = y });
+}
+
+test "right click exits by default and still cancels a one-shot capture" {
+    var cfg = config.Config{};
+    var s = editor(&cfg, .line);
+    defer s.deinit();
+    right_click(&s, 200, 200);
+    try expect(s.phase == .idle);
+
+    cfg.right_click_back = true;
+    s.phase = .choosing;
+    s.intent = .copy;
+    right_click(&s, 200, 200);
+    try expect(s.phase == .idle);
+}
+
+test "right click can expand a live preview without accepting it" {
+    var cfg = config.Config{ .right_click_back = true };
+    var s = editor(&cfg, .none);
+    defer s.deinit();
+    s.phase = .choosing;
+    s.cursor = .{ .x = 50, .y = 50 };
+    const rects = [_]types.Rect{
+        .{ .left = 40, .top = 40, .right = 60, .bottom = 60 },
+        .{ .left = 10, .top = 10, .right = 90, .bottom = 90 },
+    };
+    s.on_snap_result(0, &rects, rects.len);
+    right_click(&s, 150, 150);
+    try expect(s.selection.equals(rects[0]));
+    right_click(&s, 50, 50);
+    try expect(s.phase == .choosing and s.selection.equals(rects[1]));
+    s.on_snap_result(0, &rects, rects.len);
+    right_click(&s, 50, 50);
+    try expect(s.phase == .choosing and s.selection.equals(rects[1]));
+}
+
+test "right click leaves the text tool and preserves the capture until Esc" {
+    var cfg = config.Config{ .right_click_back = true };
+    var s = editor(&cfg, .text);
+    defer s.deinit();
+    const region = s.selection;
+    drag(&s, 200, 200, 0, 0, 0);
+    s.on_text_input("keep this");
+    right_click(&s, 200, 200);
+    try expect(s.active_tool == .none and s.picked_anno == null and !s.typing_text);
+    right_click(&s, 200, 200);
+    try expect(s.phase == .editing and s.selection.equals(region));
+    try equal(1, s.annotations.items.items.len);
+    try std.testing.expectEqualStrings("keep this", s.annotations.items.items[0].text_utf8.items);
+    s.on_key(&.{ .key = .escape, .virtual_key = 27, .is_down = true });
+    try expect(s.phase == .idle);
+}
+
 test "drag an older line with another tool, undo once, then draw across the same line" {
     var cfg = config.Config{ .smart_shapes = false };
     var s = editor(&cfg, .line);
