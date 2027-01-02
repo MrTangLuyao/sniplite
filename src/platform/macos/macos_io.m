@@ -739,7 +739,7 @@ void macos_pin_page(unsigned token) {
 - (void)mouseDown:(NSEvent *)event {
     if (event.clickCount == 2) {
         if (event.modifierFlags & NSEventModifierFlagShift) [self toggleThumbnail];
-        else [self closePin];
+        else if (!snip_core_settings().pin_double_click_copy || [self copyPinImage]) [self closePin];
         return;
     }
     [self makeKeyWindow];

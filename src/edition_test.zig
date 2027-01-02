@@ -98,6 +98,22 @@ test "CLI notifications are opt-in and independent of the destination" {
     }
 }
 
+test "double-click copying is independent for pins and capture selections" {
+    var cfg = config.Config{};
+    try expect(!cfg.pin_double_click_copy and cfg.auto_copy_on_double_click);
+    ini.parse(&cfg, "[sniplite]\ndouble_click_copy=0\npin_double_click_copy=1\n");
+    try expect(cfg.pin_double_click_copy and !cfg.auto_copy_on_double_click);
+
+    var buf: [8192]u8 = undefined;
+    var loaded = config.Config{};
+    ini.parse(&loaded, try ini.format(&cfg, &buf));
+    try expect(loaded.pin_double_click_copy and !loaded.auto_copy_on_double_click);
+    loaded.restore_page_defaults(1);
+    try expect(loaded.pin_double_click_copy and loaded.auto_copy_on_double_click);
+    loaded.restore_page_defaults(2);
+    try expect(!loaded.pin_double_click_copy and loaded.auto_copy_on_double_click);
+}
+
 test "pin layouts share CLI action numbers on both platforms" {
     const cli = @import("core/cli.zig");
     var req: cli.Request = undefined;

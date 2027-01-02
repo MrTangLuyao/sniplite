@@ -26,6 +26,7 @@ pub const PREF_ID_PIN_BORDER: u32 = 115;
 pub const PREF_ID_PIN_SHADOW: u32 = 116;
 pub const PREF_ID_HOTKEY_PRIORITY: u32 = 117;
 pub const PREF_ID_TRANSLATE_ENABLED: u32 = 118;
+pub const PREF_ID_PIN_DOUBLE_CLICK_COPY: u32 = 119;
 
 pub const PAGE_GENERAL: u32 = 0;
 pub const PAGE_CAPTURE: u32 = 1;
@@ -42,7 +43,7 @@ pub const PAGE_TRANSLATE: u32 = 10;
 // Mutable snapshot buffer backing the C ABI PrefSchema pointer.
 pub const SchemaBuilder = struct {
     page_titles: [11][*:0]const u8 = undefined,
-    items: [23]types.PrefItem = undefined,
+    items: [24]types.PrefItem = undefined,
 
     // Populate the unified declarative schema from live runtime config.
     pub fn build(self: *SchemaBuilder, cfg: *const config.Config) types.PrefSchema {
@@ -157,6 +158,14 @@ pub const SchemaBuilder = struct {
                 .platform_mask = types.PLAT_ALL,
                 .label_utf8 = i18n.text(lang, .pin_shadow),
                 .bool_value = cfg.pin_shadow,
+            },
+            .{
+                .item_id = PREF_ID_PIN_DOUBLE_CLICK_COPY,
+                .page_index = PAGE_PIN,
+                .kind = .toggle,
+                .platform_mask = types.PLAT_ALL,
+                .label_utf8 = i18n.text(lang, .pin_double_click_copy),
+                .bool_value = cfg.pin_double_click_copy,
             },
             // Page 3: Record
             .{
@@ -288,6 +297,7 @@ pub fn apply_change(cfg: *config.Config, item_id: u32, bool_value: bool, int_val
         PREF_ID_PIN_TEXT => cfg.pin_text_enabled = bool_value,
         PREF_ID_PIN_BORDER => cfg.pin_border = bool_value,
         PREF_ID_PIN_SHADOW => cfg.pin_shadow = bool_value,
+        PREF_ID_PIN_DOUBLE_CLICK_COPY => cfg.pin_double_click_copy = bool_value,
         PREF_ID_HOTKEY_PRIORITY => cfg.hotkey_priority = bool_value,
         PREF_ID_YIELD_FULLSCREEN => cfg.yield_hotkey_fullscreen = bool_value,
         PREF_ID_LOW_MEMORY => cfg.capture_gdi = bool_value,
