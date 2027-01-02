@@ -841,7 +841,7 @@ static snip_size_t stitch_size;
 enum { PIN_BADGE = 1, PIN_REFINE };
 enum { PIN_COPY = 1, PIN_SAVE, PIN_EDIT, PIN_OCR, PIN_RESET, PIN_TOP_ALL, PIN_TOP,
        PIN_BORDER, PIN_SHADOW, PIN_CLOSE, PIN_CLOSE_ALL, PIN_PREFS, PIN_TEXT,
-       PIN_INCLUDE, PIN_CLEAR, PIN_ROW, PIN_COLUMN, PIN_GRID, PIN_TRANSFORM = 20 };
+       PIN_INCLUDE, PIN_CLEAR, PIN_ROW, PIN_COLUMN, PIN_GRID, PIN_COPY_CLOSE, PIN_TRANSFORM = 20 };
 
 static win_pin_data_t *pin_data(HWND hwnd) {
     return (win_pin_data_t *)(intptr_t)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
@@ -1410,11 +1410,12 @@ static bool pin_command(win_pin_data_t *p, int cmd) {
             return ok;
         }
         case PIN_COPY:
+        case PIN_COPY_CLOSE:
         case PIN_SAVE: {
             /* A nested dialog may close the pin while still reading its image. */
             if (p->saving) return false;
             p->saving = true;
-            bool copy = cmd == PIN_COPY;
+            bool copy = cmd != PIN_SAVE;
             pin_bitmap_t img = p->image;
             bool ok;
             if (img.hdr && snip_core_settings().hdr_output)
@@ -1423,6 +1424,7 @@ static bool pin_command(win_pin_data_t *p, int cmd) {
             else ok = win_image_save_dialog(NULL, "", img.pixels, img.w, img.h, img.w);
             p->saving = false;
             if (!p->hwnd) free_pin(p);
+            else if (ok && cmd == PIN_COPY_CLOSE) return DestroyWindow(p->hwnd) != 0;
             else if (copy) pin_status(p, win_label(text, ok ? WL_COPIED : WL_COPY_FAILED));
             else if (ok) pin_status(p, win_label(text, WL_SAVED));
             return ok;
@@ -1747,6 +1749,7 @@ static LRESULT CALLBACK pin_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         case WM_CAPTURECHANGED: p->dragging = false; return 0;
         case WM_LBUTTONDBLCLK:
             if (wp & MK_SHIFT) toggle_thumbnail(p);
+            else if (snip_core_settings().pin_double_click_copy) pin_command(p, PIN_COPY_CLOSE);
             else DestroyWindow(hwnd);
             return 0;
         case WM_MOUSEWHEEL: {

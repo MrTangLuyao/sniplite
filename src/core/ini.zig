@@ -67,6 +67,7 @@ const Key = enum(u8) {
     pin_text,
     pin_border,
     pin_shadow,
+    pin_double_click_copy,
     keep_history,
     cache_history_on_disk,
     rec_dir,
@@ -148,7 +149,7 @@ const flags = [_]struct { Key, Text }{
     .{ .ocr_preserve_table, "ocr_preserve_table" },   .{ .mcp_enabled, "mcp_enabled" },                  .{ .cache_history_on_disk, "cache_history_on_disk" },
     .{ .keep_history, "keep_history" },               .{ .block_fullscreen, "yield_hotkey_fullscreen" }, .{ .quick_save_selection, "quick_save_selection" },
     .{ .rec_hdr, "rec_hdr" },                         .{ .smart_shapes, "smart_shapes" },                .{ .ocr_live, "ocr_live" },
-    .{ .translate_enabled, "translate_enabled" },     .{ .auto_scroll, "auto_scroll" },
+    .{ .translate_enabled, "translate_enabled" },     .{ .auto_scroll, "auto_scroll" },                  .{ .pin_double_click_copy, "pin_double_click_copy" },
 };
 const hk = std.meta.fieldNames(Key).len;
 // A zero entry marks keys outside the flag table. Store offset + 1 so

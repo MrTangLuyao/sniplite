@@ -149,6 +149,7 @@ const WidgetId = enum(u16) {
     pin_shadow = 303,
     keep_history,
     clear_history,
+    pin_double_click_copy,
     // Record
     rec_follow = 400,
     rec_custom = 401,
@@ -503,6 +504,7 @@ pub const PrefsUi = struct {
                 form.check(.pin_text, .allow_pinning_plain_clipboard_text, cfg.pin_text_enabled);
                 form.check(.pin_border, .pin_border, cfg.pin_border);
                 form.check(.pin_shadow, .pin_shadow, cfg.pin_shadow);
+                form.check(.pin_double_click_copy, .pin_double_click_copy, cfg.pin_double_click_copy);
                 y += dip(scale, 10);
                 form.heading_help(.capture_history, .history_hint);
                 form.check_help(.keep_history, .keep_history, cfg.keep_history, if (cfg.cache_history_on_disk) .history_disk_hint else .history_memory_hint);
@@ -1329,6 +1331,7 @@ pub const PrefsUi = struct {
             .pin_border => &cfg.pin_border,
             .keep_history => &cfg.keep_history,
             .pin_shadow => &cfg.pin_shadow,
+            .pin_double_click_copy => &cfg.pin_double_click_copy,
             .rec_follow, .rec_custom => {
                 if (features.record) cfg.rec_follow_save_dir = id == .rec_follow;
                 return;

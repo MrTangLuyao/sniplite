@@ -62,6 +62,7 @@ const NativeSettings = extern struct {
     pin_shadow: bool,
     hotkey_priority: bool,
     auto_scroll: bool,
+    pin_double_click_copy: bool,
 };
 
 const app = @import("core/app.zig");
@@ -598,6 +599,7 @@ fn native_settings(cfg: *const config.Config, has_ocr: bool) NativeSettings {
         .pin_shadow = cfg.pin_shadow,
         .hotkey_priority = cfg.hotkey_priority,
         .auto_scroll = cfg.auto_scroll,
+        .pin_double_click_copy = cfg.pin_double_click_copy,
         .rec_border = cfg.rec_border,
         .rec_cursor = cfg.rec_cursor,
         .app_prefix = cfg.app_name_prefix,
