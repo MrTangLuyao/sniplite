@@ -5,6 +5,19 @@ const features = @import("features");
 const expect = std.testing.expect;
 const equal = std.testing.expectEqualStrings;
 
+test "right click back is opt-in, persists and resets with capture settings" {
+    var cfg = config.Config{};
+    try expect(!cfg.right_click_back);
+    ini.parse(&cfg, "[sniplite]\nright_click_back=1\n");
+    try expect(cfg.right_click_back);
+    var buf: [8192]u8 = undefined;
+    var loaded = config.Config{};
+    ini.parse(&loaded, try ini.format(&cfg, &buf));
+    try expect(loaded.right_click_back);
+    loaded.restore_page_defaults(1);
+    try expect(!loaded.right_click_back);
+}
+
 test "installer selects the stable release asset for its own platform" {
     if (!features.update) return;
     const update = @import("core/update.zig");

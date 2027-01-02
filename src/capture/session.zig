@@ -1704,8 +1704,8 @@ pub const OverlaySession = struct {
         if (self.can_leave(source, self.pin_edit)) self.cancel();
     }
 
-    // An unfinished gesture has its own cancel action. A selected object
-    // or a latched drawing tool must never swallow an ordinary exit.
+    // An unfinished gesture has its own cancel action. Keep Esc and the
+    // default right click independent of the selected object or tool.
     fn unwind_or_cancel(self: *OverlaySession, right: bool) void {
         // The confirmation dialog can consume the physical button release.
         self.clear_pressed();
@@ -1718,6 +1718,17 @@ pub const OverlaySession = struct {
             self.sampling_color = false;
             self.dirty_toolbar = true;
             return;
+        }
+        if (right and self.cfg.right_click_back and self.intent == .edit and self.sink == null and !self.pin_edit) {
+            // Keep the capture open even at the outermost preview or with no tool selected.
+            if (self.phase == .choosing) {
+                if (!self.snap_at(self.cursor).is_empty()) self.step_preview(1);
+                return;
+            }
+            if (self.phase == .editing) {
+                if (self.active_tool != .none or self.picked_anno != null) self.select_tool(.none);
+                return;
+            }
         }
         if (!right and self.is_editing_text()) {
             self.select_tool(.none);
@@ -2500,18 +2511,23 @@ pub const OverlaySession = struct {
         }
     }
 
+    fn step_preview(self: *OverlaySession, delta: f32) void {
+        if (self.snap_count < 2) return;
+        self.snap_manual = true;
+        if (delta > 0.0) {
+            self.snap_index = @min(self.snap_index + 1, self.snap_count - 1);
+        } else if (delta < 0.0 and self.snap_index > 0) {
+            self.snap_index -= 1;
+        }
+        self.selection = self.snap_rects[self.snap_index];
+        self.dirty_layers = true;
+        self.dirty_badge = true;
+    }
+
     // Step through nested snapped UI elements or fine-tune annotation size / lens zoom on scroll.
     fn handle_wheel(self: *OverlaySession, event: *const types.PointerEvent) void {
-        if (self.phase == .choosing and self.snap_count > 1) {
-            self.snap_manual = true;
-            if (event.wheel_delta_y > 0.0) {
-                self.snap_index = @min(self.snap_index + 1, self.snap_count - 1);
-            } else if (event.wheel_delta_y < 0.0 and self.snap_index > 0) {
-                self.snap_index -= 1;
-            }
-            self.selection = self.snap_rects[self.snap_index];
-            self.dirty_layers = true;
-            self.dirty_badge = true;
+        if (self.phase == .choosing) {
+            self.step_preview(event.wheel_delta_y);
         } else if (self.phase == .editing) {
             const step: i32 = if (event.wheel_delta_y > 0.0) 1 else if (event.wheel_delta_y < 0.0) -1 else 0;
             if (step == 0) return;

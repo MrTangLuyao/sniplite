@@ -55,6 +55,7 @@ const Key = enum(u8) {
     app_title,
     exit_ask,
     exit_ask_right,
+    right_click_back,
     detect,
     rotate,
     remember_tools,
@@ -148,7 +149,7 @@ const flags = [_]struct { Key, Text }{
     .{ .ocr_preserve_table, "ocr_preserve_table" },   .{ .mcp_enabled, "mcp_enabled" },                  .{ .cache_history_on_disk, "cache_history_on_disk" },
     .{ .keep_history, "keep_history" },               .{ .block_fullscreen, "yield_hotkey_fullscreen" }, .{ .quick_save_selection, "quick_save_selection" },
     .{ .rec_hdr, "rec_hdr" },                         .{ .smart_shapes, "smart_shapes" },                .{ .ocr_live, "ocr_live" },
-    .{ .translate_enabled, "translate_enabled" },     .{ .auto_scroll, "auto_scroll" },
+    .{ .translate_enabled, "translate_enabled" },     .{ .auto_scroll, "auto_scroll" },                  .{ .right_click_back, "right_click_back" },
 };
 const hk = std.meta.fieldNames(Key).len;
 // A zero entry marks keys outside the flag table. Store offset + 1 so

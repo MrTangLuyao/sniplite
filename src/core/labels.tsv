@@ -184,6 +184,8 @@ auto_detection	Detect	自动识别	自動辨識	自動検出	자동 감지	Déte
 # only macos
 detect_accessibility	Without Accessibility access, only windows are detected.	未开启辅助功能权限时，只能识别窗口。	未開啟輔助使用權限時，只能辨識視窗。	アクセシビリティ権限がない場合はウインドウのみ検出します。	손쉬운 사용 권한이 없으면 창만 감지합니다.	Sans accès à l’accessibilité, seules les fenêtres sont détectées.	Ohne Bedienungshilfen werden nur Fenster erkannt.	Sin permiso de accesibilidad, solo se detectan ventanas.
 # only shared
+right_click_back	Right-click to step back	右键回退	右鍵返回	右クリックで戻る	오른쪽 클릭으로 돌아가기	Revenir en arrière au clic droit	Rechtsklick für einen Schritt zurück	Retroceder con el clic derecho
+right_click_back_hint	Expand the preview or deselect the annotation tool. Press Esc to exit capture.	扩大预选框或退出标注工具。按 Esc 退出截图。	擴大預選框或離開標註工具。按 Esc 結束截圖。	選択候補を広げるか、注釈ツールの選択を解除します。撮影を終了するには Esc キーを押します。	미리 보기 영역을 넓히거나 주석 도구 선택을 해제합니다. 캡처를 종료하려면 Esc 키를 누르세요.	Agrandit la présélection ou désélectionne l’outil d’annotation. Appuyez sur Échap pour quitter la capture.	Erweitert die Vorauswahl oder hebt die Auswahl des Anmerkungswerkzeugs auf. Esc beendet die Aufnahme.	Amplía la preselección o desactiva la herramienta de anotación. Pulsa Esc para salir de la captura.
 allow_rotating_capture_selection	Enable rotation	启用旋转	啟用旋轉	回転を有効にする	회전 사용	Activer la rotation	Drehen aktivieren	Activar rotación
 remember_last_annotation_tool_styles	Remember the last tool in each group	记住上次使用的工具图标	記住上次使用的工具圖示	グループごとに前回のツールを記憶	그룹별로 마지막 도구 기억	Mémoriser le dernier outil de chaque groupe	Letztes Werkzeug jeder Gruppe merken	Recordar la última herramienta de cada grupo
 auto_scroll	Start scrolling automatically	长截图自动滚动	長截圖自動捲動	スクロールキャプチャ時に自動スクロール	스크롤 캡처 시 자동 스크롤	Démarrer le défilement automatiquement	Bei Scrollaufnahmen automatisch scrollen	Iniciar el desplazamiento automático

@@ -142,6 +142,7 @@ const WidgetId = enum(u16) {
     quick_save_selection = 214,
     auto_scroll = 215,
     jpeg_quality = 216,
+    right_click_back = 217,
     // Pin
     pin_top = 300,
     pin_text = 301,
@@ -487,6 +488,7 @@ pub const PrefsUi = struct {
                         self.add_row_help(x0 + label_w + dip(scale, 4), y, row_h, scale, locale.tr(.detect_accessibility));
                 }
                 form.combo(.detect_mode, .auto_detection, self.options(locale, &.{ .windows_controls, .whole_windows, .smart_ui_elements }), @intCast(@backingInt(cfg.detect_mode)));
+                form.check_help(.right_click_back, .right_click_back, cfg.right_click_back, .right_click_back_hint);
                 form.check(.rotate_sel, .allow_rotating_capture_selection, cfg.rotate_selection);
                 form.check(.remember_tools, .remember_last_annotation_tool_styles, cfg.remember_tools);
                 form.check(.auto_scroll, .auto_scroll, cfg.auto_scroll);
@@ -1316,6 +1318,7 @@ pub const PrefsUi = struct {
             .quick_save_selection => &cfg.quick_save_selection,
             .also_save => &cfg.also_save_on_copy,
             .app_name => &cfg.app_name_prefix,
+            .right_click_back => &cfg.right_click_back,
             .rotate_sel => &cfg.rotate_selection,
             .remember_tools => &cfg.remember_tools,
             .auto_scroll => &cfg.auto_scroll,
